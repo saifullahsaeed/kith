@@ -117,12 +117,389 @@ const SELECTOR_FOR = `
         .slice(0, 120));
 `;
 
+/**
+ * The page's things-to-act-on, each with a **ref** — `e7` — that a later act can name instead of
+ * describing the thing again. Needs `FIND` in the same scope.
+ *
+ * **Why refs.** Measured on 2,514 of his browser calls, the browser itself was 30 minutes of
+ * work and the rounds around it were over three hours: `open` then `read` to see what is there,
+ * `click` then `read` to see what it did, `look` to find a button. A list of what can be acted
+ * on, carried on the answers that change the page, makes those second rounds unnecessary — and a
+ * ref is a name that cannot match the wrong card, which a phrase can.
+ *
+ * **Refs are never reused.** The main process passes the highest ref it has ever handed out
+ * (`base`), and every new one counts up from there. A ref from a page that has since navigated
+ * away is then *unknown* on the new page, which is an error the model can read — where a counter
+ * restarting at `e1` per document would let `e5` from the old page quietly click whatever is
+ * fifth on the new one.
+ *
+ * **The same element keeps its ref** across lists on the same document (a `WeakMap`, so a ref
+ * holds nothing alive). When the element itself is gone — a framework re-rendered the list — a
+ * ref falls back to the one element that has the same role and the same name, and only when
+ * exactly one does. Two candidates is a guess, and a guess is a click on the wrong row.
+ *
+ * Lives on the page's own `window` under a non-enumerable key, the way `__kithPick` does, so it
+ * dies with the document — which is exactly the lifetime a ref should have.
+ */
+const REFS = `
+    const refShown = (el) => {
+      if (!visible(el)) return false;
+      if (el.closest("[aria-hidden=true], [inert]")) return false;
+      const style = getComputedStyle(el);
+      return style.visibility !== "hidden" && style.visibility !== "collapse";
+    };
+    const refKind = (el) => {
+      const said = (el.getAttribute("role") || "").trim().split(/\\s+/)[0];
+      if (said && said !== "presentation" && said !== "none") return said;
+      const tag = el.tagName;
+      if (tag === "A") return el.hasAttribute("href") ? "link" : "clickable";
+      if (tag === "BUTTON" || tag === "SUMMARY") return "button";
+      if (tag === "SELECT") return el.multiple ? "listbox" : "combobox";
+      if (tag === "TEXTAREA") return "textbox";
+      if (tag === "INPUT") {
+        return { button: "button", submit: "button", reset: "button", image: "button", file: "button", color: "button",
+          checkbox: "checkbox", radio: "radio", range: "slider", search: "searchbox" }[el.type] || "textbox";
+      }
+      if (el.isContentEditable) return "textbox";
+      return "clickable";
+    };
+    const refName = (el) => {
+      const field = el.matches("input, textarea, select");
+      const by = el.getAttribute("aria-labelledby");
+      const named = by ? by.split(/\\s+/).map((id) => (document.getElementById(id) || {}).innerText || "").join(" ") : "";
+      const labels = field && el.labels && el.labels.length ? [...el.labels].map((one) => one.innerText).join(" ") : "";
+      const pressable = el.tagName === "INPUT" && ["button", "submit", "reset"].includes(el.type) ? el.value : "";
+      const pictured = el.querySelector ? el.querySelector("img[alt], [aria-label]") : null;
+      return squash(
+        el.getAttribute("aria-label") || named || labels || pressable || (field || el.isContentEditable ? "" : el.innerText) ||
+          el.getAttribute("placeholder") || el.getAttribute("aria-placeholder") || el.getAttribute("data-placeholder") ||
+          el.title || (pictured && (pictured.getAttribute("alt") || pictured.getAttribute("aria-label"))) ||
+          (el.getAttribute("name") || ""),
+      ).replace(/[\\s:*]+$/, "").slice(0, 60);
+    };
+    const refRegistry = () => {
+      let held = window.__kithRefs;
+      if (!held) {
+        held = { of: new WeakMap(), refs: new Map(), next: 0 };
+        Object.defineProperty(window, "__kithRefs", { value: held, configurable: true });
+      }
+      return held;
+    };
+    const REF_POINTER_SCAN = 4000;
+    /* Everything a person could act on, in document order: the elements that are clickable or
+     * fillable by what they are, and — because a React \`onClick\` on a \`<div>\` leaves no trace in
+     * the markup — the outermost element drawn with a pointer cursor. Inner pieces of something
+     * already listed are left out (the icon inside a button is the button), but never a real
+     * control: the Delete button inside a clickable card is its own thing. */
+    const refSemantic = (el) => el.matches("a[href], button, input, select, textarea, summary, [contenteditable], [role]");
+    const refCandidates = () => {
+      const wanted = ${JSON.stringify(`${CLICKABLE}, [contenteditable]`)};
+      const marked = new Set(
+        [...document.querySelectorAll(wanted)].filter((el) => {
+          if (el.tagName === "LABEL" && el.control) return false;
+          if (el.isContentEditable && el.parentElement && el.parentElement.isContentEditable) return false;
+          const plain = !el.matches("a, button, input, select, textarea, summary, [role], [onclick], [contenteditable]");
+          if (plain && el.tabIndex < 0) return false;
+          if (el.tagName === "INPUT" && el.type === "hidden") return false;
+          return true;
+        }),
+      );
+      let scanned = 0;
+      for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+        if (++scanned > REF_POINTER_SCAN) break;
+        if (marked.has(el) || !el.parentElement) continue;
+        if (getComputedStyle(el).cursor !== "pointer" || getComputedStyle(el.parentElement).cursor === "pointer") continue;
+        if (el.closest(wanted)) continue;
+        marked.add(el);
+      }
+      const out = [];
+      for (const el of marked) {
+        if (!refShown(el)) continue;
+        let up = el.parentElement;
+        let inner = false;
+        while (up) {
+          if (marked.has(up) && up.tagName !== "LABEL") { inner = true; break; }
+          up = up.parentElement;
+        }
+        if (inner && !refSemantic(el)) continue;
+        out.push(el);
+      }
+      return out.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+    };
+    /* The element a ref names, or why there is none. */
+    const fromRef = (ref) => {
+      const held = window.__kithRefs;
+      const known = held && held.refs.get(ref);
+      if (!known) return { el: null, why: "unknown" };
+      const el = known.el.deref();
+      if (el && el.isConnected && refShown(el)) return { el };
+      const same = refCandidates().filter((one) => refKind(one) === known.role && refName(one) === known.name);
+      if (same.length === 1) {
+        held.of.set(same[0], ref);
+        known.el = new WeakRef(same[0]);
+        return { el: same[0] };
+      }
+      return { el: null, why: el && el.isConnected ? "hidden" : "gone", role: known.role, name: known.name };
+    };
+`;
+
+/** At most this many things in one list. A page with four hundred links is not read link by
+ *  link; the ones on screen and nearest to it are what the next act is about. */
+const MAX_ELEMENTS = 60;
+/** Headings ride in the list for orientation — which "Edit" is under "Billing" — and are capped
+ *  separately so a long article's headings do not crowd out the buttons. */
+const MAX_HEADINGS = 12;
+
+/** Where the code that drew one element is, as far as the page can say — see `elements`. */
+export type RawSource =
+  | { url: string; line: number; col: number }
+  | { file: string; line?: number };
+
+/** What `elements` answers with. `next` is the highest ref handed out, for the next `base`.
+ *  `where` is asked for only on a page served from this machine: line index → raw source. */
+export interface Elements {
+  text: string;
+  next: number;
+  count: number;
+  where?: Record<number, RawSource>;
+}
+
+/**
+ * Which file and line drew an element, read off what the framework leaves on it in a development
+ * build. The page cannot finish the job — a React 19 stack names the *served* module and its line,
+ * which a source map turns into the file and line on disk — so it hands back the raw location and
+ * `source-maps.ts` does the rest in the main process, where its fetches are not the page's
+ * network activity.
+ *
+ * React keeps the place an element was written in `_debugSource` up to 18 and in `_debugStack`
+ * from 19; an element a library drew is followed up its owners to the first one written in the
+ * app's own code. Vue says the component's file, Svelte the file and line.
+ *
+ * **The place it was used, when the place it was drawn is everybody's.** Measured on a real app,
+ * every button on the page came back as `button.tsx:243` — true, that is where the design system's
+ * `Button` draws its `<button>`, and useless for "the Sign in button is broken". So each element
+ * keeps the chain of places up its owners — drawn here, used there, that used there — and an element
+ * whose first place it shares with another listed element is said by the next place up instead:
+ * where `<Button>Sign in</Button>` was written, which is where its words and its handler are.
+ */
+const SOURCES = `
+    const IGNORED_FRAME = /node_modules|react-stack|jsxDEV|jsx-dev-runtime|jsx_dev_runtime|\\.vite\\/deps|<anonymous>|chunk-[A-Z0-9]{8}\\.js/;
+    const userFrame = (stack) => {
+      for (const line of String(stack).split("\\n").slice(1)) {
+        if (IGNORED_FRAME.test(line)) continue;
+        const m = /(https?:\\/\\/[^\\s()]+?):(\\d+):(\\d+)\\)?\\s*$/.exec(line);
+        if (m) return { url: m[1], line: Number(m[2]), col: Number(m[3]) };
+      }
+      return null;
+    };
+    const sourcesOf = (el) => {
+      const chain = [];
+      try {
+        const key = Object.keys(el).find((one) => one.startsWith("__reactFiber$"));
+        let fiber = key ? el[key] : null;
+        for (let hops = 0; fiber && hops < 12 && chain.length < 3; hops += 1) {
+          const said = fiber._debugSource;
+          const stack = fiber._debugStack && fiber._debugStack.stack;
+          const place =
+            said && said.fileName && !/node_modules/.test(said.fileName)
+              ? { file: String(said.fileName), line: Number(said.lineNumber) || undefined }
+              : stack
+                ? userFrame(stack)
+                : null;
+          if (place) chain.push(place);
+          fiber = fiber._debugOwner || null;
+        }
+        if (chain.length) return chain;
+        const svelte = el.__svelte_meta && el.__svelte_meta.loc;
+        if (svelte && svelte.file) return [{ file: String(svelte.file), line: Number(svelte.line) || undefined }];
+        let up = el;
+        for (let hops = 0; up && hops < 6; hops += 1, up = up.parentElement) {
+          const vue = up.__vueParentComponent;
+          const file = vue && vue.type && vue.type.__file;
+          if (file) return [{ file: String(file) }];
+        }
+      } catch (_) {
+        /* a framework's internals are not a contract; no source is an answer */
+      }
+      return chain;
+    };
+    /* Each element's place: the first one up its chain that no other listed element shares at
+     * that depth. When every depth is shared — the Edit button on each of nine cards — the depth
+     * shared least, nearest first: where the card draws its button, not where the list draws
+     * the cards. */
+    const placesFor = (chains) => {
+      const keyOf = (one) => (one.url ? one.url.split("?")[0] + ":" + one.line + ":" + one.col : one.file + ":" + (one.line || ""));
+      const counts = [new Map(), new Map(), new Map()];
+      for (const chain of chains.values()) {
+        chain.forEach((one, depth) => counts[depth].set(keyOf(one), (counts[depth].get(keyOf(one)) || 0) + 1));
+      }
+      const out = {};
+      for (const [index, chain] of chains) {
+        let pick = chain[0];
+        let least = Infinity;
+        for (let depth = 0; depth < chain.length; depth += 1) {
+          const count = counts[depth].get(keyOf(chain[depth])) || 0;
+          if (count < least) {
+            least = count;
+            pick = chain[depth];
+          }
+          if (count === 1) break;
+        }
+        out[index] = pick;
+      }
+      return out;
+    };
+`;
+
+/**
+ * The list itself: one line per thing, in the order the page has them.
+ *
+ *     # Sign in
+ *     e4 textbox "Work email" = "saif@example.com"
+ *     e5 textbox "Password" = "••••"
+ *     e6 checkbox "Remember me" [checked]
+ *     e7 button "Sign in"
+ *
+ * Kept to what the next act needs — what it is, what it is called, what state it is in — because
+ * this rides on answers that are re-read on every later round of a turn. When there are more
+ * than `MAX_ELEMENTS`, the ones on screen and nearest to it are kept and the rest counted, so a
+ * long page still says what is in front of the person rather than what is at the top of the
+ * document.
+ */
+export function elements(base: number, sources = false): string {
+  return `(() => {
+    ${FIND}
+    ${REFS}
+    ${sources ? SOURCES : "const sourcesOf = () => []; const placesFor = () => ({});"}
+    const chains = new Map();
+    const held = refRegistry();
+    held.next = Math.max(held.next, ${Number(base) || 0});
+    const quoted = (value) => JSON.stringify(String(value));
+    const found = refCandidates().map((el) => ({ el, heading: false }));
+    const headings = [...document.querySelectorAll("h1, h2, h3")].filter(refShown).slice(0, ${MAX_HEADINGS});
+    const all = [...found, ...headings.map((el) => ({ el, heading: true }))].sort((a, b) =>
+      a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+    );
+    const distance = (el) => {
+      const r = el.getBoundingClientRect();
+      return r.bottom < 0 ? -r.bottom : r.top > innerHeight ? r.top - innerHeight : 0;
+    };
+    let kept = all;
+    let above = 0;
+    let below = 0;
+    if (found.length > ${MAX_ELEMENTS}) {
+      const chosen = new Set(
+        found
+          .map((one) => ({ one, far: distance(one.el) }))
+          .sort((a, b) => a.far - b.far)
+          .slice(0, ${MAX_ELEMENTS})
+          .map((pair) => pair.one),
+      );
+      for (const one of found) {
+        if (chosen.has(one)) continue;
+        if (one.el.getBoundingClientRect().bottom < 0) above += 1;
+        else below += 1;
+      }
+      kept = all.filter((one) => one.heading || chosen.has(one));
+    }
+    const lines = [];
+    for (const { el, heading } of kept) {
+      if (heading) {
+        const said = squash(el.innerText).slice(0, 80);
+        if (said) lines.push("#".repeat(Number(el.tagName[1])) + " " + said);
+        continue;
+      }
+      const role = refKind(el);
+      const name = refName(el);
+      let ref = held.of.get(el);
+      if (!ref) {
+        held.next += 1;
+        ref = "e" + held.next;
+        held.of.set(el, ref);
+      }
+      held.refs.set(ref, { el: new WeakRef(el), role, name });
+      let line = ref + " " + role + (name ? " " + quoted(name) : "");
+      if (el.tagName === "SELECT") {
+        const chosen = el.selectedOptions && el.selectedOptions[0];
+        if (chosen && chosen.text.trim()) line += " = " + quoted(chosen.text.trim().slice(0, 40));
+      } else if (role === "textbox" || role === "searchbox") {
+        const value = el.isContentEditable ? el.innerText : el.value;
+        if (value) line += " = " + quoted(el.type === "password" ? "••••" : squash(value).slice(0, 40));
+      }
+      const states = [];
+      if (el.checked === true || el.getAttribute("aria-checked") === "true") states.push("checked");
+      if (el.disabled === true || el.getAttribute("aria-disabled") === "true") states.push("disabled");
+      if (el.getAttribute("aria-expanded") === "true") states.push("expanded");
+      if (el.getAttribute("aria-expanded") === "false") states.push("collapsed");
+      if (el.getAttribute("aria-selected") === "true") states.push("selected");
+      const current = el.getAttribute("aria-current");
+      if (current && current !== "false") states.push("current");
+      if (states.length) line += " [" + states.join(", ") + "]";
+      const chain = sourcesOf(el);
+      if (chain.length) chains.set(lines.length, chain);
+      lines.push(line);
+    }
+    /* Refs the page no longer has, forgotten — but not all at once: a ref the model is holding
+     * may still be resolved by role and name, so only the oldest go once there are many. */
+    if (held.refs.size > 2000) {
+      for (const key of [...held.refs.keys()].slice(0, held.refs.size - 2000)) held.refs.delete(key);
+    }
+    const placed = placesFor(chains);
+    const where = {};
+    for (const [index, place] of Object.entries(placed)) where[Number(index) + (above ? 1 : 0)] = place;
+    if (above) lines.unshift("… " + above + " more above");
+    if (below) lines.push("… " + below + " more further down");
+    const out = { text: lines.join("\\n"), next: held.next, count: found.length };
+    if (Object.keys(where).length) out.where = where;
+    return out;
+  })()`;
+}
+
+/**
+ * What a person would read on the page, **with what the fields hold**.
+ *
+ * `innerText` leaves out every input's value — it is not text in the document, it is state — so a
+ * `read` of a settings form said "Display name  Save" and never the name, and he clicked about to
+ * get an element list just to see what a field held. The fields that hold something are said after
+ * the text, by the name a person would use, a password as dots.
+ */
+export function pageText(): string {
+  return `(() => {
+    ${FIND}
+    ${REFS}
+    const text = document.body ? document.body.innerText : "";
+    const fields = [];
+    for (const el of document.querySelectorAll("input, textarea, select")) {
+      if (fields.length >= 20) break;
+      if (!refShown(el) || (el.type || "") === "hidden") continue;
+      let value = "";
+      if (el.tagName === "SELECT") value = (el.selectedOptions[0] && el.selectedOptions[0].text) || "";
+      else if (el.type === "checkbox" || el.type === "radio") value = el.checked ? "checked" : "";
+      else value = el.value || "";
+      if (!value.trim()) continue;
+      const name = refName(el) || el.tagName.toLowerCase();
+      fields.push(name + " = " + JSON.stringify(el.type === "password" ? "••••" : squash(value).slice(0, 80)));
+    }
+    return fields.length ? text + "\\n\\n[fields] " + fields.join("; ") : text;
+  })()`;
+}
+
 /** What `locate` answers with. */
 export type Located =
   | { x: number; y: number; label: string; covered: string; role: string }
   | { options: string[] }
   | { unreachable: string }
-  | { invalid: string };
+  | { invalid: string }
+  | Stale;
+
+/** A ref that names nothing on the page now: from a page navigated away from (`unknown`), or an
+ *  element that went (`gone`) or is not drawn (`hidden`) with no single stand-in for it. */
+export interface Stale {
+  stale: string;
+  why: "unknown" | "gone" | "hidden";
+  role?: string;
+  name?: string;
+}
 
 /**
  * Where to click, found by what it says or by a selector — and scrolled to first.
@@ -137,11 +514,13 @@ export type Located =
  * never landed. And a loose match prefers the **shortest** label that contains the words, so
  * `click(text: "Sign in")` finds the button and not the card that happens to mention it.
  */
-export function locate(selector: string, text: string): string {
+export function locate(selector: string, text: string, ref = ""): string {
   const wanted = JSON.stringify(text.toLowerCase());
   const css = JSON.stringify(selector);
+  const named = JSON.stringify(ref);
   return `(() => {
     ${FIND}
+    ${ref ? REFS : ""}
     const label = (el) =>
       squash(el.innerText || el.value || el.getAttribute("aria-label") || el.name || el.placeholder || el.title).slice(0, 60);
     /* The role a test would find it by — \`getByRole("button", { name })\` survives a restyle that a
@@ -172,6 +551,12 @@ export function locate(selector: string, text: string): string {
         (hit === el || el.contains(hit) || hit.control === el || (el.labels && [...el.labels].includes(hit)));
       return { x, y, covered: hit && !mine ? label(hit) || hit.tagName.toLowerCase() : "" };
     };
+    if (${named}) {
+      const got = fromRef(${named});
+      if (!got.el) return { stale: ${named}, why: got.why, role: got.role, name: got.name };
+      const at = point(got.el);
+      return at ? { ...at, label: label(got.el) || ${named}, role: roleOf(got.el) } : { unreachable: label(got.el) || ${named} };
+    }
     const asked = query(${css});
     if (asked.bad) return { invalid: ${css} };
     const clickable = [...document.querySelectorAll(${JSON.stringify(CLICKABLE)})].filter(visible);
@@ -200,12 +585,14 @@ export function locate(selector: string, text: string): string {
  * The scroll is the fix for a crop below the fold: its rectangle was clamped to the bottom edge
  * of the viewport, and the "picture of the component" was a one-pixel strip.
  */
-export function boxOf(selector: string, text: string): string {
+export function boxOf(selector: string, text: string, ref = ""): string {
   const wanted = JSON.stringify(text.toLowerCase());
   const css = JSON.stringify(selector);
+  const named = JSON.stringify(ref);
   return `(() => {
     ${FIND}
     ${SELECTOR_FOR}
+    ${ref ? REFS : ""}
     const box = (el) => {
       intoView(el);
       const r = el.getBoundingClientRect();
@@ -217,6 +604,13 @@ export function boxOf(selector: string, text: string): string {
         height: Math.round(r.height),
       };
     };
+    if (${named}) {
+      const got = fromRef(${named});
+      if (!got.el) return { stale: ${named}, why: got.why, role: got.role, name: got.name };
+      const at = box(got.el);
+      if (at) return { ...at, selector: selectorFor(got.el), label: labelFor(got.el) };
+      return { stale: ${named}, why: "hidden" };
+    }
     const asked = query(${css});
     if (asked.bad) return { invalid: ${css} };
     if (asked.el && visible(asked.el)) {
@@ -279,9 +673,10 @@ export function dispatchClick(x: number, y: number): string {
 export type FieldBy = "label" | "placeholder" | "title" | "selector" | "focused";
 
 export type Focused =
-  | { name: string; kind: "text" | "select" | "rich"; before: string; by: FieldBy; key: string }
+  | { name: string; kind: "text" | "select" | "rich"; before: string; by: FieldBy; key: string; secret: boolean }
   | { fields: string[] }
-  | { problem: "frame" | "unfocused"; focused: string };
+  | { problem: "frame" | "unfocused" | "notfield"; focused: string }
+  | Stale;
 
 /**
  * Find a field and put the caret in it, ready for text.
@@ -299,15 +694,24 @@ export type Focused =
  *
  * **Without `into`**, it is the focused element, with the caret where it is: a paste.
  *
+ * **With `onlyLook`**, nothing is focused or selected: it answers `{ there: true }` when the
+ * field would be found, which is how a kept sign-in asks whether its form is on the page.
+ *
+ * **With `ref`**, the field is the one the element list named, and it is replaced the same way.
+ * A saved test still finds it by its label when it has one — the ref is this page's name for it,
+ * not a name a test run tomorrow could use.
+ *
  * Nothing is typed here. The text goes in from the main process through `insertText` — the IME
  * path, which fires `beforeinput` the way a keyboard does and which rich editors (ProseMirror,
  * Lexical, Slate) are built on — and `typed` then checks it landed.
  */
-export function focusField(into: string): string {
+export function focusField(into: string, ref = "", onlyLook = false): string {
   const wanted = JSON.stringify(into.replace(/\s+/g, " ").trim().toLowerCase());
   const css = JSON.stringify(into);
+  const named = JSON.stringify(ref);
   return `(() => {
     ${FIND}
+    ${ref ? `${SELECTOR_FOR}${REFS}` : ""}
     const TEXTLESS = ["button", "submit", "reset", "checkbox", "radio", "file", "image", "hidden", "range", "color"];
     const editable = (el) =>
       !!el &&
@@ -346,7 +750,19 @@ export function focusField(into: string): string {
 
     let el = null;
     let how = { by: "focused", key: "" };
-    if (${css}) {
+    if (${named}) {
+      const got = fromRef(${named});
+      if (!got.el) return { stale: ${named}, why: got.why, role: got.role, name: got.name };
+      const hit = got.el;
+      el = editable(hit)
+        ? hit
+        : editable(hit.control)
+          ? hit.control
+          : [...hit.querySelectorAll("input, textarea, select, [contenteditable]")].find(editable) || null;
+      if (!el) return { problem: "notfield", focused: describe(hit) };
+      const source = sourcesOf(el)[0];
+      how = source ? { by: source.by, key: source.key } : { by: "selector", key: selectorFor(el) };
+    } else if (${css}) {
       const asked = query(${css});
       const hit = asked.el;
       if (hit) {
@@ -387,12 +803,14 @@ export function focusField(into: string): string {
       }
     }
 
+    // Asked only whether it is there — a sign-in checking for its form — so nothing is touched.
+    if (${onlyLook ? "true" : "false"}) return { there: true };
     // The editing host, not a paragraph inside it: selecting "all of it" means all of the editor.
     while (el.isContentEditable && el.parentElement && el.parentElement.isContentEditable) el = el.parentElement;
     intoView(el);
     el.focus({ preventScroll: true });
     const selection = getSelection();
-    if (${css}) {
+    if (${css} || ${named}) {
       if (typeof el.select === "function") el.select();
       else if (el.isContentEditable) {
         const range = document.createRange();
@@ -408,7 +826,8 @@ export function focusField(into: string): string {
       selection.addRange(range);
     }
     const kind = el instanceof HTMLSelectElement ? "select" : el.isContentEditable ? "rich" : "text";
-    return { name: describe(el), kind, before: el.isContentEditable ? el.innerText : el.value, ...how };
+    const secret = el instanceof HTMLInputElement && el.type === "password";
+    return { name: describe(el), kind, before: el.isContentEditable ? el.innerText : el.value, secret, ...how };
   })()`;
 }
 

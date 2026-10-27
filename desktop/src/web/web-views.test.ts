@@ -3,7 +3,16 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { emulationFor, fitted, parseRatio, reachesKith, VIEWPORT_PRESETS } from "./web-views";
+import {
+  changedBox,
+  emulationFor,
+  fitted,
+  listChanges,
+  parseRatio,
+  reachesKith,
+  viewportNamed,
+  VIEWPORT_PRESETS,
+} from "./web-views";
 
 /**
  * The letterbox, which is the whole of `resize`'s geometry.
@@ -196,5 +205,68 @@ describe("the device override", () => {
     expect(emulationFor({ live: true, viewport: phone, emulated: set }, 1)).toEqual({ act: "none" });
     expect(emulationFor({ live: true, viewport: null, emulated: set }, 1)).toEqual({ act: "disable" });
     expect(emulationFor({ live: true, viewport: null, emulated: null }, 1)).toEqual({ act: "none" });
+  });
+});
+
+describe("an element list that barely changed", () => {
+  const before = ['# Sign in', 'e4 textbox "Work email"', 'e5 textbox "Password"', 'e7 button "Sign in"', 'e8 link "Help"', "… 3 more further down"].join("\n");
+
+  it("is said as the lines that differ, matched by ref", () => {
+    const after = ['# Sign in', 'e4 textbox "Work email" = "a@b.c"', 'e5 textbox "Password"', 'e7 button "Sign in" [disabled]', 'e8 link "Help"', "… 3 more further down"].join("\n");
+    expect(listChanges(before, after)?.split("\n")).toEqual([
+      "changed since the last list (the rest still holds):",
+      '~ e4 textbox "Work email" = "a@b.c"',
+      '~ e7 button "Sign in" [disabled]',
+    ]);
+  });
+
+  it("says what went and what came", () => {
+    const filler = ['e10 link "Pricing"', 'e11 link "Docs"', 'e12 link "Blog"', 'e13 link "Careers"', 'e14 link "Status"'];
+    const longer = [...before.split("\n"), ...filler].join("\n");
+    const after = ['# Sign in', 'e4 textbox "Work email"', 'e5 textbox "Password"', 'e8 link "Help"', 'e9 button "Log out"', "… 4 more further down", ...filler].join("\n");
+    expect(listChanges(longer, after)?.split("\n").slice(1)).toEqual([
+      '- e7 button "Sign in"',
+      '+ e9 button "Log out"',
+      "~ … 4 more further down",
+    ]);
+  });
+
+  it("is the whole list when saying the change would be longer than the list", () => {
+    expect(listChanges('e1 button "Old"', 'e1 button "Old"\ne2 button "New"')).toBeNull();
+  });
+
+  it("is the whole list when most of it changed, or only its order did", () => {
+    const navigated = ['# Home', 'e20 link "Orders"', 'e21 link "Settings"'].join("\n");
+    expect(listChanges(before, navigated)).toBeNull();
+    const shuffled = before.split("\n").reverse().join("\n");
+    expect(listChanges(before, shuffled)).toBeNull();
+  });
+});
+
+describe("two pictures compared", () => {
+  const blank = (width: number, height: number) => Buffer.alloc(width * height * 4, 255);
+
+  it("finds the box around what differs, and nothing when nothing does", () => {
+    const a = blank(10, 10);
+    const b = Buffer.from(a);
+    expect(changedBox(a, b, 10, 10)).toBeNull();
+    for (const [x, y] of [[2, 3], [5, 6]] as const) b.fill(0, (y * 10 + x) * 4, (y * 10 + x) * 4 + 3);
+    expect(changedBox(a, b, 10, 10)).toEqual({ x: 2, y: 3, width: 4, height: 4, pixels: 2 });
+  });
+
+  it("does not count the noise a re-rendered gradient makes", () => {
+    const a = blank(4, 4);
+    const b = Buffer.from(a);
+    b[0] = 240; // fifteen levels in one channel
+    expect(changedBox(a, b, 4, 4)).toBeNull();
+  });
+});
+
+describe("a size named for a look", () => {
+  it("is a preset or a width and a height", () => {
+    expect(viewportNamed("phone")).toEqual(VIEWPORT_PRESETS.phone);
+    expect(viewportNamed("1440x900")).toEqual({ width: 1440, height: 900 });
+    expect(viewportNamed(" 390 × 844 ")).toEqual({ width: 390, height: 844 });
+    expect(() => viewportNamed("watch")).toThrow(/not a size I know/);
   });
 });

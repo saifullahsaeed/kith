@@ -218,6 +218,15 @@ describe("the built-in browser", () => {
       "moved focus to Password",
     );
     expect(digestOf("browser", { act: "scroll" }, ok({ moved: 0 }))).toBe("at the end");
+    // By ref, the row would otherwise say only "clicked": the ref is no name for a person.
+    expect(digestOf("browser", { act: "click", ref: "e12" }, ok({ clicked: "Send" }))).toBe("Send");
+    expect(digestOf("browser", { act: "click", text: "Send" }, ok({ clicked: "Send" }))).toBe("");
+    // A second look that saw nothing new, several at once, and a script that ran or stopped.
+    expect(digestOf("browser", { act: "look" }, ok({ same: "nothing has changed" }))).toBe("unchanged since the last look");
+    expect(digestOf("browser", { act: "look" }, ok({ images: [{ path: "/a" }, { path: "/b" }] }))).toBe("2 pictures");
+    expect(digestOf("browser", { act: "script" }, ok({ ran: "7 acts in 2.1s" }))).toBe("7 acts in 2.1s");
+    expect(digestOf("browser", { act: "script" }, ok({ ran: "x", failure: 'line 3: expected "Done"' }))).toMatch(/^stopped · line 3/);
+    expect(describeCall("browser", { act: "script" }).verb).toBe("drove the browser through a script");
   });
 
   it("sees a page that did not load, though the call answered", () => {

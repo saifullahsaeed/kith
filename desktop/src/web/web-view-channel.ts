@@ -129,8 +129,13 @@ export function installWebViewChannel(): void {
             String(asked.source ?? ""),
             String(asked.domain ?? ""),
             asked.profile ? String(asked.profile) : undefined,
+            views.partitionOf(at),
           );
         }
+        // The Open panel at a browser's folder, which is how macOS lets an app read a folder
+        // without Full Disk Access — see `cookies.grant`. A person's click, like the import.
+        case "cookie-grant":
+          return await cookies.grant(String((raw as { source?: unknown }).source ?? ""), getMainWindow());
         case "status":
           return views.status(at) ?? { error: "not open" };
         default:

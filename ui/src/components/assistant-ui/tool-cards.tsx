@@ -405,6 +405,10 @@ export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ c
   const url = s(value.url);
   const title = s(value.title);
   const options = s(value.options);
+  // Several pictures — a look at several sizes, or a script's looks — each kept as a file.
+  const shots = Array.isArray(value.images)
+    ? (value.images as unknown[]).filter(isObj).map((one) => s(one.path)).filter(Boolean)
+    : [];
   return (
     <div className="flex flex-col gap-2">
       {url || title ? (
@@ -426,7 +430,7 @@ export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ c
       {value.failure ? <p className="text-xs text-destructive">{s(value.failure)}</p> : null}
       {command === "click" && !value.clicked ? (
         <p className="text-xs text-muted-foreground">
-          Nothing called “{s(args.text ?? args.selector)}” to click
+          Nothing called “{s(args.text ?? args.selector ?? args.ref)}” to click
           {options ? (
             <>
               {" "}— the page offers <span className="text-foreground/85">{options}</span>
@@ -442,6 +446,25 @@ export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ c
       ) : null}
       {command === "look" && typeof value.shot === "string" ? (
         <Screenshot path={value.shot} width={value.width} height={value.height} />
+      ) : null}
+      {command === "look" && value.same ? <p className="text-xs text-muted-foreground">{s(value.same)}.</p> : null}
+      {command === "look" && value.changed ? <p className="text-xs text-muted-foreground">{s(value.changed)}</p> : null}
+      {command === "script" && value.acts ? (
+        <pre className="max-h-72 overflow-auto rounded-md bg-muted/30 p-2 text-[11.5px] leading-relaxed whitespace-pre-wrap text-foreground/80">
+          {s(value.acts)}
+        </pre>
+      ) : null}
+      {command === "script" && value.notes ? (
+        <pre className="max-h-48 overflow-auto rounded-md bg-muted/20 p-2 text-[11.5px] leading-relaxed whitespace-pre-wrap text-foreground/70">
+          {s(value.notes)}
+        </pre>
+      ) : null}
+      {shots.length ? (
+        <div className="flex flex-wrap gap-2">
+          {shots.map((path) => (
+            <Screenshot key={path} path={path} />
+          ))}
+        </div>
       ) : null}
       {command === "resize" && value.width ? (
         <p className="text-xs text-muted-foreground">

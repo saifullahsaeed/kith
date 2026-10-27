@@ -128,16 +128,23 @@ export function gitShortstat(text: string): string {
   return `${plural(Number(files), "file")} · +${plus} −${minus}`;
 }
 
-function browserDigest(command: string, r: Obj): string {
+function browserDigest(command: string, r: Obj, args?: Args): string {
   switch (command) {
     case "open":
       return short(r.title) || "loaded";
     case "read":
       return plural(lineCount(s(r.text)), "line");
     case "click":
-      return r.clicked ? "" : "nothing to click";
+      // A click by ref names nothing a person can read — "e12" — so what it hit is the subject.
+      if (r.clicked) return args?.ref && !args?.text ? short(r.clicked) : "";
+      return "nothing to click";
     case "look":
+      if (r.same) return "unchanged since the last look";
+      if (Array.isArray(r.images)) return plural(r.images.length, "picture");
+      if (r.changed) return `part changed · ${s(r.width)}×${s(r.height)}`;
       return r.width ? `screenshot ${s(r.width)}×${s(r.height)}` : "looked";
+    case "script":
+      return r.failure ? `stopped · ${short(r.failure)}` : short(r.ran);
     case "resize":
       return r.width ? `${s(r.width)} × ${s(r.height)}` : "";
     case "type":
@@ -172,7 +179,7 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
   const text = typeof value === "string" ? value : "";
   const list = Array.isArray(value) ? value : null;
 
-  if (name === "browser") return browserDigest(String(args?.act ?? ""), r);
+  if (name === "browser") return browserDigest(String(args?.act ?? ""), r, args);
   if (name.startsWith("plugin__")) {
     const [, plugin = "", command = ""] = /^plugin__(.+?)__(.+)$/.exec(name) ?? [];
     if (plugin === "browser") return browserDigest(command, r);

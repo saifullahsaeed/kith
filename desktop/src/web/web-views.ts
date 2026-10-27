@@ -56,17 +56,23 @@ import {
   boxOf,
   chooseOption,
   dispatchClick,
+  elements,
   focusField,
   locate,
+  pageText,
   picker,
   pressKey,
   scrollPage,
   seen,
   typed,
+  type Elements,
   type FieldBy,
   type Focused,
   type Located,
+  type Stale,
 } from "./page-scripts";
+import * as signIns from "./sign-ins";
+import { sourcesFor } from "./source-maps";
 
 /**
  * How long any one act may take, end to end, before it answers with what it has.
@@ -86,9 +92,17 @@ const LOAD_TIMEOUT_MS = 25_000;
 const SETTLE_WAIT_MS = 12_000;
 /** After `did-stop-loading`, a moment for late scripts to paint before a read or a shot. */
 const SETTLE_MS = 450;
-/** How long a click is given to *start* navigating before its answer is composed. Generous,
- *  because input dispatched inside the page reaches it a beat later than a widget event would. */
-const NAVIGATION_GRACE_MS = 1_200;
+/** The longest a click or a key waits for the page to show what it did, when nothing navigates.
+ *  It used to be the wait every time: 1.2 seconds for a navigation that, on a single-page app,
+ *  never comes, then `SETTLE_MS` more — a flat 1.66s on all 368 clicks and key presses measured,
+ *  whatever they did. Now it is only the cap; see `settleAfterInput`. */
+const INPUT_SETTLE_MS = 1_650;
+/** The least an input waits before it may be called finished — long enough for a link's
+ *  navigation to have announced itself, which it does within a few milliseconds. */
+const INPUT_MIN_MS = 150;
+/** How long the page has to have been without a request of the input's making before it is
+ *  done: the gap a `fetch` leaves between landing and the render it was for. */
+const QUIET_MS = 120;
 /** The cap `render-service` uses for extracted text, for the same reason: tool output has to be
  *  a predictable size, and a model reading a page does not need the eight-thousand-and-first
  *  character to know what the page says. */
@@ -187,6 +201,8 @@ export interface TabSummary {
   loading: boolean;
   /** A tab with a cookie jar of its own — see `openTab`. */
   private: boolean;
+  /** The login this tab is signed in as, with that login's own jar — "" for the browser's own. */
+  login: string;
 }
 
 /**
@@ -211,7 +227,7 @@ interface Problem {
 export type Step =
   | { kind: "goto"; url: string }
   | { kind: "click"; role: string; name: string; selector: string; point: string; openedTab: boolean }
-  | { kind: "fill"; by: FieldBy; key: string; text: string }
+  | { kind: "fill"; by: FieldBy; key: string; text: string; secret?: boolean; page?: string }
   | { kind: "select"; by: FieldBy; key: string; option: string }
   | { kind: "press"; key: string }
   | { kind: "wait"; text: string; selector: string; url: string; gone: boolean };
@@ -377,6 +393,36 @@ interface Held {
   /** The raw pixels behind `frame`, only while the tab is on screen, so an unchanged page is not
    *  encoded and sent again every second. Dropped when it rests: megabytes nobody will compare. */
   pixels: Buffer | null;
+  /** When the page last stopped loading, so a settle on a page that finished long ago does not
+   *  wait out a "moment for late scripts" that passed minutes back. */
+  stoppedAt: number;
+  /** The element list the model was last given for this tab — so an answer whose page has not
+   *  changed says so in a few words instead of repeating sixty lines. */
+  shownElements: string;
+  /** The turn that list was given in. A list from an earlier turn may have been folded out of what
+   *  the model can see, so only one from this turn is anything to say "unchanged" against. */
+  shownTurn: string;
+  /** The login this tab is signed in as — see `sign-ins.ts` — or "" for the browser's own jar. */
+  login: string;
+  /** How far into `steps` a sign-in has already been looked for, so one is kept once — and where
+   *  the next one can start: a second sign-in in the same tab is its own steps, not the first
+   *  one's with everything done in between. */
+  signInChecked: number;
+  /** Set while a kept sign-in is being replayed, so the replay is not kept all over again. */
+  signingIn: boolean;
+  /** When the main frame last began a navigation — how an edit's full reload is told apart. */
+  navigatedAt: number;
+  /** The last picture the model was given of each page and size, small, for `look` to compare
+   *  the next one against. See `pictureOf`. */
+  looked: Map<string, Looked>;
+}
+
+/** One picture the model has been given, kept small enough to compare cheaply. */
+interface Looked {
+  turn: string;
+  bitmap: Buffer;
+  width: number;
+  height: number;
 }
 
 /**
@@ -656,15 +702,7 @@ export async function resize(
     viewport = null;
   }
 
-  one.viewport = viewport;
-  const pane = one.browser.active === one ? one.browser.rect : null;
-  const placed = pane
-    ? fitted(pane, viewport)
-    : viewport
-      ? { x: 0, y: 0, ...viewport, scale: 1 }
-      : { ...DEFAULT_BOUNDS, scale: 1 };
-  applyBounds(one, placed);
-  announce(one);
+  const placed = setViewport(one, viewport);
   /* The size the page is **laid out** at, and separately how much of it is on screen.
    *
    * These were one number and it was the wrong one. A viewport bigger than the pane used to be
@@ -677,6 +715,35 @@ export async function resize(
   // `scale` rides in on the status rather than being named here — one source for it, so the
   // number the pane draws and the number the answer carries cannot drift apart.
   return { width: size.width, height: size.height, ...statusOf(one) };
+}
+
+/** Lay one tab out at a viewport, or at the pane with none, and say where it went. */
+function setViewport(one: Held, viewport: { width: number; height: number } | null): Placed {
+  one.viewport = viewport;
+  const pane = one.browser.active === one ? one.browser.rect : null;
+  const placed = pane
+    ? fitted(pane, viewport)
+    : viewport
+      ? { x: 0, y: 0, ...viewport, scale: 1 }
+      : { ...DEFAULT_BOUNDS, scale: 1 };
+  applyBounds(one, placed);
+  announce(one);
+  return placed;
+}
+
+/** A size as `look` and a script name one: a preset, or "390x844". */
+export function viewportNamed(raw: string): { width: number; height: number } {
+  const said = String(raw ?? "").trim().toLowerCase();
+  const preset = VIEWPORT_PRESETS[said];
+  if (preset) return { ...preset };
+  const pair = /^(\d{3,4})\s*[x×]\s*(\d{3,4})$/.exec(said);
+  if (pair) {
+    return {
+      width: clampDimension(Number(pair[1]), VIEWPORT_RANGE.width),
+      height: clampDimension(Number(pair[2]), VIEWPORT_RANGE.height),
+    };
+  }
+  throw new Error(`${raw} is not a size I know. Name a preset (${Object.keys(VIEWPORT_PRESETS).join(", ")}) or write one as 390x844.`);
 }
 
 /**
@@ -831,7 +898,13 @@ function close(one: Held): void {
   detach(one);
   for (const popup of one.popups) if (!popup.isDestroyed()) popup.close();
   one.popups.clear();
-  if (!one.contents.webContents.isDestroyed()) one.contents.webContents.close();
+  if (!one.contents.webContents.isDestroyed()) {
+    inFlight.delete(one.contents.webContents.id);
+    lastRequest.delete(one.contents.webContents.id);
+    lastBegan.delete(one.contents.webContents.id);
+    one.contents.webContents.close();
+  }
+  one.looked.clear();
   // A private tab's jar goes with the last tab using it — that is what private means here.
   const shared = [...browsers.values()].some((browser) =>
     browser.tabs.some((tab) => tab !== one && tab.partition === one.partition),
@@ -860,13 +933,18 @@ export function status(at: Target): ViewStatus | null {
  */
 function openTab(
   browser: Browser,
-  how: { url?: string; activate: boolean; private?: boolean; partition?: string },
+  how: { url?: string; activate: boolean; private?: boolean; partition?: string; login?: string },
 ): Held | null {
   if (browser.tabs.length >= MAX_TABS) return null;
   /* A private tab gets a jar of its own, in memory only, gone when the tab closes: logged out when
    * the other tabs are logged in, or signed in as a second person beside the first. A tab a link
-   * opens from a private tab shares that tab's jar, because the link was clicked in that session. */
-  const partition = how.private ? `kith-private-${randomUUID()}` : (how.partition ?? BROWSER_PARTITION);
+   * opens from a private tab shares that tab's jar, because the link was clicked in that session.
+   * A login's tab gets that login's jar, which persists — see `sign-ins.ts`. */
+  const partition = how.private
+    ? `kith-private-${randomUUID()}`
+    : how.login
+      ? `${LOGIN_PARTITION}${how.login}`
+      : (how.partition ?? BROWSER_PARTITION);
   const one = makeTab(browser, partition);
   // After the tab it was opened from, the way a browser does, so a run of links opened from one
   // page stays beside it rather than at the far end of the strip.
@@ -985,24 +1063,206 @@ function titleOf(one: Held): string {
 export async function navigate(
   at: Target,
   url: string,
-  how: { newTab?: boolean; private?: boolean } = {},
-): Promise<ViewStatus> {
+  how: { newTab?: boolean; private?: boolean; login?: string | undefined } = {},
+): Promise<ViewStatus & { signed_in?: string }> {
   const browser = browserFor(at);
   const target = normalise(url);
   if (!target) return { ...statusOf(browser), failure: `${url} is not an address I can open.` };
+  const login = how.login ? signIns.loginSlug(how.login) : "";
+  if (how.login && !login) {
+    return { ...statusOf(browser), failure: `"${how.login}" is not a login name I can use. Name it in letters and digits — "admin", "member".` };
+  }
   let one = touch(browser.active);
-  if (!one || how.newTab || how.private) {
+  if (login) {
+    /* A login's tab, rather than whichever tab is in front: the one already signed in as it if
+     * there is one, otherwise a new tab on its jar. Asking for "admin" in a tab signed in as
+     * somebody else would otherwise quietly act as them. */
+    const mine = one?.login === login ? one : browser.tabs.find((tab) => tab.login === login);
+    if (mine && !how.newTab) {
+      bringForward(browser, mine);
+      one = mine;
+    } else {
+      const opened = openTab(browser, { activate: true, login });
+      if (!opened) return { ...statusOf(browser), failure: tabsFull(browser) };
+      one = opened;
+    }
+  } else if (!one || how.newTab || how.private) {
     const opened = openTab(browser, { activate: true, private: how.private === true });
     if (!opened) return { ...statusOf(browser), failure: tabsFull(browser) };
     one = opened;
   }
   // An `open` starts a flow: what `save_test` writes out is everything from here.
   one.steps = [{ kind: "goto", url: target }];
+  one.signInChecked = 0;
   const started = Date.now();
   await loadInto(one, target);
   await settle(one, ACT_BUDGET_MS - (Date.now() - started));
+  const signed = one.login ? await signInAs(at, one) : "";
   announce(one);
-  return statusOf(one);
+  return { ...statusOf(one), ...(signed ? { signed_in: signed } : {}) };
+}
+
+/**
+ * After a login's tab has loaded: sign it in from what was kept, if its sign-in form is showing.
+ *
+ * The form showing is the whole test, read off the page rather than guessed from the address: a
+ * site that is still signed in shows its app and the steps are not touched; one whose session ran
+ * out shows the form, and the steps that worked last time are put through it — no model rounds.
+ */
+async function signInAs(at: Target, one: Held): Promise<string> {
+  const origin = originOf(one.contents.webContents.getURL());
+  const as = `as ${one.login}`;
+  if (!origin) return as;
+  const site = new URL(origin).host;
+  const saved = signIns.savedFor(one.login, origin);
+  if (!saved) return `${as}, in its own cookies. No sign-in is kept for ${site} yet — sign in once in this tab and it will be.`;
+  if ("why" in saved) return `${as}, but ${saved.why}. Sign in by hand and it is kept again.`;
+  const first = saved.steps.find((step) => step.kind === "fill");
+  if (!first || first.kind !== "fill") return as;
+  if (!(await fieldShowing(one, first.key))) return `${as} — no sign-in form here, so the kept sign-in for ${site} was not needed.`;
+  const started = Date.now();
+  const failed = await replaySignIn(at, one, saved.steps);
+  if (failed) {
+    return `${as} — the kept sign-in for ${site} did not work (${failed}). Sign in by hand; what works is kept in its place.`;
+  }
+  const took = ((Date.now() - started) / 1000).toFixed(1);
+  return `${as} — signed in with the kept sign-in for ${site} in ${took}s.`;
+}
+
+/**
+ * A login's tab that has landed on its own sign-in form some other way than `open` — a click into
+ * a page whose session had run out, a reload, a key — signs itself in again the same way.
+ *
+ * Measured, this is the usual way it happens: the session ends while he is working in the tab, the
+ * next click lands on the form, and he types the password in again from the conversation. **Except
+ * after a sign-out**: a click on "Log out" that lands on the form is the outcome he asked for, and
+ * signing straight back in would make a working sign-out look broken. That is said instead.
+ */
+async function signInAgain(at: Target, one: Held, signingOut: boolean): Promise<string> {
+  if (!one.login || one.signingIn) return "";
+  const origin = originOf(one.contents.webContents.getURL());
+  const saved = origin ? signIns.savedFor(one.login, origin) : null;
+  if (!saved || "why" in saved) return "";
+  const first = saved.steps.find((step) => step.kind === "fill");
+  if (!first || first.kind !== "fill" || !(await fieldShowing(one, first.key))) return "";
+  if (signingOut) {
+    return `signed out — the kept sign-in for ${one.login} is not used after a sign-out; open with login "${one.login}" to sign in again`;
+  }
+  const started = Date.now();
+  const failed = await replaySignIn(at, one, saved.steps);
+  if (failed) return `signed out, and the kept sign-in for ${one.login} did not work (${failed}) — sign in by hand`;
+  return `signed out (the session had ended) — signed in again as ${one.login} with the kept sign-in in ${((Date.now() - started) / 1000).toFixed(1)}s`;
+}
+
+/** Put a kept sign-in through the form on the page. "" when it got past the form, else why not. */
+async function replaySignIn(at: Target, one: Held, steps: signIns.ReplayStep[]): Promise<string> {
+  const from = steps.findIndex((step) => step.kind === "fill");
+  one.signingIn = true;
+  try {
+    for (const [index, step] of steps.entries()) {
+      if (index < from) continue;
+      if (step.kind === "fill") await type(at, step.text, step.key);
+      else if (step.kind === "select") await type(at, step.option, step.key);
+      else if (step.kind === "click") await click(at, step.selector ? { selector: step.selector } : { text: step.name });
+      else if (step.kind === "press") await press(at, step.key);
+      else if (step.kind === "wait") {
+        const waited = await waitFor(at, { text: step.text, selector: step.selector, url: step.url, gone: step.gone });
+        if (!waited.found) return `step ${index - from + 1}: ${waited.waited}`;
+      }
+    }
+  } catch (error) {
+    return String((error as Error).message ?? error).split("\n")[0] ?? "a step failed";
+  } finally {
+    one.signingIn = false;
+    // Its own steps are what was kept, not a new sign-in to keep.
+    one.signInChecked = one.steps.length;
+  }
+  const secret = [...steps].reverse().find((step) => step.kind === "fill" && step.secret);
+  if (secret && secret.kind === "fill" && (await fieldShowing(one, secret.key))) {
+    return "the sign-in form was still there afterwards";
+  }
+  return "";
+}
+
+/**
+ * Keep the sign-in a login's tab just got through, if it just got through one.
+ *
+ * Read off the page: a password was typed since the tab's last `open` and the field it went into
+ * is not on the page any more. A wrong password or a second factor leaves the field there, so
+ * nothing is kept until it is genuinely gone. What is kept starts at the first field filled after
+ * the last navigation and ends with the act that submitted it — the steps that get past the form,
+ * not the clicks that found it.
+ */
+async function keepSignIn(one: Held): Promise<string> {
+  if (!one.login || one.signingIn) return "";
+  const steps = one.steps;
+  let secret = -1;
+  for (let index = steps.length - 1; index >= one.signInChecked; index -= 1) {
+    const step = steps[index];
+    if (step?.kind === "fill" && step.secret) {
+      secret = index;
+      break;
+    }
+  }
+  if (secret < 0) return "";
+  const password = steps[secret] as Extract<Step, { kind: "fill" }>;
+  if (await fieldShowing(one, password.key)) return "";
+  const checked = one.signInChecked;
+  one.signInChecked = steps.length;
+  let lastGoto = -1;
+  for (let index = secret; index >= 0; index -= 1) {
+    if (steps[index]?.kind === "goto") {
+      lastGoto = index;
+      break;
+    }
+  }
+  const from = Math.max(lastGoto + 1, checked);
+  const start = steps.findIndex((step, index) => index >= from && (step.kind === "fill" || step.kind === "select"));
+  if (start < 0 || start > secret) return "";
+  const flow: signIns.ReplayStep[] = [];
+  for (const step of steps.slice(start)) {
+    if (step.kind === "fill") flow.push({ kind: "fill", by: step.by, key: step.key, text: step.text, secret: step.secret === true });
+    else if (step.kind === "select") flow.push({ kind: "select", by: step.by, key: step.key, option: step.option });
+    else if (step.kind === "click") {
+      if (step.point) return `signed in as ${one.login}, but one of its clicks was at a point on the screen, so it was not kept`;
+      flow.push({ kind: "click", role: step.role, name: step.name, selector: step.selector });
+    } else if (step.kind === "press") flow.push({ kind: "press", key: step.key });
+    else if (step.kind === "wait") flow.push(step);
+  }
+  const first = steps[start];
+  const page = (first?.kind === "fill" && first.page) || password.page || one.contents.webContents.getURL();
+  const origin = originOf(page);
+  if (!origin) return "";
+  const why = signIns.save(one.login, origin, page, flow);
+  const site = new URL(origin).host;
+  return why
+    ? `signed in as ${one.login}, but ${why}`
+    : `kept as ${one.login}'s sign-in for ${site} — open it with login "${one.login}" and it signs itself in from now on`;
+}
+
+/** Is the field a sign-in step names on the page — found the way `type` would find it? */
+async function fieldShowing(one: Held, key: string): Promise<boolean> {
+  if (!key) return false;
+  try {
+    const found = (await one.contents.webContents.executeJavaScript(focusField(key, "", true), false)) as Focused | { there: boolean };
+    return "there" in found && found.there === true;
+  } catch {
+    return false;
+  }
+}
+
+function originOf(raw: string): string {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : "";
+  } catch {
+    return "";
+  }
+}
+
+/** The cookie jar the tab in front uses — where a login copied from another browser belongs. */
+export function partitionOf(at: Target): string {
+  return browsers.get(at.owner)?.active?.partition ?? BROWSER_PARTITION;
 }
 
 /** Load an address into one tab and record how it went. Resolves when the load has answered —
@@ -1040,7 +1300,8 @@ export async function reload(at: Target): Promise<ViewStatus> {
 
 /** What a person would read on the page. `innerText`, for the reason `render-service` gives:
  *  it respects layout, so it skips hidden nodes and keeps the line breaks that make the result
- *  legible instead of one run-on paragraph.
+ *  legible instead of one run-on paragraph — and then what the fields hold, which `innerText`
+ *  never says (`pageText`).
  *
  *  Not a user gesture. Everything that *acts* on the page is run as one, because that is what a
  *  person's hand would be; reading is not, and a gesture handed to a page for a read is a few
@@ -1048,10 +1309,7 @@ export async function reload(at: Target): Promise<ViewStatus> {
 export async function read(at: Target): Promise<{ text: string } & ViewStatus> {
   const one = required(at);
   await settle(one);
-  const text = (await one.contents.webContents.executeJavaScript(
-    "document.body ? document.body.innerText : ''",
-    false,
-  )) as string;
+  const text = (await one.contents.webContents.executeJavaScript(pageText(), false)) as string;
   const trimmed =
     text.length > MAX_TEXT_CHARS
       ? `${text.slice(0, MAX_TEXT_CHARS)}\n… [truncated, ${text.length} chars total]`
@@ -1084,10 +1342,11 @@ export async function click(
   where: {
     text?: string | undefined;
     selector?: string | undefined;
+    ref?: string | undefined;
     x?: number | undefined;
     y?: number | undefined;
   },
-): Promise<{ clicked: string; options: string[] } & ViewStatus> {
+): Promise<{ clicked: string; options: string[]; signed_in?: string } & ViewStatus> {
   const one = required(at);
   const contents = one.contents.webContents;
   let point: { x: number; y: number };
@@ -1100,9 +1359,10 @@ export async function click(
     described = `${where.x},${where.y}`;
   } else {
     const found = (await contents.executeJavaScript(
-      locate(where.selector ?? "", where.text ?? ""),
+      locate(where.selector ?? "", where.text ?? "", where.ref ?? ""),
       false,
     )) as Located;
+    if ("stale" in found) throw await staleRef(one, found);
     if ("options" in found) return { clicked: "", options: found.options, ...statusOf(one) };
     if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
     if ("unreachable" in found) {
@@ -1132,13 +1392,14 @@ export async function click(
     point: typeof where.x === "number" ? `${where.x},${where.y}` : "",
     openedTab: opened !== null,
   });
+  const kept = (await keepSignIn(one)) || (await signInAgain(at, one, /\b(log|sign)\s*-?\s*out\b/i.test(described)));
   announce(one);
   const clicked = covered
     ? `${described} — but "${covered}" was on top of it and took the click`
     : opened
       ? `${described} — it opened in a new tab, ${opened.id}${opened.browser.active === opened ? ", now in front" : ", behind this one"}`
       : described;
-  return { clicked, options: [], ...statusOf(one) };
+  return { clicked, options: [], ...statusOf(one), ...(kept ? { signed_in: kept } : {}) };
 }
 
 /**
@@ -1158,16 +1419,21 @@ export async function type(
   at: Target,
   text: string,
   into = "",
+  ref = "",
 ): Promise<{ into: string } & ViewStatus> {
   const one = required(at);
   const contents = one.contents.webContents;
-  const field = (await contents.executeJavaScript(focusField(into), true)) as Focused;
+  const field = (await contents.executeJavaScript(focusField(into, ref), true)) as Focused;
 
+  if ("stale" in field) throw await staleRef(one, field);
   if ("fields" in field) {
     const list = field.fields.length ? `The fields on the page are: ${field.fields.join(", ")}.` : "The page has no fields to type into.";
     throw new Error(`Nothing on the page is a field called "${into}", so nothing was typed. ${list}`);
   }
   if ("problem" in field) {
+    if (field.problem === "notfield") {
+      throw new Error(`${ref} is ${field.focused}, which is not a field, so nothing was typed. Pick a textbox from the list.`);
+    }
     throw new Error(
       field.problem === "frame"
         ? "What has focus is inside an embedded frame, which typing cannot reach. Name the field with `into` if it is on the page itself."
@@ -1186,13 +1452,13 @@ export async function type(
     recordStep(one, { kind: "select", by: field.by, key: field.key, option: chosen.chose });
   } else {
     await contents.insertText(text);
-    const result = (await contents.executeJavaScript(typed(text, field.before, !!into), true)) as {
+    const result = (await contents.executeJavaScript(typed(text, field.before, !!into || !!ref), true)) as {
       landed: boolean;
     };
     if (!result.landed) {
       throw new Error(`${field.name} did not take the text — the page may be rejecting input there. \`look\` at it to see why.`);
     }
-    recordStep(one, { kind: "fill", by: field.by, key: field.key, text });
+    recordStep(one, { kind: "fill", by: field.by, key: field.key, text, secret: field.secret, page: contents.getURL() });
   }
   await settle(one);
   announce(one);
@@ -1201,7 +1467,7 @@ export async function type(
 
 /** A key that is an instruction rather than a character. Answers with `did`, what the key
  *  actually did — see `pressKey` for why that has to be asked rather than assumed. */
-export async function press(at: Target, key: string): Promise<{ did: string } & ViewStatus> {
+export async function press(at: Target, key: string): Promise<{ did: string; signed_in?: string } & ViewStatus> {
   const one = required(at);
   const named = KEYS[key];
   if (!named) throw new Error(`${key} is not a key this can press.`);
@@ -1212,12 +1478,13 @@ export async function press(at: Target, key: string): Promise<{ did: string } & 
   };
   await settleAfterInput(one, since);
   recordStep(one, { kind: "press", key });
+  const kept = (await keepSignIn(one)) || (await signInAgain(at, one, false));
   announce(one);
   const on = answer.on ? ` on ${answer.on}` : "";
   const did = answer.did
     ? `${answer.did}`
     : `${key} reached the page${on}, and nothing further happens for it by default there`;
-  return { did, ...statusOf(one) };
+  return { did, ...statusOf(one), ...(kept ? { signed_in: kept } : {}) };
 }
 
 /** Scroll the page, or the panel inside it that actually scrolls. Answers with how far it really
@@ -1250,7 +1517,14 @@ const WAIT_POLL_MS = 150;
  */
 export async function waitFor(
   at: Target,
-  what: { text?: string | undefined; selector?: string | undefined; url?: string | undefined; gone?: boolean | undefined },
+  what: {
+    text?: string | undefined;
+    selector?: string | undefined;
+    url?: string | undefined;
+    gone?: boolean | undefined;
+    /** How long to wait, up to `WAIT_MS`. Zero asks once — a script's `visible`. */
+    within?: number | undefined;
+  },
 ): Promise<{ found: boolean; waited: string } & ViewStatus> {
   const one = required(at);
   const contents = one.contents.webContents;
@@ -1273,16 +1547,19 @@ export async function waitFor(
       return false; // mid-navigation: the page it asked went away; the next poll asks the new one
     }
   };
+  const limit = typeof what.within === "number" ? Math.max(0, Math.min(WAIT_MS, what.within)) : WAIT_MS;
   let found = false;
-  while (Date.now() - started < WAIT_MS) {
+  for (;;) {
     if ((await check()) !== gone) {
       found = true;
       break;
     }
+    if (Date.now() - started >= limit) break;
     await delay(WAIT_POLL_MS);
   }
   const took = ((Date.now() - started) / 1000).toFixed(1);
-  recordStep(one, { kind: "wait", text, selector, url, gone });
+  // A look with no wait in it (`within: 0`) is a question, not something a saved test should check.
+  if (limit > 0) recordStep(one, { kind: "wait", text, selector, url, gone });
   announce(one);
   if (found) {
     const said = url ? `${naming} came up` : gone ? `${naming} went away` : `${naming} appeared`;
@@ -1290,10 +1567,58 @@ export async function waitFor(
   }
   const didnt = url ? `${naming} did not come up` : gone ? `${naming} was still there` : `${naming} did not appear`;
   const now = url ? ` — it is ${contents.getURL()}` : "";
-  return { found, waited: `${didnt} within ${WAIT_MS / 1000}s${now}`, ...statusOf(one) };
+  return { found, waited: `${didnt} within ${(limit / 1000).toFixed(limit % 1000 ? 1 : 0)}s${now}`, ...statusOf(one) };
 }
 
 class SelectorError extends Error {}
+
+/** How long after an edit the page has to start showing it before it is taken not to concern the
+ *  page. A dev server's watcher and hot update are tens of milliseconds; this is for a slow one. */
+const EDIT_REACTION_MS = 900;
+/** The most an edit's hot update or reload is waited for once it has begun. */
+const EDIT_SETTLE_MS = 3_000;
+
+/**
+ * What an edit did to the page in front, when that page is an app served from this machine.
+ *
+ * **The round this saves.** 56 times he edited a file and then, by hand, reloaded the tab, read
+ * it, looked at it or asked for its errors — a round or three of the model to find out whether the
+ * edit took. A dev server already knows: it pushes the change to the page within milliseconds, as a
+ * hot update (a request for the new module) or a full reload (a navigation). So the edit's own
+ * answer waits for that, briefly, and says what came of it.
+ *
+ * Silent when the page did not react — an edit to a file this page does not use, a backend file,
+ * a page that is not an app being built — so an edit that has nothing to do with the browser costs
+ * a fraction of a second and says nothing. `since` is when the write began, in this machine's
+ * clock, so a hot update that beat this call here still counts.
+ */
+export async function afterEdit(
+  at: Target,
+  since: number,
+): Promise<{ reacted: "" | "reloaded" | "updated"; took: number } & Partial<ViewStatus>> {
+  const one = browsers.get(at.owner)?.active;
+  const contents = one?.contents.webContents;
+  if (!one || !contents || contents.isDestroyed() || !servedHere(contents.getURL())) return { reacted: "", took: 0 };
+  const id = contents.id;
+  const reacted = (): "" | "reloaded" | "updated" =>
+    one.navigatedAt >= since ? "reloaded" : (lastBegan.get(id) ?? 0) >= since ? "updated" : "";
+  const deadline = Date.now() + EDIT_REACTION_MS;
+  while (!reacted() && Date.now() < deadline) await delay(25);
+  const how = reacted();
+  if (!how) return { reacted: "", took: 0 };
+  if (how === "reloaded") {
+    await settle(one);
+  } else {
+    const cap = Date.now() + EDIT_SETTLE_MS;
+    while (Date.now() < cap) {
+      if (!waitingSince(one, since) && Date.now() - (lastRequest.get(id) ?? 0) >= QUIET_MS) break;
+      await delay(25);
+    }
+  }
+  await contents.executeJavaScript(NEXT_FRAME, false).catch(() => undefined);
+  touch(one);
+  return { reacted: how, took: Date.now() - since, ...statusOf(one) };
+}
 
 /**
  * What has gone wrong out of sight in the tab in front: every problem it is holding with `all`,
@@ -1312,6 +1637,141 @@ export function problems(at: Target, all = false): string[] {
 export function steps(at: Target): { steps: Step[]; tab: string; private: boolean } {
   const one = required(at);
   return { steps: [...one.steps], tab: one.id, private: one.private };
+}
+
+/**
+ * The front tab's element list, for the answer to an act that may have changed the page.
+ *
+ * **What makes the next round unnecessary.** Most `click`s were followed by a `read` and most
+ * `open`s by a `read` or a `look`, to find out what was there now — a round of the model each,
+ * at seconds apiece, against milliseconds for this. With the list on the answer, the next act
+ * can name what it wants by ref straight away.
+ *
+ * Said in full only when it differs from the list the model was last given for this tab, unless
+ * `always` (a `read` is asked for, so it is answered in full). An answer is re-read on every later
+ * round of a turn, so sixty unchanged lines on a click that opened nothing are paid for again and
+ * again; "unchanged" is the same information in five words. And when only a few lines differ —
+ * a menu opened, a field filled, a row added — it is those lines (`listChanges`), because the
+ * difference *is* what the act did.
+ *
+ * Both short forms are said only against a list given **this turn** (`turn`). A list from an
+ * earlier turn may have been folded out of what the model can see, and "unchanged" against a list
+ * it no longer has is no answer. A caller that names no turn is taken to be the same one, which is
+ * what this did before turns were said.
+ *
+ * `{}` when there is no page, or the page would not answer in time — an act's answer is never
+ * held up or failed for the sake of its list.
+ */
+export async function elementsFor(at: Target, always = false, turn = ""): Promise<{ elements?: string }> {
+  const one = browsers.get(at.owner)?.active;
+  if (!one || one.contents.webContents.isDestroyed()) return {};
+  const got = await listOf(one);
+  if (!got) return {};
+  const held = !turn || one.shownTurn === turn ? one.shownElements : "";
+  one.shownElements = got.text;
+  one.shownTurn = turn;
+  if (!got.text) return { elements: "nothing on the page to click or type into" };
+  if (always || !held) return { elements: got.text };
+  if (got.text === held) return { elements: "unchanged — the list you were last given for this tab still holds" };
+  return { elements: listChanges(held, got.text) ?? got.text };
+}
+
+/**
+ * What changed between two element lists, as the lines that differ — or null when the whole list
+ * says it better.
+ *
+ *     changed since the last list (the rest still holds):
+ *     - e7 button "Sign in"
+ *     + e31 button "Log out"
+ *     ~ e12 textbox "Search" = "shoes"
+ *
+ * Lines are matched by ref, so an element whose state or value moved is one `~` line rather than
+ * a removal and an addition; headings and the "… more" counts are matched by what they are. Null
+ * when nothing but the order moved, when the changes are more than half the new list — a page
+ * that navigated has new refs throughout, and a diff of everything is the list with noise on it —
+ * and when saying the changes would take more characters than saying the list.
+ */
+export function listChanges(before: string, after: string): string | null {
+  const keyOf = (line: string): string => {
+    const ref = /^(e\d+) /.exec(line);
+    if (ref) return ref[1] as string;
+    if (/^… \d+ more above$/.test(line)) return "…above";
+    if (/^… \d+ more further down$/.test(line)) return "…below";
+    return line;
+  };
+  const was = new Map(before.split("\n").map((line) => [keyOf(line), line] as const));
+  const now = after.split("\n");
+  const kept = new Set(now.map(keyOf));
+  const gone = [...was].filter(([key]) => !kept.has(key)).map(([, line]) => `- ${line}`);
+  const moved: string[] = [];
+  for (const line of now) {
+    const old = was.get(keyOf(line));
+    if (old === undefined) moved.push(`+ ${line}`);
+    else if (old !== line) moved.push(`~ ${line}`);
+  }
+  const changes = [...gone, ...moved];
+  if (!changes.length || changes.length * 2 > now.length) return null;
+  const said = `changed since the last list (the rest still holds):\n${changes.join("\n")}`;
+  // Measured on small pages, a diff of a five-line list was longer than the list. Only when it
+  // is the shorter way to say it.
+  return said.length < after.length ? said : null;
+}
+
+/** Refs handed out so far, across every tab, so no two pages ever share one — see `REFS`. */
+let refsIssued = 0;
+/** How long a list may take. A DOM walk of an ordinary page is a few milliseconds; this is for
+ *  the page that is mid-navigation and answers nothing. */
+const LIST_MS = 1_500;
+
+async function listOf(one: Held): Promise<Elements | null> {
+  const contents = one.contents.webContents;
+  /* Where each element was written, on a page served from this machine — an app being built,
+   * whose source is on this disk. A site on the internet has no source here to point at. */
+  const local = servedHere(contents.getURL());
+  try {
+    const got = (await Promise.race([
+      contents.executeJavaScript(elements(refsIssued, local), false),
+      delay(LIST_MS).then(() => null),
+    ])) as Elements | null;
+    if (!got || typeof got.text !== "string") return null;
+    refsIssued = Math.max(refsIssued, Number(got.next) || 0);
+    if (!local || !got.where) return got;
+    const found = await sourcesFor(got.where);
+    const lines = got.text.split("\n");
+    for (const [index, said] of Object.entries(found)) {
+      const at = Number(index);
+      if (lines[at] !== undefined) lines[at] = `${lines[at]} @${said}`;
+    }
+    return { ...got, text: lines.join("\n") };
+  } catch {
+    return null;
+  }
+}
+
+/** Is this page served from this machine — `localhost`, `127.0.0.1` and the like? */
+function servedHere(raw: string): boolean {
+  try {
+    return isLoopback(new URL(raw).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** A ref that names nothing now, said with what *is* there — the list is the useful half of the
+ *  miss, the same way `click`'s options are. Counted as given, so the next answer can say
+ *  "unchanged" against it. */
+async function staleRef(one: Held, stale: Stale): Promise<Error> {
+  const what = stale.role ? ` (${stale.role}${stale.name ? ` "${stale.name}"` : ""})` : "";
+  const why =
+    stale.why === "unknown"
+      ? `${stale.stale} is not a ref on this page — refs belong to the page they were listed on, and this one has changed since.`
+      : stale.why === "hidden"
+        ? `${stale.stale}${what} is on the page but not drawn right now — in a closed menu or panel, perhaps.`
+        : `${stale.stale}${what} is not on the page any more, or more than one thing now goes by its name.`;
+  const now = await listOf(one);
+  if (!now) return new Error(why);
+  one.shownElements = now.text;
+  return new Error(`${why} Nothing was done. What is there now:\n${now.text || "nothing to click or type into"}`);
 }
 
 /** At most this many steps in one recording — a flow longer than this is several tests. */
@@ -1339,6 +1799,178 @@ export async function shot(
   return capture(one, crop);
 }
 
+/** One picture a `look` hands back: the PNG, unless nothing changed since the last one the model
+ *  was given — see `pictureOf` — and what to tell it about that. */
+export interface Picture {
+  png: string;
+  width: number;
+  height: number;
+  /** The size it was taken at, when a `look` asked for several: "phone 390×844". */
+  size?: string;
+  /** Said instead of a picture: nothing has changed since the last one. */
+  same?: string;
+  /** Said with a picture of only part of the page: what changed, and where. */
+  changed?: string;
+}
+
+/** The most sizes one `look` takes. Each is a picture he reads; four is a phone, a tablet, a
+ *  laptop and a desktop. */
+const MAX_LOOK_SIZES = 4;
+
+/**
+ * A whole-page `look`, at the tab's own size or at several.
+ *
+ * **Several sizes in one call** because "resize, look, resize, look, resize back" was the most
+ * common run of browser calls there was — 91 resizes, nearly every one a phone and a desktop either
+ * side of a look — and each step a round of the model. The tab is laid out at each size in turn,
+ * pictured, and put back as it was, so the person's pane ends where it started.
+ */
+export async function lookAt(
+  at: Target,
+  how: { sizes?: string[] | undefined; turn?: string | undefined; whole?: boolean | undefined } = {},
+): Promise<{ pictures: Picture[] } & ViewStatus> {
+  const one = required(at);
+  await settle(one);
+  const sizes = (how.sizes ?? []).filter(Boolean);
+  if (sizes.length > MAX_LOOK_SIZES) throw new Error(`A look takes up to ${MAX_LOOK_SIZES} sizes at once.`);
+  if (!sizes.length) return { pictures: [await pictureOf(one, how)], ...statusOf(one) };
+  const wanted = sizes.map((size) => ({ size, viewport: viewportNamed(size) }));
+  const was = one.viewport;
+  const pictures: Picture[] = [];
+  try {
+    for (const { size, viewport } of wanted) {
+      setViewport(one, viewport);
+      await laidOut(one);
+      const label = VIEWPORT_PRESETS[size.trim().toLowerCase()] ? `${size.trim().toLowerCase()} ${viewport.width}×${viewport.height}` : `${viewport.width}×${viewport.height}`;
+      pictures.push({ ...(await pictureOf(one, how)), size: label });
+    }
+  } finally {
+    setViewport(one, was);
+  }
+  return { pictures, ...statusOf(one) };
+}
+
+/** After a change of viewport: two frames for the layout, and a moment for anything it fetched —
+ *  the larger image a wider layout asks for. Bounded, because a page that polls never goes quiet. */
+async function laidOut(one: Held): Promise<void> {
+  const contents = one.contents.webContents;
+  const since = Date.now();
+  await contents.executeJavaScript(NEXT_FRAME, false).catch(() => undefined);
+  while (Date.now() - since < 700) {
+    if (!waitingSince(one, since) && Date.now() - Math.max(since, lastRequest.get(contents.id) ?? 0) >= QUIET_MS) break;
+    await delay(25);
+  }
+  await contents.executeJavaScript(NEXT_FRAME, false).catch(() => undefined);
+}
+
+/** How small a picture is kept to compare the next against. Wide enough that a changed button is
+ *  several pixels, narrow enough that comparing is a millisecond. */
+const COMPARE_WIDTH = 320;
+/** How different a pixel has to be to count — over the noise a re-rendered gradient makes. */
+const PIXEL_TOLERANCE = 40;
+/** A change this small is a cursor blinking in a field, not something anybody is asking about. */
+const BLINK_PIXELS = 3;
+/** Past this share of the page, the whole picture is sent: a crop of most of a page is the page. */
+const CROP_SHARE = 0.4;
+/** Pages and sizes remembered per tab. */
+const MAX_LOOKED = 6;
+
+/**
+ * The whole page as a picture, compared with the last one the model was given of it.
+ *
+ * **Why compare.** He looks again after every edit to see whether it took, and the answer is very
+ * often the picture he already has — thousands of tokens to learn nothing moved. So the last
+ * picture of each page and size is kept, small, and the new one held against it. Nothing changed:
+ * no picture, and a sentence saying so. A small part changed: a picture of that part, and where it
+ * is. Most of it changed, or `whole` asked for it: the page.
+ *
+ * Only against a picture given **this turn**, for the reason `elementsFor` gives for its list: the
+ * one from an earlier turn may have been set down to save room, and "unchanged" against a picture
+ * he no longer has tells him nothing.
+ */
+async function pictureOf(one: Held, how: { turn?: string | undefined; whole?: boolean | undefined }): Promise<Picture> {
+  const { image, width, height } = await grab(one, null);
+  const turn = how.turn ?? "";
+  const key = `${one.contents.webContents.getURL()}|${width}x${height}`;
+  const small = image.resize({ width: Math.min(COMPARE_WIDTH, width) });
+  const { width: w, height: h } = small.getSize();
+  const bitmap = small.toBitmap();
+  const before = one.looked.get(key);
+  one.looked.delete(key);
+  one.looked.set(key, { turn, bitmap, width: w, height: h });
+  if (one.looked.size > MAX_LOOKED) {
+    const oldest = one.looked.keys().next().value;
+    if (oldest !== undefined) one.looked.delete(oldest);
+  }
+  const whole = (): Picture => ({ png: image.toPNG().toString("base64"), width, height });
+  if (!turn || !before || before.turn !== turn || before.width !== w || before.height !== h) return whole();
+
+  const box = changedBox(before.bitmap, bitmap, w, h);
+  const sized = `${width}×${height}`;
+  if (!box || box.pixels <= BLINK_PIXELS) {
+    return {
+      png: "",
+      width,
+      height,
+      same: `nothing has changed since your last look at this page at ${sized}${box ? " but a cursor blinking" : ""}, so no picture was sent`,
+    };
+  }
+  const share = (box.width * box.height) / (w * h);
+  if (how.whole || share > CROP_SHARE) return whole();
+
+  // Back up to the page's own pixels, with a margin of the page around it — see `padded`.
+  const scale = width / w;
+  const region = padded({ x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale }, DEFAULT_PAD);
+  const x = Math.max(0, Math.floor(region.x));
+  const y = Math.max(0, Math.floor(region.y));
+  const crop = {
+    x,
+    y,
+    width: Math.max(1, Math.min(width - x, Math.ceil(region.width))),
+    height: Math.max(1, Math.min(height - y, Math.ceil(region.height))),
+  };
+  return {
+    png: image.crop(crop).toPNG().toString("base64"),
+    width: crop.width,
+    height: crop.height,
+    changed:
+      `only part of the page changed since your last look at ${sized}: the ${crop.width}×${crop.height} at ${crop.x},${crop.y}. ` +
+      "This picture is that part — the rest is as you saw it. `look` with whole: true for all of it.",
+  };
+}
+
+/** The smallest box holding every pixel that differs between two pictures of the same size, in
+ *  their own pixels, and how many differ — or null when none do. Both are BGRA. */
+export function changedBox(
+  a: Buffer,
+  b: Buffer,
+  width: number,
+  height: number,
+): { x: number; y: number; width: number; height: number; pixels: number } | null {
+  let left = width;
+  let top = height;
+  let right = -1;
+  let bottom = -1;
+  let pixels = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 4;
+      const d =
+        Math.abs((a[i] ?? 0) - (b[i] ?? 0)) +
+        Math.abs((a[i + 1] ?? 0) - (b[i + 1] ?? 0)) +
+        Math.abs((a[i + 2] ?? 0) - (b[i + 2] ?? 0));
+      if (d <= PIXEL_TOLERANCE) continue;
+      pixels += 1;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+    }
+  }
+  if (!pixels) return null;
+  return { x: left, y: top, width: right - left + 1, height: bottom - top + 1, pixels };
+}
+
 /** The capture itself, for callers that have already settled the page. `snap` settled, then
  *  found its element, and settling a second time inside the same call was another twelve
  *  seconds on the clock of an act that has to answer inside `ACT_BUDGET_MS`. */
@@ -1346,6 +1978,15 @@ async function capture(
   one: Held,
   crop: (Rect & { label?: string }) | null,
 ): Promise<{ png: string; width: number; height: number } & ViewStatus> {
+  const { image, width, height } = await grab(one, crop);
+  return { png: image.toPNG().toString("base64"), width, height, ...statusOf(one) };
+}
+
+/** The picture itself, at the page's own pixels, for `capture` to encode or `pictureOf` to compare. */
+async function grab(
+  one: Held,
+  crop: (Rect & { label?: string }) | null,
+): Promise<{ image: Electron.NativeImage; width: number; height: number }> {
   const contents = one.contents.webContents;
 
   /* A `look` exists so a turn can see a page nobody is watching, which is what makes the view's
@@ -1384,9 +2025,6 @@ async function capture(
    * compositor frame, and a parked view produces one only when something changes. `capturePage`
    * asks the compositor for the current surface instead and answers immediately.
    */
-  let png = "";
-  let width = 0;
-  let height = 0;
   try {
     const take = () => (region ? contents.capturePage(region) : contents.capturePage());
     // On screen, the pane's own surface is copied. Off it, the tab is lent to the stage first.
@@ -1402,11 +2040,10 @@ async function capture(
      */
     const target = Math.round(region ? region.width / scale : pageWidth);
     const native = image.getSize();
+    if (native.width < 1 || native.height < 1) throw new Error("the page gave an empty picture");
     const sized = native.width > target ? image.resize({ width: target }) : image;
     const out = sized.getSize();
-    width = out.width;
-    height = out.height;
-    png = sized.toPNG().toString("base64");
+    return { image: sized, width: out.width, height: out.height };
   } catch (error) {
     /* Said, in a sentence carrying the alternative. A blank PNG written to a file is far worse
      * than a refusal: the model reads it, spends thousands of tokens on nothing, and concludes the
@@ -1416,8 +2053,6 @@ async function capture(
         `(${(error as Error).message})`,
     );
   }
-
-  return { png, width, height, ...statusOf(one) };
 }
 
 /** Is this tab painted in a pane right now — the front tab of a browser a pane is showing? */
@@ -1522,7 +2157,12 @@ function stageWindow(): BrowserWindow {
  */
 export async function snap(
   at: Target,
-  where: { selector?: string | undefined; text?: string | undefined; pad?: number | undefined },
+  where: {
+    selector?: string | undefined;
+    text?: string | undefined;
+    ref?: string | undefined;
+    pad?: number | undefined;
+  },
 ): Promise<
   { png: string; width: number; height: number; selector: string; label: string; options: string[] } & ViewStatus
 > {
@@ -1530,11 +2170,16 @@ export async function snap(
   await settle(one);
   const pad = clampPad(where.pad);
   const contents = one.contents.webContents;
-  const found = (await contents.executeJavaScript(boxOf(where.selector ?? "", where.text ?? ""), false)) as
+  const found = (await contents.executeJavaScript(
+    boxOf(where.selector ?? "", where.text ?? "", where.ref ?? ""),
+    false,
+  )) as
     | { x: number; y: number; width: number; height: number; selector: string; label: string }
     | { options: string[] }
-    | { invalid: string };
+    | { invalid: string }
+    | Stale;
 
+  if ("stale" in found) throw await staleRef(one, found);
   if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
   if ("options" in found) {
     return {
@@ -1727,7 +2372,7 @@ function makeTab(browser: Browser, partition: string): Held {
     browser,
     owner: browser.owner,
     partition,
-    private: partition !== BROWSER_PARTITION,
+    private: partition.startsWith("kith-private-"),
     problems: [],
     reported: 0,
     steps: [],
@@ -1744,6 +2389,14 @@ function makeTab(browser: Browser, partition: string): Held {
     downloaded: 0,
     frame: null,
     pixels: null,
+    stoppedAt: 0,
+    shownElements: "",
+    shownTurn: "",
+    login: partition.startsWith(LOGIN_PARTITION) ? partition.slice(LOGIN_PARTITION.length) : "",
+    signInChecked: 0,
+    signingIn: false,
+    navigatedAt: 0,
+    looked: new Map(),
   };
   /* In the window from the start, sized, and hidden.
    *
@@ -1824,7 +2477,11 @@ function harden(partition: string): void {
     // whole risk is being talked into fetching something local; this is a browser a *person*
     // is driving, and the first thing anybody does with it is open the app they are building
     // on `localhost:5173`. Refusing that would be refusing the use case.
-    callback({ cancel: reachesKith(details.url, KITH_PORTS) });
+    const refused = reachesKith(details.url, KITH_PORTS);
+    // A socket is open for as long as the page is — a dev server's hot-reload channel — so it is
+    // never "in flight" in the sense of a page still waiting for an answer.
+    if (!refused && details.resourceType !== "webSocket") began(details.webContentsId, details.id);
+    callback({ cancel: refused });
   });
 
   target.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -1850,14 +2507,54 @@ function harden(partition: string): void {
    * never got an answer at all. Not the favicon — every dev server 404s it and it is nobody's
    * bug — and not an abort, which is a navigation replacing a request, not a failure. */
   target.webRequest.onCompleted((details) => {
+    ended(details.webContentsId, details.id);
     if (details.statusCode < 400 || /\/favicon\.ico(\?|$)/.test(details.url)) return;
     noteProblem(details.webContentsId, "network", `${details.method} ${shortUrl(details.url)} → ${details.statusCode}`);
   });
   target.webRequest.onErrorOccurred((details) => {
+    ended(details.webContentsId, details.id);
     if (details.error === "net::ERR_ABORTED") return;
     const why = details.error === "net::ERR_BLOCKED_BY_CLIENT" ? "blocked — that is Kith's own server" : details.error;
     noteProblem(details.webContentsId, "network", `${details.method} ${shortUrl(details.url)} → ${why}`);
   });
+}
+
+/**
+ * Requests each page has waiting, by web contents: request id → when it began. And when each
+ * page last began or finished one. This is how an input knows the page is still answering it —
+ * a click that fetched and has not rendered yet — rather than guessing with a fixed sleep.
+ */
+const inFlight = new Map<number, Map<number, number>>();
+const lastRequest = new Map<number, number>();
+/** When each page last *began* a request — what tells an edit's hot update from silence. */
+const lastBegan = new Map<number, number>();
+/** A request older than this is the page's own business — a long poll, a stream — and not one a
+ *  click is waiting on. Also what bounds the map for a page whose requests never finish. */
+const BACKGROUND_REQUEST_MS = 30_000;
+
+function began(contentsId: number | undefined, id: number): void {
+  if (contentsId === undefined) return;
+  const now = Date.now();
+  let held = inFlight.get(contentsId);
+  if (!held) inFlight.set(contentsId, (held = new Map()));
+  for (const [old, at] of held) if (now - at > BACKGROUND_REQUEST_MS) held.delete(old);
+  held.set(id, now);
+  lastRequest.set(contentsId, now);
+  lastBegan.set(contentsId, now);
+}
+
+function ended(contentsId: number | undefined, id: number): void {
+  if (contentsId === undefined) return;
+  inFlight.get(contentsId)?.delete(id);
+  lastRequest.set(contentsId, Date.now());
+}
+
+/** Is the page still waiting on a request it began at or after `since`? */
+function waitingSince(one: Held, since: number): boolean {
+  const held = inFlight.get(one.contents.webContents.id);
+  if (!held) return false;
+  for (const at of held.values()) if (at >= since) return true;
+  return false;
 }
 
 /** Every problem any tab has had, numbered in order across the app so "since" means one thing. */
@@ -1947,6 +2644,10 @@ function aborted(error: unknown): boolean {
 
 const hardened = new Set<string>();
 
+/** Where a login's jar lives: `persist:kith-login-admin`. Persistent, like the browser's own, so a
+ *  login stays signed in across restarts; one per login, so two can be signed in side by side. */
+const LOGIN_PARTITION = "persist:kith-login-";
+
 /** At most this many sign-in popups per page. Enough for a login that opens a second window for
  *  two-factor; few enough that a page cannot bury the app in windows. */
 const MAX_POPUPS = 2;
@@ -1975,7 +2676,14 @@ function watch(one: Held): void {
     one.live = false;
     one.emulated = null;
   });
+  contents.on("did-start-navigation", (details) => {
+    const said = details as unknown as { isMainFrame?: boolean; isSameDocument?: boolean };
+    if (said.isMainFrame !== false && !said.isSameDocument) one.navigatedAt = Date.now();
+  });
   contents.on("did-start-loading", changed);
+  contents.on("did-stop-loading", () => {
+    one.stoppedAt = Date.now();
+  });
   contents.on("did-stop-loading", changed);
   contents.on("did-navigate", changed);
   contents.on("did-navigate-in-page", changed);
@@ -2094,13 +2802,14 @@ function statusOf(from: Held | Browser): ViewStatus {
     (tab): TabSummary => {
       const contents = tab.contents.webContents;
       return contents.isDestroyed()
-        ? { id: tab.id, title: "", url: "", loading: false, private: tab.private }
+        ? { id: tab.id, title: "", url: "", loading: false, private: tab.private, login: tab.login }
         : {
             id: tab.id,
             title: contents.getTitle(),
             url: contents.getURL(),
             loading: contents.isLoading(),
             private: tab.private,
+            login: tab.login,
           };
     },
   );
@@ -2165,12 +2874,13 @@ function ownerOf(one: Held): Target {
 async function step(
   at: Target,
   act: (contents: Electron.WebContents) => void,
-): Promise<ViewStatus> {
+): Promise<ViewStatus & { signed_in?: string }> {
   const one = required(at);
   act(one.contents.webContents);
   await settleAfterInput(one);
+  const again = await signInAgain(at, one, false);
   announce(one);
-  return statusOf(one);
+  return { ...statusOf(one), ...(again ? { signed_in: again } : {}) };
 }
 
 /** Off the screen, still alive. `setVisible` is guarded because it has not always existed on
@@ -2202,6 +2912,15 @@ function detach(one: Held): void {
  * that is not loading, waits its moment and reports the old URL — and the answer says the click
  * landed on a page that has not moved, which reads as the click having missed. This gives a
  * navigation a short window to start, and then waits for it properly.
+ *
+ * **When nothing navigates, it waits for the page to go quiet, not for a fixed time.** It used to
+ * give every input the whole 1.2-second window and then `SETTLE_MS` on top, so a click that
+ * opened a menu cost the same 1.66 seconds as one that loaded a page — and a click whose `fetch`
+ * took two seconds was answered before the fetch came back. Now it is done once `INPUT_MIN_MS`
+ * has passed (a link's navigation has announced itself well before then), no request the input
+ * set off is still waiting, and the page has had `QUIET_MS` without a new one. Never longer than
+ * `INPUT_SETTLE_MS`, which is what it always took before, so a page that polls forever costs
+ * what every click used to.
  */
 async function settleAfterInput(one: Held, since = Date.now()): Promise<Held | null> {
   const contents = one.contents.webContents;
@@ -2214,14 +2933,24 @@ async function settleAfterInput(one: Held, since = Date.now()): Promise<Held | n
     if (contents.isDestroyed()) return resolve(null);
     const done = (answer: "here" | Held | null) => {
       clearTimeout(timer);
-      contents.off("did-start-navigation", began);
+      clearInterval(poll);
+      contents.off("did-start-navigation", navigating);
       one.browser.opened.delete(opened);
       resolve(answer);
     };
-    const timer = setTimeout(() => done(null), NAVIGATION_GRACE_MS);
-    const began = () => done("here");
+    const quiet = (): boolean => {
+      if (contents.isDestroyed()) return true;
+      const now = Date.now();
+      if (now - since < INPUT_MIN_MS || waitingSince(one, since)) return false;
+      return now - Math.max(since, lastRequest.get(contents.id) ?? 0) >= QUIET_MS;
+    };
+    const timer = setTimeout(() => done(null), INPUT_SETTLE_MS);
+    const poll = setInterval(() => {
+      if (quiet()) done(null);
+    }, 25);
+    const navigating = () => done("here");
     const opened = (tab: Held) => done(tab);
-    contents.on("did-start-navigation", began);
+    contents.on("did-start-navigation", navigating);
     one.browser.opened.add(opened);
   });
   if (started === "here") await settle(one);
@@ -2229,17 +2958,24 @@ async function settleAfterInput(one: Held, since = Date.now()): Promise<Held | n
     // Its load was begun before the tab was announced, so it is either loading now or done.
     await delay(100);
     await settle(started);
-  } else await delay(SETTLE_MS);
+  }
   return started && started !== "here" ? started : null;
 }
 
 /** Wait for the page to stop loading, then a moment more. Bounded, because a page that streams
  *  for ever — a chat, a live feed — never stops loading and must not hold a call open. `most`
- *  is what is left of the act's budget, for a caller that has already spent some of it. */
+ *  is what is left of the act's budget, for a caller that has already spent some of it.
+ *
+ *  The moment is counted from when the page *stopped*, not from now. Every `read`, `look`,
+ *  `scroll` and `type` used to sleep `SETTLE_MS` on pages that had finished loading minutes
+ *  earlier — 450ms of nothing on over half of all calls. */
 function settle(one: Held, most = SETTLE_WAIT_MS): Promise<void> {
   const contents = one.contents.webContents;
   const wait = Math.max(0, Math.min(SETTLE_WAIT_MS, most - SETTLE_MS));
-  if (contents.isDestroyed() || !contents.isLoading() || wait === 0) return delay(SETTLE_MS);
+  if (!contents.isDestroyed() && !contents.isLoading()) {
+    return delay(Math.max(0, SETTLE_MS - (Date.now() - one.stoppedAt)));
+  }
+  if (contents.isDestroyed() || wait === 0) return delay(SETTLE_MS);
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);

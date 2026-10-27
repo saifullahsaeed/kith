@@ -1,6 +1,6 @@
 ---
 name: driving-a-browser
-description: Use when driving the Browser tab — reading a page, filling a form, getting past a login, checking how something looks, or checking that a change works and keeping that check as a test. Covers spending the fewest rounds, when a screenshot is worth its tokens, and how to hand the wheel back when you are stuck.
+description: Use when driving the Browser tab — reading a page, filling a form, getting past a login, checking how something looks, or checking that a change works and keeping that check as a test. Covers spending the fewest rounds — several acts in one `script`, a named `login` that signs itself in, what an edit's answer says about the page — when a screenshot is worth its tokens, and how to hand the wheel back when you are stuck.
 ---
 
 # Driving the browser
@@ -16,36 +16,148 @@ Every act is one call, named by `act`: `browser(act: "click", text: "Sign in")`.
 It is not `browse_page`. That reads a page in a browser nobody sees and forgets it; this is the
 page the person is looking at, with their logins in it, and it stays where you leave it.
 
-## Read before you look, and crop before you read
+## The answer already says what is on the page
 
-`read` returns the page as text and costs a few hundred tokens. `look` returns a **path to a
-screenshot**, and reading one costs a few thousand.
+Every act that can change the page — `open`, `click`, `press`, `back`, `wait`, `switch`,
+`close` — answers with **`elements`**: what can be clicked or typed into right now, one a line,
+in page order, with the headings they sit under.
 
-So `read` to find out what a page says. Reach for the picture only when
+```
+# Sign in
+e4 textbox "Work email" = "saif@example.com"
+e5 textbox "Password"
+e6 checkbox "Remember me" [checked]
+e7 button "Sign in"
+e8 link "Forgot password?"
+```
+
+So the round after a click is the **next act**, not a `read` to find out what the click did.
+That second round was most of the time this browser cost: seconds of you, against milliseconds
+of the page.
+
+- **`e7` is a ref.** `click(ref: "e7")`, `type(text: "…", ref: "e5")`, `look(ref: "e7")`. A
+  ref names exactly one thing, where a phrase can match the wrong card, so prefer it whenever the
+  list has what you want.
+- **"unchanged"** in place of the list means the page has not moved since the last list you
+  were given — that one still holds.
+- **"changed since the last list"** means only a few lines moved, and those are the lines you
+  get: `- ` gone, `+ ` new, `~ ` the same element with a new state or value. Everything not
+  mentioned is as the last list had it. A page that navigated gets its whole new list instead.
+- **`@src/pages/Login.tsx:42`** on the end of a line is where that element is written, on an
+  app running on this machine (React, Vue, Svelte in development). When something on the page is
+  wrong, that is the file and line to open — no searching for it.
+- **A ref belongs to its page.** After a navigation the old refs mean nothing; using one is
+  refused with the new list attached, and nothing is done. A ref also survives a framework
+  re-rendering the element, as long as exactly one thing still has its role and name.
+- **Long pages are cut to what is on screen and nearest it** — "… 40 more further down" says
+  how much was left out. Scroll, then act on the next answer's list.
+- **State is in the line**: `= "…"` is what a field holds (a password shows `••••`),
+  `[checked]`, `[disabled]`, `[expanded]`, `[selected]`, `[current]`.
+
+`read` is for what the page **says** — the text, a table's numbers, an error message — and it
+carries the full element list too.
+
+## Several acts in one call: `script`
+
+Every act is a round of yours — seconds, and the whole conversation sent again — to do something
+the page does in milliseconds. When you know the next few steps, write them as one script:
+
+```
+browser(act: "script", script: """
+open("http://localhost:5191/login")
+fill("Work email", "admin@example.com")
+fill("Password", "dev-password")
+click("Sign in")
+expect("Dashboard")
+if visible("Accept cookies"):
+    click("Accept cookies")
+for row in ["Alpha Fund", "Beta Fund"]:
+    click(row)
+    expect(row + " · Overview")
+    back()
+look(sizes=["phone", "desktop"])
+""")
+```
+
+It is Python's syntax and a small piece of it: variables, `if`/`elif`/`else`, `for … in` a list
+or `range(n)` (50 times at most), `break`, `continue`, `assert`, f-strings, `in`, comparisons.
+No `while`, `def`, `import`, `try` or `.method()` — the script is checked before anything runs,
+and a mistake comes back with its line and nothing done.
+
+| call | does |
+| --- | --- |
+| `open(url, new_tab=False, private=False, login=None)` | as the act |
+| `click(target)` · `click(selector=".x")` | a ref (`"e7"`) or the words on it |
+| `fill(field, text)` | a field by label, placeholder, selector or ref; replaces what is in it |
+| `type(text)` · `press(key)` · `scroll(by)` · `back()` · `reload()` | as the acts |
+| `resize(size)` | `"phone"`, `"desktop"`, `"390x844"`, `"reset"` |
+| `wait(text, selector=, url=, gone=False, seconds=15)` | waits; answers True or False and carries on |
+| `expect(...)` | the same, but **stops the script** when it does not happen |
+| `visible(text)` · `visible(selector=)` | True or False right now, no waiting |
+| `read()` | the page's text; on a line of its own it goes in the answer's `notes` |
+| `look(target=None, sizes=None, whole=False)` | the pictures come back with the answer, six at most |
+| `url()` · `title()` · `errors()` | where it is, and the errors seen so far |
+| `note(...)` · `fail(message)` | add to the answer; stop with a failure |
+| `len` · `str` · `int` · `range` · `lower` | the usual |
+
+The answer: `ran` (how many acts, how long), an `acts` line for each act it ran, `failure` with the line
+it stopped on when one failed or an `expect` missed, `notes`, `errors` from the whole run, any
+pictures, and `elements` — the page as the script left it, against the last list you saw.
+
+- **Write one when you know the steps**: a sign-in, a form, the same check on several rows or
+  pages, a flow before `save_test`. **Act one at a time when you do not**: on a page you have not
+  seen, `open` it first and write the script from its list.
+- **Refs only for the page you are on.** A ref from the list in front of you works until the
+  script navigates; after that, name things by their words.
+- **`expect` what should happen**, so the script stops where the flow broke instead of carrying
+  on against the wrong page.
+- A script stops at 60 acts or two minutes, and says where.
+
+## Look when looking is the question
+
+`look` takes a screenshot and **shows it to you** in the same answer. Use it when
 
 - layout is the question ("is this button off screen?", "does it wrap?"),
 - the text does not explain what you are seeing, or
 - they asked what it *looks* like.
 
-A path is not an image. `look` costs you almost nothing until you `read_file` it — so a step
-that returns one has not spent anything yet, and the decision is still yours.
+A picture costs a thousand tokens or more, and it is shown whether or not it was worth it, so
+the decision is made when you call `look`, not after. Most "what is on the page" questions are
+already answered by `elements`.
 
-**And when you do look, look at the part you were asked about.** `look(text: "Pricing")` or
-`look(selector: ".card")` crops to that component with a margin of page around it, and the
-answer carries the selector it used so you can click or type into the same thing afterwards.
-A crop of a card is a few hundred tokens where the page it sits on is a few thousand, and the
-rest of the page was not the question. The margin is deliberate: a component cropped exactly to
-its own edges cannot show you that it is overlapping its neighbour, which is half of what
-anybody is asking. A component below the fold is scrolled into view first, so the page they are
-looking at may move.
+**Several sizes are one call**: `look(sizes: ["phone", "desktop"])` lays the page out at each,
+takes a picture of each, and puts the tab back as it was — instead of resize, look, resize, look,
+resize back. Presets or `"390x844"`, four at most.
+
+**A second look at a page that has not changed is a sentence, not a picture.** Within one turn,
+`look` compares with the last picture you were given of the same page at the same size:
+
+- nothing changed → **same**, and no picture. Your earlier picture still holds — the edit did
+  not take, or the click did nothing visible.
+- a small part changed → **changed** says where, and the picture is **only that part**, with a
+  margin. The rest is as you saw it.
+- most of it changed → the whole picture, as usual.
+
+`look(whole: true)` when you want the whole page anyway — to judge the layout as a whole after a
+change you can only see part of.
+
+**When you do look, look at the part you were asked about.** `look(ref: "e7")`,
+`look(text: "Pricing")` or `look(selector: ".card")` crops to that component with a margin of
+page around it, and the answer carries the selector it used so you can click or type into the
+same thing afterwards. A crop of a card is a few hundred tokens where the page it sits on is a
+few thousand, and the rest of the page was not the question. The margin is deliberate: a
+component cropped exactly to its own edges cannot show you that it is overlapping its neighbour,
+which is half of what anybody is asking. A component below the fold is scrolled into view first,
+so the page they are looking at may move.
 
 Nothing matches? The answer lists what is on the page, the same way `click`'s does. Use the
 list rather than falling back to a picture of everything.
 
-## Click by what it says
+## Click by ref, or by what it says
 
-`click(text: "Sign in")` survives a redesign and is how a person would describe it. A selector
-is for when text will not do — an icon with no label, two identical buttons.
+`click(ref: "e7")` is the surest. Without a list in front of you, `click(text: "Sign in")`
+survives a redesign and is how a person would describe it. A selector is for when neither will
+do — an icon with no label, two identical buttons.
 
 It scrolls to the thing first, the way a person would, so a button below the fold is fine. And
 `clicked` says what the click actually **hit**: if a cookie banner or a sticky header was on top,
@@ -55,13 +167,18 @@ button went.
 When nothing matches, the answer lists **what is clickable**. Use that list rather than taking a
 screenshot to find out; it is already in front of you and costs nothing.
 
+The answer comes back as soon as the page has finished with the click — straight away for a menu
+opening, after the request for a click that saves something, after the load for a link. It is
+still a judgement about when the page is done; when the outcome matters, `wait` for it (below).
+
 ## Fill a field by naming it
 
-`type(text: "…", into: "Work email")` finds the field by what a person would call it — its
-label, its placeholder, its `aria-label` — or by a selector, and **replaces** what is in it. So a
-retry leaves it in once, not twice. `into` is the answer to "which field?" almost every time;
-without it, the text goes where the caret already is, which is only right just after you clicked
-into something.
+`type(text: "…", ref: "e4")` types into the field the list named, and
+`type(text: "…", into: "Work email")` finds it by what a person would call it — its label, its
+placeholder, its `aria-label` — or by a selector. Either way it **replaces** what is in it, so a
+retry leaves it in once, not twice. A ref or `into` is the answer to "which field?" almost every
+time; with neither, the text goes where the caret already is, which is only right just after you
+clicked into something. A saved test still finds the field by its label, not by the ref.
 
 - **It refuses rather than guessing.** A name that matches nothing fails, and the failure lists
   the fields the page has. Nothing was typed anywhere — pick one from the list and call again.
@@ -106,6 +223,30 @@ without you.
   signed out, so record flows that need a login in a **private tab** and sign in as part of them.
 - Read the file before telling them it is a test they can rely on.
 
+## Sign in once per login: `login`
+
+`open(url, login: "admin")` opens the page **as admin**: in a tab with admin's own cookies, apart
+from the browser's own and from every other login. `login: "member"` beside it is a second user
+signed in at the same time — switch tabs to switch users. A login's cookies persist like the
+browser's own, so the next `open` as admin is usually signed in already.
+
+**The first time, sign in by hand in that tab** — fill the form, press the button. When the
+password field goes away, the steps that got past it are kept for that login on that site
+(`signed_in` says so), the password sealed in the system keychain, never in the clear. After that,
+whenever admin's tab lands on that sign-in form — an `open`, a click into a page whose session ran
+out, a reload, the dev database seeded again — it signs itself in from what was kept, before the
+answer comes back, and `signed_in` says it did. No rounds of yours, and **no password typed again**:
+if you find yourself filling in admin's password a second time, something is wrong — say so.
+
+After a click on "Log out" it does not sign back in — that sign-in form is what you asked for —
+and `signed_in` says so. To test signing out, that is all it takes.
+
+- **Use it for every app with a test user**, instead of typing the same email and password at
+  the top of every check. One `login` name per role you test as.
+- If the kept sign-in stops working — the password changed — `signed_in` says so; sign in by
+  hand once more and the new steps are kept in its place.
+- The person's own browser jar is not touched by any of this, and neither are their logins.
+
 ## A private tab for a clean session
 
 `open(url, private: true)` opens a tab with its own empty cookie jar, gone when it closes. Use it
@@ -131,6 +272,18 @@ that is the same rule as the page.
   was about.
 - **Close what you opened.** The person sees every tab in the strip. Ten is the most one
   conversation holds; past that a new-tab link opens in the tab it was clicked in.
+
+## After an edit, the edit's answer says what the page did
+
+When the tab in front is an app running on this machine and you edit one of its files, the
+`edit_files` or `write_file` answer waits a moment for the dev server to push the change and then
+says what happened: **`page`** — reloaded or hot-updated, any new console errors or failed
+requests, and the element list's changes against the last one you saw. If the page did not react
+— a file this page does not use, a server that is not running — nothing is said.
+
+So the round after an edit is not a reload and a `read` to find out whether it took. Read `page`:
+new errors mean the edit broke something; "element list is unchanged" after a change you expected
+to see means it did not land where you thought (or it is visual — then `look`).
 
 ## Set the viewport before you judge a layout
 
@@ -203,8 +356,11 @@ that they name, never a whole profile, and macOS asks for that browser's key on 
 > "You're signed into this in Chrome already — the key button in the Browser tab will copy that
 > login across for this domain, then I'll carry on."
 
-Like the crosshair, it is theirs to press and not yours to call. Once it has landed, reload the
-page and continue.
+Like the crosshair, it is theirs to press and not yours to call. It copies into **the tab in
+front** — a login's tab gets it in that login's cookies. Once it has landed, reload the page and
+continue. If macOS refuses to let Kith read that browser — Chrome, Brave and Edge close their
+folders to other apps — the panel offers "Let Kith read it", which opens the system's own Open
+panel at that browser's folder; pressing Open there is the permission.
 
 ## Things worth knowing
 
@@ -212,7 +368,7 @@ page and continue.
   with no app has none. The call tells you in a sentence; do not retry it.
 - **Opening, reading, clicking and typing all work with the tab shut.** The page is live whether
   or not anybody is looking at it, so you can do a whole errand and only then ask them to look.
-- **`look` works with the tab shut too.** Prefer `read` regardless; see the top of this skill.
+- **`look` works with the tab shut too.** It still costs a picture; see the top of this skill.
 - **`show` puts the tab on screen yourself.** Use it when you want them to *look* — "I've put it
   in the tab, have a scroll" beats describing a page.
 - **`back` retraces within a tab.** A new tab starts with no history; `switch` to the tab you came
@@ -235,8 +391,11 @@ page and continue.
 
 | | |
 | --- | --- |
-| `read` on an ordinary page | a few hundred tokens |
-| `read_file` on a whole-page screenshot | a few thousand |
-| `read_file` on a `look` cropped to one component | a few hundred |
-| `look`, unread | ~50 tokens |
+| `elements` on an answer | a few hundred tokens; "unchanged" is a handful, "changed since" a few lines |
+| `read` on an ordinary page | a few hundred tokens, plus its list |
+| `look` at the whole page | a thousand or more — the picture is shown |
+| `look` cropped to one component | a few hundred |
+| `look` at a page that has not changed | a sentence |
+| a `script` | one round for the whole of it, however many acts |
 | every other call | ~50 tokens |
+| a round you did not need | seconds, and the whole conversation sent again |

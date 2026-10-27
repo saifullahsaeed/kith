@@ -39,11 +39,12 @@ SERVER = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def shell(monkeypatch) -> list[tuple]:
-    """A desktop shell that records what it was asked and answers with a page."""
+    """A desktop shell that records what it was asked and answers with a page. The turn every call
+    carries is left out of what is recorded — `test_fewer_rounds_in_the_browser` holds that."""
     asked: list[tuple] = []
 
     def browse(act: str, owner: str = "", args: dict | None = None) -> dict:
-        asked.append((act, owner, args or {}))
+        asked.append((act, owner, {key: value for key, value in (args or {}).items() if key != "turn"}))
         return {"owner": owner, "url": "https://example.com/", "title": "Example", "failure": ""}
 
     monkeypatch.setattr(renderer, "browse", browse)
@@ -101,7 +102,7 @@ def test_the_shells_own_refusal_reaches_him_word_for_word(monkeypatch, db: Path)
     ("args", "missing"),
     [
         ({"act": "open"}, "url"),
-        ({"act": "click"}, "text"),
+        ({"act": "click"}, "ref"),
         ({"act": "type"}, "text"),
         ({"act": "press"}, "key"),
         ({"act": "press", "key": "Delete"}, "key"),
@@ -148,20 +149,105 @@ def test_what_is_clickable_comes_back_as_words(monkeypatch, db: Path):
     assert call(db, act="click", text="Issues")["options"] == "Log in, Sign up"
 
 
-def test_a_screenshot_comes_back_as_a_path_not_as_bytes(monkeypatch, tmp_path: Path, db: Path):
-    """A path costs him about fifty tokens and the picture costs thousands, and whether it is worth
-    looking at is his call after seeing the answer."""
+@pytest.fixture
+def looked(monkeypatch, tmp_path: Path):
+    """A shell that answers a `look` with a picture, kept somewhere disposable."""
     picture = base64.b64encode(b"\x89PNG not really").decode()
     monkeypatch.setattr(browser_tool, "_shots", lambda: tmp_path / "shots")
     monkeypatch.setattr(
         renderer, "browse", lambda *a, **k: {"url": "u", "png": picture, "width": 800, "height": 600}
     )
+    return picture
+
+
+def sees(monkeypatch, images: bool) -> None:
+    import kith.config
+
+    monkeypatch.setattr(kith.config, "model_capabilities", lambda: {"images": images})
+
+
+def test_a_screenshot_comes_back_as_the_picture_itself(looked, monkeypatch, db: Path):
+    """**It came back as a path, and 562 of 566 were `read_file`d straight back** — a whole model
+    round each, spent getting to a picture he had already decided to see by asking for it. So it
+    rides with the answer, the way `read_file` delivers one, and the file is kept as well: the
+    chat's card shows it, and a deliverable can be made from it."""
+    sees(monkeypatch, True)
 
     answer = call(db, act="look")
 
     assert "png" not in answer
+    assert answer["image"] == f"data:image/png;base64,{looked}"
     assert Path(answer["shot"]).read_bytes() == b"\x89PNG not really"
     assert (answer["width"], answer["height"]) == (800, 600)
+
+
+def test_the_picture_reaches_him_as_an_image_not_as_text(looked, monkeypatch, db: Path):
+    """Through the loop's one image channel: the bytes become a picture message, and the tool
+    result he re-reads every round keeps a sentence where the base64 was."""
+    from kith.services import agent_loop
+
+    sees(monkeypatch, True)
+
+    result = run_tool("browser", {"act": "look"}, db)
+
+    assert [one["image"] for one in agent_loop._images_from(result)] == [f"data:image/png;base64,{looked}"]
+    assert looked not in json.dumps(agent_loop.without_image(result))
+
+
+def test_a_model_that_cannot_see_gets_the_file_and_why(looked, monkeypatch, db: Path):
+    sees(monkeypatch, False)
+
+    answer = call(db, act="look")
+
+    assert "image" not in answer
+    assert Path(answer["shot"]).exists()
+    assert "cannot see pictures" in answer["note"]
+
+
+def test_a_picture_too_large_to_send_says_to_crop(looked, monkeypatch, db: Path):
+    sees(monkeypatch, True)
+    monkeypatch.setattr(browser_tool, "MAX_PICTURE_BYTES", 4)
+
+    answer = call(db, act="look")
+
+    assert "image" not in answer
+    assert "too large to show" in answer["note"]
+
+
+def test_a_ref_reaches_the_shell_for_the_acts_that_take_one(shell, db: Path):
+    """A ref from `elements` is enough on its own to click, and names the field to type into."""
+    call(db, act="click", ref="e12")
+    call(db, act="type", text="saif@example.com", ref="e4")
+    call(db, act="look", ref="e7")
+
+    assert [args for _, _, args in shell] == [
+        {"text": "", "selector": "", "ref": "e12"},
+        {"text": "saif@example.com", "into": "", "ref": "e4"},
+        {"text": "", "selector": "", "ref": "e7", "sizes": [], "whole": False},
+    ]
+
+
+def test_the_element_list_rides_on_the_acts_that_change_the_page(monkeypatch, db: Path):
+    """It is what makes the `read` after a `click` unnecessary — and it is only kept where the page
+    may have moved, because every answer is re-read for the rest of the turn."""
+    listed = 'e4 textbox "Work email"\ne5 button "Sign in"'
+    monkeypatch.setattr(
+        renderer,
+        "browse",
+        lambda *a, **k: {
+            "url": "u",
+            "title": "t",
+            "clicked": "Sign in",
+            "into": "Work email",
+            "elements": listed,
+        },
+    )
+
+    assert call(db, act="click", ref="e5")["elements"] == listed
+    assert call(db, act="open", url="u")["elements"] == listed
+    assert call(db, act="read")["elements"] == listed
+    assert "elements" not in call(db, act="type", text="x", ref="e4")
+    assert "elements" not in call(db, act="scroll")
 
 
 def test_a_resize_reaches_the_shell_with_its_size(shell, db: Path):
@@ -296,8 +382,10 @@ def test_it_is_one_of_kiths_own_tools(shell, db: Path):
 def test_one_tool_costs_less_than_the_nine_it_replaced():
     """The plugin's nine command schemas were ~3,900 characters on every request. The number is
     held here so that adding to this tool is a decision with a size attached — it was raised from
-    2,000 to 2,600 for tabs, `wait`, `errors`, private tabs and `save_test`."""
-    assert len(json.dumps(require("browser").schema())) < 2_600
+    2,000 to 2,600 for tabs, `wait`, `errors`, private tabs and `save_test`, and to 3,000 for `script`,
+    `login`, `sizes` and `whole` — four arguments that each take rounds away, which cost seconds
+    apiece against the ~100 tokens these add to a request."""
+    assert len(json.dumps(require("browser").schema())) < 3_000
 
 
 # --------------------------------------------------------------------------- #

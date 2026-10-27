@@ -44,7 +44,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import { session } from "electron";
+import { BrowserWindow, dialog, session } from "electron";
 
 import { BROWSER_PARTITION } from "../config";
 
@@ -183,8 +183,49 @@ export function sources(): FoundSource[] {
 export function blockedSaying(name: string): string {
   return (
     `macOS is not letting Kith read ${name}'s data, so its profiles and logins cannot be listed or ` +
-    "copied. Allow Kith under System Settings → Privacy & Security → Full Disk Access, then open this again."
+    `copied. Choose its folder with "Let Kith read it" — macOS allows a folder you pick yourself — or allow ` +
+    "Kith under System Settings → Privacy & Security → Full Disk Access, then open this again."
   );
+}
+
+/**
+ * Ask macOS for one browser's folder the way it allows without Full Disk Access: the person picks
+ * it in the system's own Open panel.
+ *
+ * **Why this is the fix and not a workaround.** Browsers keep their profile folder closed to other
+ * apps now — Chrome, Brave and Edge all refuse a listing to anything that is not them — and the only
+ * way the import had to get past that was Full Disk Access: a grant over the whole disk, asked of
+ * the person by an app that wanted one site's cookies, and one an unsigned development build loses
+ * on every rebuild. macOS has a narrower door for exactly this. A file or folder the person chooses
+ * in an Open panel is one the app may read — the consent is the choice itself, recorded on the
+ * folder — so the panel opens at the browser's folder and the person presses Open.
+ *
+ * Answers with the browsers as they stand afterwards, so the panel can see at once whether it
+ * worked; "" for `failure` when it did.
+ */
+export async function grant(sourceId: string, parent: BrowserWindow | null): Promise<{ sources: FoundSource[]; failure: string }> {
+  const source = CATALOGUE.find((one) => one.id === sourceId);
+  if (!source) return { sources: sources(), failure: `${sourceId} is not a browser I can read.` };
+  const folder = join(homedir(), source.folder);
+  const options: Electron.OpenDialogOptions = {
+    title: `Let Kith read ${source.name}`,
+    message: `Press Open to let Kith read ${source.name}'s folder. Only the site you name is ever copied from it.`,
+    buttonLabel: "Open",
+    defaultPath: folder,
+    properties: ["openDirectory", "showHiddenFiles"],
+  };
+  const chosen = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  if (chosen.canceled || !chosen.filePaths.length) return { sources: sources(), failure: "" };
+  const picked = chosen.filePaths[0] ?? "";
+  const after = sources();
+  const now = after.find((one) => one.id === sourceId);
+  if (!picked.startsWith(folder)) {
+    return { sources: after, failure: `That was ${picked}, not ${source.name}'s folder (${folder}). Choose that one.` };
+  }
+  return {
+    sources: after,
+    failure: now && !now.blocked ? "" : `macOS still will not let Kith read ${source.name}. Allow it under Full Disk Access instead.`,
+  };
 }
 
 /** Did this fail because the operating system refused, rather than because nothing was there? */
@@ -340,6 +381,10 @@ export async function importCookies(
    *  this always did, and stays the right default: a domain is usually signed in on exactly one
    *  of them and reading the rest costs nothing but finds nothing. */
   profileId?: string,
+  /** The jar it goes into: the tab in front's. It was always the browser's own jar, so a login
+   *  copied while looking at a private tab or a named login's tab landed somewhere that tab never
+   *  reads, and the import said "40 copied" over a page that stayed signed out. */
+  partition: string = BROWSER_PARTITION,
 ): Promise<ImportResult> {
   const empty: ImportResult = { added: 0, skipped: 0, looked: [], failure: "" };
   const source = CATALOGUE.find((one) => one.id === sourceId);
@@ -380,7 +425,7 @@ export async function importCookies(
     }
   }
 
-  const jar = session.fromPartition(BROWSER_PARTITION).cookies;
+  const jar = session.fromPartition(partition).cookies;
   const result: ImportResult = { added: 0, skipped: 0, looked: [], failure: "" };
   let denied = 0;
   const now = Date.now() / 1000;
@@ -435,6 +480,9 @@ export async function importCookies(
     }
   }
 
+  // Cookies reach the disk lazily. Flushed, so a login copied just before the app quits is there
+  // after it starts again rather than gone with the unwritten buffer.
+  if (result.added) await jar.flushStore().catch(() => undefined);
   if (!result.added && !result.skipped) {
     result.failure =
       denied === files.length

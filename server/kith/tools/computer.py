@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from kith.domain.tooling import many
@@ -208,6 +209,28 @@ def _with_rules(path: Path, result, wanted: list[str]):
     return result
 
 
+def _with_page(result, wanted: list[str], began: float):
+    """``result`` with what the app open in the browser did with this edit, when it did anything.
+
+    The edit is the cause and the page is the effect, so the effect is said on the cause's answer
+    rather than left for a reload, a read and a look to find out — see `browser.after_edit`. Said
+    nothing for an edit that failed, a file no page is built from, or a tab that is not an app
+    served from this machine.
+    """
+    if isinstance(result, dict) and result.get("error"):
+        return result
+    from kith.tools import browser
+
+    said = browser.after_edit(wanted, began)
+    if not said:
+        return result
+    if isinstance(result, str):
+        return f"{result}\n\n{said}"
+    if isinstance(result, dict):
+        return {**result, "page": said}
+    return result
+
+
 def _is_data_uri(value) -> bool:
     return isinstance(value, str) and value.startswith("data:image/")
 
@@ -263,10 +286,11 @@ def _read_symbol(wanted: str, symbol: str, offset=None, limit=None) -> str:
     required=("path", "content"),
 )
 def write_file(path: Path, args: dict):
+    began = time.time()
     written = _reporting_lost_definitions(
         args["path"], lambda: sandbox.write_file(args["path"], args.get("content") or "")
     )
-    return _with_rules(path, written, [args["path"]])
+    return _with_page(_with_rules(path, written, [args["path"]]), [args["path"]], began)
 
 
 def _reporting_lost_definitions(wanted: str | list[str], write):
@@ -408,7 +432,9 @@ def edit_files(path: Path, args: dict):
     if fallback:
         edits = [{**one, "path": one.get("path") or fallback} for one in edits]
     edited = [str(one.get("path") or "") for one in edits]
-    return _with_rules(path, _reporting_lost_definitions(edited, lambda: sandbox.edit_files(edits)), edited)
+    began = time.time()
+    changed = _reporting_lost_definitions(edited, lambda: sandbox.edit_files(edits))
+    return _with_page(_with_rules(path, changed, edited), edited, began)
 
 
 @tool(

@@ -5,6 +5,7 @@ import {
   boxOf,
   chooseOption,
   dispatchClick,
+  elements,
   focusField,
   locate,
   picker,
@@ -34,6 +35,10 @@ const SCRIPTS: [string, string][] = [
   ["boxOf by selector", boxOf(".card", "")],
   ["boxOf by text", boxOf("", "Sign in")],
   ["locate", locate("", "Sign in")],
+  ["locate by ref", locate("", "", "e7")],
+  ["boxOf by ref", boxOf("", "", "e7")],
+  ["focusField by ref", focusField("", "e7")],
+  ["elements", elements(41)],
   ["dispatchClick", dispatchClick(12, 34)],
   ["focusField by name", focusField("Work email")],
   ["focusField, the focused one", focusField("")],
@@ -69,5 +74,8 @@ describe("what a page's own text cannot do to them", () => {
     expect(() => new Function(chooseOption(nasty))).not.toThrow();
     expect(() => new Function(seen(nasty, nasty))).not.toThrow();
     expect(() => new Function(locate(nasty, nasty))).not.toThrow();
+    expect(() => new Function(locate("", "", nasty))).not.toThrow();
+    expect(() => new Function(focusField("", nasty))).not.toThrow();
+    expect(() => new Function(boxOf("", "", nasty))).not.toThrow();
   });
 });

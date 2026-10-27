@@ -162,12 +162,24 @@ async function browse(
 
   /* Every answer carries what went wrong out of sight since the last one — console errors,
    * failed requests — so he learns about a 500 behind a page that looks fine on the call that
-   * caused it, without having to think to ask. Each one is said once. */
-  const answer = (body: unknown) => {
+   * caused it, without having to think to ask. Each one is said once.
+   *
+   * And an act that may have changed the page carries what is on it now — the element list,
+   * with refs — so the round after a click is the next act rather than a `read` to find out
+   * what the click did. `read` gives it in full; the others say "unchanged" when it is, or only
+   * the lines that moved. Against what the model was given this `turn` — the server names it.
+   *
+   * `quiet` is a script's act: the script answers once, at its end, with the list then, so a list
+   * per step would be lists the model never sees — and "unchanged" counted against them. */
+  const turn = typeof asked.turn === "string" ? asked.turn : "";
+  const quiet = asked.quiet === true;
+  const answer = async (body: unknown, list: "none" | "changed" | "always" = "none") => {
     if (!body || typeof body !== "object") return reply(200, body);
+    const listed = list === "none" || quiet ? {} : await views.elementsFor(at, list === "always", turn);
     const fresh = views.problems(at);
-    return reply(200, fresh.length ? { ...body, errors: fresh } : body);
+    return reply(200, { ...body, ...listed, ...(fresh.length ? { errors: fresh } : {}) });
   };
+  const ref = typeof asked.ref === "string" ? asked.ref : undefined;
 
   try {
     switch (act) {
@@ -176,7 +188,9 @@ async function browse(
           await views.navigate(at, String(asked.url ?? ""), {
             newTab: asked.new_tab === true,
             private: asked.private === true,
+            login: typeof asked.login === "string" && asked.login ? asked.login : undefined,
           }),
+          "changed",
         );
       case "wait":
         return answer(
@@ -185,8 +199,20 @@ async function browse(
             selector: typeof asked.selector === "string" ? asked.selector : undefined,
             url: typeof asked.url === "string" ? asked.url : undefined,
             gone: asked.gone === true,
+            within: typeof asked.within === "number" ? asked.within : undefined,
           }),
+          "changed",
         );
+      // The list on its own, against what the model holds — the end of a script.
+      case "elements":
+        return answer(views.status(at) ?? {}, "changed");
+      /* After the server wrote a file: did the page in front take it? Nothing at all is said when
+       * it did not react — not even errors, which are counted as told once said and belong to the
+       * next answer that is about the page. */
+      case "after_edit": {
+        const reacted = await views.afterEdit(at, Number(asked.since) || Date.now());
+        return reacted.reacted ? answer(reacted, "changed") : reply(200, { reacted: "" });
+      }
       case "errors":
         return reply(200, { ...(views.status(at) ?? {}), errors: views.problems(at, true) });
       case "steps":
@@ -196,32 +222,34 @@ async function browse(
         return reply(200, now ?? { tab: "", tabs: [] });
       }
       case "switch":
-        return answer(views.switchTab(at, String(asked.tab ?? "")));
+        return answer(views.switchTab(at, String(asked.tab ?? "")), "changed");
       case "close":
-        return answer(views.closeTab(at, String(asked.tab ?? "")));
+        return answer(views.closeTab(at, String(asked.tab ?? "")), "changed");
       case "read":
-        return answer(await views.read(at));
+        return answer(await views.read(at), "always");
       case "click":
         return answer(
           await views.click(at, {
             text: typeof asked.text === "string" ? asked.text : undefined,
             selector: typeof asked.selector === "string" ? asked.selector : undefined,
+            ref,
             x: typeof asked.x === "number" ? asked.x : undefined,
             y: typeof asked.y === "number" ? asked.y : undefined,
           }),
+          "changed",
         );
       case "type":
-        return answer(await views.type(at, String(asked.text ?? ""), String(asked.into ?? "")));
+        return answer(await views.type(at, String(asked.text ?? ""), String(asked.into ?? ""), ref ?? ""));
       case "press":
-        return answer(await views.press(at, String(asked.key ?? "Enter")));
+        return answer(await views.press(at, String(asked.key ?? "Enter")), "changed");
       case "scroll":
         return answer(await views.scroll(at, Number(asked.by ?? 600)));
       case "back":
-        return answer(await views.back(at));
+        return answer(await views.back(at), "changed");
       case "forward":
-        return answer(await views.forward(at));
+        return answer(await views.forward(at), "changed");
       case "reload":
-        return answer(await views.reload(at));
+        return answer(await views.reload(at), "changed");
       case "resize":
         return answer(
           await views.resize(at, {
@@ -247,12 +275,22 @@ async function browse(
       case "look": {
         const named =
           (typeof asked.selector === "string" && asked.selector) ||
-          (typeof asked.text === "string" && asked.text);
-        if (!named) return answer(await views.shot(at));
+          (typeof asked.text === "string" && asked.text) ||
+          ref;
+        if (!named) {
+          return answer(
+            await views.lookAt(at, {
+              sizes: Array.isArray(asked.sizes) ? asked.sizes.map(String) : undefined,
+              turn,
+              whole: asked.whole === true,
+            }),
+          );
+        }
         return answer(
           await views.snap(at, {
             selector: typeof asked.selector === "string" ? asked.selector : undefined,
             text: typeof asked.text === "string" ? asked.text : undefined,
+            ref,
             pad: typeof asked.pad === "number" ? asked.pad : undefined,
           }),
         );

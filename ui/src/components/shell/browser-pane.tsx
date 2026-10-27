@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ArrowLeft, ArrowRight, Crosshair, KeyRound, Monitor, Plus, RotateCw, VenetianMask, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Crosshair, KeyRound, Monitor, Plus, RotateCw, UserRound, VenetianMask, X } from "lucide-react";
 
 import { CookieRow, ViewportRow } from "@/components/shell/browser-tools";
 import { Absent } from "@/components/shell/plugin-surface";
@@ -85,6 +85,8 @@ interface TabSummary {
   loading: boolean;
   /** Its own empty cookie jar, gone when it closes — signed out beside tabs that are signed in. */
   private?: boolean;
+  /** Signed in as a named login, in that login's own jar — "admin" beside "member". */
+  login?: string;
 }
 
 /** What a tab is called in the strip: its title, else its host, else what it is. */
@@ -490,7 +492,10 @@ export function BrowserPane({
                   <span aria-label="loading" className="border-muted-foreground/60 size-2.5 flex-none animate-spin rounded-full border border-t-transparent" />
                 ) : tab.private ? (
                   <VenetianMask aria-label="private" className="text-kith size-3 flex-none" />
+                ) : tab.login ? (
+                  <UserRound aria-label={`signed in as ${tab.login}`} className="text-kith size-3 flex-none" />
                 ) : null}
+                {tab.login ? <span className="text-kith flex-none font-medium">{tab.login}</span> : null}
                 <span className="truncate">{label}</span>
               </button>
               <button

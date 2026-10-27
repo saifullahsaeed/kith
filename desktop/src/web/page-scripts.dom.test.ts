@@ -62,8 +62,167 @@ const SHELL = `<!doctype html><html><body style="margin:0;height:100vh;overflow:
 <div id="panel" style="height:100vh;overflow:auto"><div style="height:3000px">a long inbox</div></div>
 </body></html>`;
 
+/** A page with one of everything the element list has to name — and the things it must not. */
+const LIST = `<!doctype html><html><body style="margin:0;font:14px sans-serif">
+<h1>Sign in</h1>
+<form onsubmit="event.preventDefault()">
+  <label for="email">Work email</label> <input id="email" value="saif@example.com">
+  <label>Password <input id="pw" type="password" value="secret"></label>
+  <label><input id="remember" type="checkbox" checked> Remember me</label>
+  <select id="country" aria-label="Country"><option>Canada</option><option selected>France</option></select>
+  <button id="go" type="submit" onclick="window.signedIn = (window.signedIn || 0) + 1">Sign <b>in</b></button>
+  <button disabled>Disabled one</button>
+</form>
+<h2>Cards</h2>
+<div id="card" style="cursor:pointer" onclick="window.opened = true"><span>Open the Alpha card</span>
+  <button id="delete" onclick="event.stopPropagation(); window.deleted = 'alpha'">Delete</button></div>
+<div id="divbutton" style="cursor:pointer"><span>React-ish button</span></div>
+<button style="display:none">Hidden one</button>
+<div aria-hidden="true"><button>Aria hidden</button></div>
+<a href="#top">Top <svg width="4" height="4"></svg></a>
+<button aria-label="Close dialog"><svg width="10" height="10"></svg></button>
+</body></html>`;
+
+/** More buttons than one list holds, forty pixels apart. */
+const LONG = `<!doctype html><html><body style="margin:0">${Array.from(
+  { length: 150 },
+  (_, i) => `<button style="display:block;height:40px">Button ${i + 1}</button>`,
+).join("")}</body></html>`;
+
+/** The ref on the line naming `name`, from inside a case. */
+const REF_OF = `const refOf = (text, name) => (text.split("\\n").find((line) => line.includes('"' + name + '"')) || "").split(" ")[0];`;
+
+/** What a development build of a framework leaves on the elements it drew — React 19's stacks,
+ *  React 18's `_debugSource`, a component library's button owned by app code, Vue and Svelte. */
+const SOURCED = `<!doctype html><html><body>
+<button id="mine">Save</button>
+<button id="lib">Pay</button>
+<button id="old">Old</button>
+<input id="vue" aria-label="Search">
+<button id="svelte">Svelte</button>
+<button id="plain">Plain</button>
+<button id="a">First</button>
+<button id="b">Second</button>
+<script>
+  const at = (url, line, col) => ({ stack: "Error: react-stack-top-frame\\n    at exports.jsxDEV (http://127.0.0.1:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=1:250:30)\\n    at Thing (" + url + ":" + line + ":" + col + ")" });
+  document.getElementById("mine")["__reactFiber$abc"] = { _debugStack: at("http://127.0.0.1:5173/src/SaveBar.tsx?t=1", 42, 7) };
+  document.getElementById("lib")["__reactFiber$abc"] = {
+    _debugStack: at("http://127.0.0.1:5173/node_modules/.vite/deps/@mui_material.js?v=1", 900, 3),
+    _debugOwner: { _debugStack: at("http://127.0.0.1:5173/src/Checkout.tsx?t=2", 12, 5) },
+  };
+  document.getElementById("old")["__reactFiber$abc"] = { _debugSource: { fileName: "/Users/x/app/src/Old.jsx", lineNumber: 9 } };
+  document.getElementById("vue").__vueParentComponent = { type: { __file: "/Users/x/app/src/Search.vue" } };
+  document.getElementById("svelte").__svelte_meta = { loc: { file: "src/App.svelte", line: 3, column: 1 } };
+  // Two buttons a shared Button component drew at the same line, used in two places.
+  for (const [id, line] of [["a", 5], ["b", 9]]) {
+    document.getElementById(id)["__reactFiber$abc"] = {
+      _debugStack: at("http://127.0.0.1:5173/src/ui/Button.tsx?t=1", 10, 3),
+      _debugOwner: { _debugStack: at("http://127.0.0.1:5173/src/Page.tsx?t=1", line, 7) },
+    };
+  }
+</script></body></html>`;
+
 /** Each case is a page and the body of an async function the harness runs against it. */
 const CASES: Record<string, { html: string; run: string }> = {
+  sourcesFound: {
+    html: SOURCED,
+    run: `
+      const got = await run(scripts.elements(0, true), false);
+      const lines = got.text.split("\\n");
+      const out = {};
+      for (const [index, where] of Object.entries(got.where || {})) out[lines[Number(index)].split(" ").slice(2).join(" ")] = where;
+      const without = await run(scripts.elements(0, false), false);
+      return { out, without: without.where || null };`,
+  },
+  readingSaysWhatFieldsHold: {
+    html: LIST,
+    run: `return await run(scripts.pageText(), false);`,
+  },
+  onlyLookingFocusesNothing: {
+    html: FORM,
+    run: `
+      const there = await run(scripts.focusField("Work email", "", true));
+      const missing = await run(scripts.focusField("Shoe size", "", true));
+      const focused = await run("document.activeElement === document.body", false);
+      return { there, missing: "fields" in missing, focused };`,
+  },
+  elementsListed: {
+    html: LIST,
+    run: `return await run(scripts.elements(100), false);`,
+  },
+  elementsKeepTheirRefs: {
+    html: LIST,
+    run: `
+      const first = await run(scripts.elements(0), false);
+      await run("document.body.insertAdjacentHTML('beforeend', '<button>Added later</button>')", false);
+      const second = await run(scripts.elements(500), false);
+      return { first: first.text, second: second.text, next: second.next };`,
+  },
+  clickByRef: {
+    html: LIST,
+    run: `
+      ${REF_OF}
+      const list = await run(scripts.elements(0), false);
+      const at = await run(scripts.locate("", "", refOf(list.text, "Delete")), false);
+      await run(scripts.dispatchClick(at.x, at.y));
+      return { label: at.label, role: at.role, deleted: await run("window.deleted", false), opened: await run("!!window.opened", false) };`,
+  },
+  aRefSurvivesARerender: {
+    html: LIST,
+    run: `
+      ${REF_OF}
+      const list = await run(scripts.elements(0), false);
+      const ref = refOf(list.text, "Sign in");
+      await run("const b = document.getElementById('go'); b.outerHTML = b.outerHTML;", false);
+      const at = await run(scripts.locate("", "", ref), false);
+      await run(scripts.dispatchClick(at.x, at.y));
+      return { at, signedIn: await run("window.signedIn", false) };`,
+  },
+  aRefWithTwoStandInsIsStale: {
+    html: LIST,
+    run: `
+      ${REF_OF}
+      const list = await run(scripts.elements(0), false);
+      const ref = refOf(list.text, "Delete");
+      await run("const b = document.getElementById('delete'); b.outerHTML = b.outerHTML + b.outerHTML;", false);
+      return await run(scripts.locate("", "", ref), false);`,
+  },
+  aRefFromAnotherPage: {
+    html: LIST,
+    run: `return await run(scripts.locate("", "", "e3"), false);`,
+  },
+  typeByRef: {
+    html: LIST,
+    run: `
+      ${REF_OF}
+      const list = await run(scripts.elements(0), false);
+      const field = await run(scripts.focusField("", refOf(list.text, "Work email")));
+      await insertText("new@example.com");
+      const done = await run(scripts.typed("new@example.com", field.before, true));
+      return { field, done, value: await run("document.getElementById('email').value", false) };`,
+  },
+  typeByRefIntoAButton: {
+    html: LIST,
+    run: `
+      ${REF_OF}
+      const list = await run(scripts.elements(0), false);
+      return await run(scripts.focusField("", refOf(list.text, "Sign in")));`,
+  },
+  boxByRef: {
+    html: LIST,
+    run: `
+      ${REF_OF}
+      const list = await run(scripts.elements(0), false);
+      return await run(scripts.boxOf("", "", refOf(list.text, "Close dialog")), false);`,
+  },
+  aLongListKeepsWhatIsOnScreen: {
+    html: LONG,
+    run: `
+      const top = await run(scripts.elements(0), false);
+      await run("window.scrollTo(0, 2400)", false);
+      const middle = await run(scripts.elements(0), false);
+      return { top: top.text, middle: middle.text, count: middle.count };`,
+  },
   clickBelowTheFold: {
     html: FORM,
     run: `
@@ -440,6 +599,111 @@ describe.skipIf(!electron || !existsSync(electron))("the page scripts, in real C
 
     it("sees text anywhere on the page, and a selector only when it is drawn", () => {
       expect(result("seeingText")).toEqual([true, false, true, false, "bad"]);
+    });
+  });
+
+  describe("where an element is written", () => {
+    it("reads it off what each framework leaves on the element, following a library's to the app's", () => {
+      const got = result<{ out: Record<string, unknown>; without: unknown }>("sourcesFound");
+      expect(got.out).toEqual({
+        '"Save"': { url: "http://127.0.0.1:5173/src/SaveBar.tsx?t=1", line: 42, col: 7 },
+        '"Pay"': { url: "http://127.0.0.1:5173/src/Checkout.tsx?t=2", line: 12, col: 5 },
+        '"Old"': { file: "/Users/x/app/src/Old.jsx", line: 9 },
+        '"Search"': { file: "/Users/x/app/src/Search.vue" },
+        '"Svelte"': { file: "src/App.svelte", line: 3 },
+        // Drawn at the same line of the same Button, so each is said by where it was used.
+        '"First"': { url: "http://127.0.0.1:5173/src/Page.tsx?t=1", line: 5, col: 7 },
+        '"Second"': { url: "http://127.0.0.1:5173/src/Page.tsx?t=1", line: 9, col: 7 },
+      });
+      // Not asked for on a page that is not being built here.
+      expect(got.without).toBeNull();
+    });
+
+    it("reads what the fields hold, which innerText leaves out, a password as dots", () => {
+      const text = result<string>("readingSaysWhatFieldsHold");
+      expect(text).toContain("Sign in");
+      expect(text).toMatch(/\[fields\] Work email = "saif@example.com"; Password = "••••"; Remember me = "checked"; Country = "France"$/);
+    });
+
+    it("can ask whether a field is there without touching it", () => {
+      expect(result("onlyLookingFocusesNothing")).toEqual({ there: { there: true }, missing: true, focused: true });
+    });
+  });
+
+  describe("the element list, and acting by ref", () => {
+    it("names each thing by role, name and state, with headings for where it is", () => {
+      const got = result<{ text: string; next: number; count: number }>("elementsListed");
+      expect(got.text.split("\n")).toEqual([
+        "# Sign in",
+        'e101 textbox "Work email" = "saif@example.com"',
+        'e102 textbox "Password" = "••••"',
+        'e103 checkbox "Remember me" [checked]',
+        'e104 combobox "Country" = "France"',
+        'e105 button "Sign in"',
+        'e106 button "Disabled one" [disabled]',
+        "## Cards",
+        'e107 clickable "Open the Alpha card Delete"',
+        'e108 button "Delete"',
+        'e109 clickable "React-ish button"',
+        'e110 link "Top"',
+        'e111 button "Close dialog"',
+      ]);
+      expect(got.next).toBe(111);
+    });
+
+    it("keeps an element's ref across lists, and numbers a new one past every ref given out", () => {
+      const got = result<{ first: string; second: string; next: number }>("elementsKeepTheirRefs");
+      expect(got.second.startsWith(got.first)).toBe(true);
+      expect(got.second.split("\n").pop()).toBe('e501 button "Added later"');
+      expect(got.next).toBe(501);
+    });
+
+    it("clicks the element a ref names — the button inside the card, not the card", () => {
+      expect(result("clickByRef")).toEqual({ label: "Delete", role: "button", deleted: "alpha", opened: false });
+    });
+
+    it("follows a re-rendered element by its role and name when exactly one matches", () => {
+      const got = result<{ at: { label: string }; signedIn: number }>("aRefSurvivesARerender");
+      expect(got.at.label).toBe("Sign in");
+      expect(got.signedIn).toBe(1);
+    });
+
+    it("refuses a ref with two stand-ins rather than guessing between them", () => {
+      expect(result("aRefWithTwoStandInsIsStale")).toMatchObject({ why: "gone", role: "button", name: "Delete" });
+    });
+
+    it("does not know a ref it never gave out — a page navigated away from", () => {
+      expect(result("aRefFromAnotherPage")).toEqual({ stale: "e3", why: "unknown" });
+    });
+
+    it("types into the field a ref names, replacing it, and records it by its label", () => {
+      const got = result<{ field: { name: string; by: string; key: string }; done: { landed: boolean }; value: string }>("typeByRef");
+      expect(got.field).toMatchObject({ name: "Work email", by: "label", key: "Work email" });
+      expect(got.done.landed).toBe(true);
+      expect(got.value).toBe("new@example.com");
+    });
+
+    it("says a ref names something that is not a field", () => {
+      expect(result("typeByRefIntoAButton")).toMatchObject({ problem: "notfield" });
+    });
+
+    it("finds the box of what a ref names, for a cropped look", () => {
+      const got = result<{ width: number; height: number; label: string }>("boxByRef");
+      expect(got.width).toBeGreaterThan(0);
+      expect(got.height).toBeGreaterThan(0);
+      expect(got.label).toBe("Close dialog");
+    });
+
+    it("keeps what is on screen when there is too much, and counts the rest", () => {
+      const got = result<{ top: string; middle: string; count: number }>("aLongListKeepsWhatIsOnScreen");
+      expect(got.count).toBe(150);
+      expect(got.top).toContain('"Button 1"');
+      expect(got.top).not.toContain('"Button 100"');
+      expect(got.top.split("\n").pop()).toBe("… 90 more further down");
+      // Scrolled to the middle, the list is about the middle: buttons 61-80 are on screen.
+      expect(got.middle).toContain('"Button 70"');
+      expect(got.middle).not.toContain('"Button 1"');
+      expect(got.middle.split("\n")[0]).toMatch(/^… \d+ more above$/);
     });
   });
 

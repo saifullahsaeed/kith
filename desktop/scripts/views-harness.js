@@ -18,9 +18,12 @@
  *   wait(ms)
  *   window       the stand-in main window, hidden until a case shows it
  *   nativeImage  Electron's, for looking inside a picture a case was given
+ *   session      Electron's, for a case that has to empty a jar (a session that ran out)
+ *   userData     this run's app data folder, where the sign-ins file lands
+ *   fs           node's, to read what was written there
  */
 
-const { app, BrowserWindow, nativeImage } = require("electron");
+const { app, BrowserWindow, nativeImage, session } = require("electron");
 const fs = require("node:fs");
 const http = require("node:http");
 const Module = require("node:module");
@@ -59,8 +62,46 @@ const PAGES = {
     <p id="done" hidden>Thanks, we got it</p></body>`,
   // A page drawn in one colour, to tell a real picture from a blank one.
   "/red": '<!doctype html><title>Red</title><body style="margin:0;background:#ff0000;height:100vh"></body>',
+  // A click that changes the page and asks nothing of the network, and one that waits on a fetch.
+  "/toggle": `<!doctype html><title>Toggle</title><body>
+    <button onclick="document.getElementById('state').textContent = 'open'">Toggle</button>
+    <p id="state">shut</p></body>`,
+  "/fetching": `<!doctype html><title>Fetching</title><body>
+    <button onclick="fetch('/api/slow').then((r) => r.text()).then((t) => { document.getElementById('out').textContent = t; })">Save</button>
+    <p id="out">not yet</p></body>`,
+  "/api/slow": "Saved",
+  // A sign-in that leads somewhere, and the page behind it that sends you back when signed out.
+  "/signin": `<!doctype html><title>Sign in</title><body><h1>Welcome back</h1>
+    <label for="email">Work email</label><input id="email">
+    <label for="pw">Password</label><input id="pw" type="password">
+    <button onclick="if (document.getElementById('pw').value === 'pw') { document.cookie = 'who=admin; path=/'; location.href = '/app'; } else { document.getElementById('no').hidden = false; }">Sign in</button>
+    <p id="no" hidden>Wrong password</p></body>`,
+  "/app": `<!doctype html><title>App</title><body><script>
+    if (!document.cookie.includes("who=")) location.replace("/signin");
+    </script><h1>Dashboard</h1><a href="/app">Refresh</a>
+    <button onclick="document.cookie = 'who=; path=/; max-age=0'; location.href = '/signin'">Log out</button></body>`,
+  // A page that asks for something a while after it loads — a dev server's hot update, as far as
+  // the browser can tell — and one that reloads itself once, the way a full reload does.
+  "/hot": `<!doctype html><title>Hot</title><body><p id="v">one</p><button>Old</button><script>
+    setTimeout(() => fetch("/api/slow").then(() => {
+      document.getElementById("v").textContent = "two";
+      const b = document.createElement("button"); b.textContent = "New"; document.body.appendChild(b);
+    }), 700);
+    </script></body>`,
+  "/reloads": `<!doctype html><title>Reloads</title><body><script>
+    if (!sessionStorage.getItem("r")) setTimeout(() => { sessionStorage.setItem("r", "1"); location.reload(); }, 700);
+    </script>steady</body>`,
+  // A page with enough on it that a one-line change is worth saying as a change.
+  "/many": `<!doctype html><title>Many</title><body><label for="note">Note</label><input id="note">
+    ${["Inbox", "Drafts", "Sent", "Archive", "Spam", "Trash", "Labels", "Settings", "Help", "Feedback"].map((name) => `<button>${name}</button>`).join("")}</body>`,
+  // A white page with a blue box, which a button turns green — a change to one part of it.
+  "/swatch": `<!doctype html><title>Swatch</title><body style="margin:0;background:#fff">
+    <button style="position:absolute;left:10px;top:10px" onclick="document.getElementById('box').style.background = '#0a0'; this.blur()">Mark</button>
+    <div id="box" style="position:absolute;left:600px;top:300px;width:60px;height:60px;background:#00f"></div></body>`,
 };
 const STATUS = { "/api/orders": 500 };
+/** Answers that take their time, in milliseconds — a server a click has to wait for. */
+const DELAY = { "/api/slow": 600 };
 
 app.whenReady().then(async () => {
   if (app.dock) app.dock.hide();
@@ -69,8 +110,10 @@ app.whenReady().then(async () => {
   const server = http.createServer((request, response) => {
     const where = (request.url || "/").split("?")[0];
     const body = PAGES[where];
-    response.writeHead(STATUS[where] ?? (body ? 200 : 404), { "Content-Type": "text/html; charset=utf-8" });
-    response.end(body || "not here");
+    setTimeout(() => {
+      response.writeHead(STATUS[where] ?? (body ? 200 : 404), { "Content-Type": "text/html; charset=utf-8" });
+      response.end(body || "not here");
+    }, DELAY[where] ?? 0);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
@@ -94,12 +137,18 @@ app.whenReady().then(async () => {
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
     window,
     nativeImage,
+    session,
+    userData: scratch,
+    fs,
   };
 
   const results = {};
   for (const [name, body] of Object.entries(job.cases)) {
     try {
-      const run = new Function("helpers", `return (async ({ views, page, wait, window, nativeImage }) => { ${body} })(helpers);`);
+      const run = new Function(
+        "helpers",
+        `return (async ({ views, page, wait, window, nativeImage, session, userData, fs }) => { ${body} })(helpers);`,
+      );
       results[name] = await run(helpers);
     } catch (error) {
       results[name] = { harnessError: String((error && error.message) || error) };

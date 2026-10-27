@@ -256,6 +256,7 @@ const BROWSER_VERB: Record<string, { verb: string; of?: string }> = {
   tabs: { verb: "looked at the tabs" },
   switch: { verb: "switched to tab", of: "tab" },
   close: { verb: "closed a tab" },
+  script: { verb: "drove the browser through a script" },
 };
 
 const PLUGIN_VERB: Record<string, Record<string, { verb: string; of?: string }>> = {
@@ -271,7 +272,7 @@ const PRESENT: Record<string, string> = {
   traced: "tracing", looked: "looking", got: "getting", found: "finding", renamed: "renaming",
   put: "putting", saved: "saving", exchanged: "exchanging", set: "setting", updated: "updating",
   worked: "working", handed: "handing over", laid: "laying", remembered: "remembering",
-  let: "letting", cleared: "clearing", reached: "reaching", took: "taking", changed: "changing",
+  let: "letting", drove: "driving", cleared: "clearing", reached: "reaching", took: "taking", changed: "changing",
   added: "adding", ticked: "ticking", linked: "linking", unlinked: "unlinking", clicked: "clicking",
   typed: "typing", pressed: "pressing", scrolled: "scrolling", resized: "resizing",
   "re-read": "re-reading", "re-shelved": "re-shelving", went: "going", reloaded: "reloading",

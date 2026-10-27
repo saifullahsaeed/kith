@@ -195,6 +195,8 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
+  /** Bumped when the person has let Kith read a folder, so the list of logins is asked again. */
+  const [granted, setGranted] = useState(0);
   /** What that browser is actually holding a login for. Null until asked. */
   const [known, setKnown] = useState<FoundDomain[] | null>(null);
   /** macOS would not let Kith read that browser's data — the profiles, the list, the cookies. */
@@ -231,7 +233,7 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
     return () => {
       alive = false;
     };
-  }, [ask, from, profile]);
+  }, [ask, from, profile, granted]);
 
   // A profile chosen on one browser means nothing on the next.
   useEffect(() => {
@@ -253,6 +255,22 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
 
   const chosen = sources?.find((one) => one.id === from);
   const refused = blocked || chosen?.blocked === true;
+
+  /* The Open panel at that browser's folder — the door macOS leaves open without Full Disk Access:
+   * a folder the person picks themselves is one the app may read. See `cookie-import.ts`. */
+  const letRead = async () => {
+    if (!from) return;
+    setBusy(true);
+    try {
+      const answer = await ask("cookie-grant", { source: from });
+      if (Array.isArray(answer?.sources)) setSources(answer.sources as Source[]);
+      const failure = String(answer?.failure ?? answer?.error ?? "");
+      setSaid(failure);
+      if (!failure) setGranted((now) => now + 1);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -354,8 +372,11 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
       {refused && !said ? (
         <span className="flex flex-1 flex-wrap items-center justify-end gap-1.5 text-right text-[11px] text-amber-600 dark:text-amber-400">
           macOS isn't letting Kith read {chosen?.name ?? "that browser"}'s data.
+          <button type="button" className={CHIP} disabled={busy} onClick={() => void letRead()}>
+            Let Kith read it
+          </button>
           <button type="button" className={CHIP} onClick={() => void openSettingsPane("fullDisk")}>
-            Allow in Full Disk Access
+            Full Disk Access
           </button>
         </span>
       ) : null}
