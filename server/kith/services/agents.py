@@ -28,6 +28,7 @@ need.
 from __future__ import annotations
 
 import contextlib
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -52,6 +53,11 @@ CLOSED = "closed"  # cleaned up — worktree and branch removed; a record only
 
 #: What a handler is called in its agents' transcripts when it is the person's own chat.
 CONDUCTOR = "conductor"
+
+#: `agent_access` for an agent started to read: it works in its handler's folder, its writes are
+#: refused at the permission gate and its commands run in a sandbox that cannot write. See
+#: `pinned`, `infra/permissions.check_path` and `infra/confinement.read_only`.
+READ = "read"
 
 #: How long `ask` inside an agent waits for its handler. Long, because the answer may have to go
 #: all the way up the chain to the person and come back; bounded, so a thread parked on a handler
@@ -296,6 +302,11 @@ def _start_one(
         "agent_model": str(spec.get("model") or "").strip(),
     }
     workspace = str(spec.get("workspace") or "own")
+    # Reading is inherited down the tree: an agent that may change nothing cannot get round that
+    # by starting one that can.
+    if workspace == READ or reads_only(handler):
+        workspace = READ
+        fields["agent_access"] = READ
     opened = None
     if workspace == "own":
         try:
@@ -317,7 +328,7 @@ def _start_one(
         # Sharing the folder — by choice, or because there is no repository to branch. An agent
         # whose handler is itself in a worktree, sharing that same folder, shares that worktree,
         # pinned the same way; anywhere else it is only based there (see `pinned`).
-        workspace = "shared"
+        workspace = READ if workspace == READ else "shared"
         handler_worktree = str(handler.get("agent_worktree") or "")
         inside = bool(handler_worktree) and _within(folder, Path(handler_worktree))
         fields.update(
@@ -353,15 +364,22 @@ def pinned(conversation_id: str) -> Iterator[None]:
         return
     worktree = str(found.get("agent_worktree") or "")
     folder = str(found.get("agent_folder") or "")
-    if worktree:
-        sources = [line for line in str(found.get("agent_source") or "").splitlines() if line.strip()]
-        with session_context.working_from(worktree, mirror_of=sources, base=folder or None):
-            yield
-    elif folder:
-        with session_context.based_in(folder):
-            yield
-    else:
+    with contextlib.ExitStack() as stack:
+        if reads_only(found):
+            stack.enter_context(session_context.reading_only())
+        if worktree:
+            sources = [line for line in str(found.get("agent_source") or "").splitlines() if line.strip()]
+            stack.enter_context(
+                session_context.working_from(worktree, mirror_of=sources, base=folder or None)
+            )
+        elif folder:
+            stack.enter_context(session_context.based_in(folder))
         yield
+
+
+def reads_only(found: dict | None) -> bool:
+    """Was this agent started to read — able to look and run, unable to change anything?"""
+    return bool(found) and str((found or {}).get("agent_access") or "") == READ
 
 
 def model_for(alias: str) -> str:
@@ -602,12 +620,39 @@ def _report(found: dict, *, stopped: bool, failed: str) -> None:
     body = said or "(It ended its turn without saying anything.)"
     if notes:
         body += "\n\n---\n" + "\n".join(notes)
+    kept = _keep_report(found, body)
+    if kept:
+        body += (
+            f"\n\n(Also saved whole at {kept} — hand that path on rather than having it written out again.)"
+        )
     # Posted before the state moves to done, and the order matters: a handler whose own turn is
     # ending right now checks "is anything below me busy" — it must see either this mail or a
     # busy agent, never a done agent with no report.
     post(str(found["parent_id"]), conversation_id, "report", body)
     repo.conversations.set_agent(AGENT_DB_PATH, conversation_id, agent_state=DONE)
     changes.publish("agents", conversation_id)
+
+
+def _keep_report(found: dict, body: str) -> str:
+    """Write the report to a file of its own and return where, or "" if it could not be.
+
+    A report lived only as mail in its handler's conversation. To give it to anyone else — the
+    person's other tools, another agent, Claude Code — the first real tree (2026-10-27) sent four
+    finished agents back for a whole second turn each, only to write out what they had just said.
+    In Kith's data folder rather than the project: a shared agent is not meant to write in the
+    person's checkout, and an agent's own worktree is deleted when it is closed. A later report
+    from the same agent replaces the file, the way it replaces what its handler acts on.
+    """
+    from kith import settings as live
+
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", str(found.get("agent_name") or "agent")).strip("-") or "agent"
+    target = live.DATA_DIR / "agent-reports" / f"{found['id']}-{name}.md"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body + "\n", encoding="utf-8")
+    except OSError:
+        return ""
+    return str(target)
 
 
 def _last_said(conversation_id: str) -> str:
@@ -906,7 +951,14 @@ def directive(conversation_id: str) -> str:
     line = " → ".join(label(one) for one in chain(conversation_id)[:-1])
     me = str(found.get("agent_name") or "agent")
     where = str(found.get("agent_folder") or "")
-    if found.get("agent_branch"):
+    if reads_only(found):
+        place = (
+            f"You were started to read: you look at {handler}'s folder, {where}, and cannot change "
+            "anything. Writing or deleting a file is refused, and your commands run in a sandbox "
+            "that cannot write outside the temporary folders. Do not try to work round it — put "
+            f"what should change in your report, and {handler} decides."
+        )
+    elif found.get("agent_branch"):
         place = (
             f"You work in your own git worktree, {where}, on branch `{found['agent_branch']}`. "
             f"Commit your work there as you go; {handler} merges your branch. Nobody else writes in "

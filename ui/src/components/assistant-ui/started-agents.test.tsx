@@ -16,6 +16,7 @@ const ARGS = {
   agents: [
     { name: "api", task: "Build the REST routes for devices.\n\nKeep to the contract in docs/api.md." },
     { name: "web", task: "The devices screen.", workspace: "shared" },
+    { name: "check", task: "Prove the routes wrong.", workspace: "read" },
     { name: "api", task: "A second one with a taken name." },
   ],
 };
@@ -26,6 +27,7 @@ const RESULT = {
     agents: [
       { name: "api", id: "a1", workspace: "own", folder: "/x/wt/api", branch: "kith/api" },
       { name: "web", id: "a2", workspace: "shared", folder: "/x" },
+      { name: "check", id: "a3", workspace: "read", folder: "/x" },
       { name: "api", error: "you already have an open agent with that name — message it, or pick another" },
     ],
     note: "Your checkout has uncommitted changes (a.py).",
@@ -44,12 +46,13 @@ describe("the agents a turn started", () => {
     expect(screen.getByText("kith/api")).toBeInTheDocument();
     expect(screen.getByText(/Build the REST routes for devices/)).toBeInTheDocument();
     expect(screen.getByText("in this folder")).toBeInTheDocument();
+    expect(screen.getByText("reading only")).toBeInTheDocument();
     expect(screen.getByText(/you already have an open agent with that name/)).toBeInTheDocument();
     expect(screen.getByText(/uncommitted changes/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^web/ }));
     expect(opened).toHaveBeenCalledWith("a2");
     // The one that was refused is not a link: there is no conversation behind it.
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getAllByRole("button")).toHaveLength(3);
   });
 });

@@ -425,6 +425,37 @@ def confine(argv: list[str], plugin_id: str) -> list[str]:
     return [SANDBOX_EXEC, "-f", str(path), *argv]
 
 
+#: Everything readable, nothing writable but the temporary folders and devices. One deny with its
+#: exceptions inside it, because a later allow cannot undo a deny (see the module docstring). The
+#: temporary folders stay open since compilers, test runners and `mktemp` need somewhere to put
+#: things, and none of it is the person's work. Measured on this machine: writing or deleting under
+#: the home folder fails with "Operation not permitted"; `git status`, `git log`, `python3`, `cat`
+#: and `mktemp` all work.
+_READ_ONLY_PROFILE = (
+    "(version 1)(allow default)"
+    '(deny file-write* (require-all (subpath "/")'
+    ' (require-not (subpath "/private/tmp"))'
+    ' (require-not (subpath "/private/var/tmp"))'
+    ' (require-not (subpath "/private/var/folders"))'
+    ' (require-not (subpath "/dev"))))'
+)
+
+
+def read_only(argv: list[str]) -> list[str]:
+    """Wrap a command for a session that may change nothing — an agent started to read.
+
+    Not a plugin's boundary: that one hides the home folder; this one hides nothing and stops
+    every write. Refuses rather than runs unconfined when the machine cannot confine, because a
+    read-only agent with an ordinary shell is exactly the promise this exists to stop breaking.
+    """
+    if not available():
+        raise ConfinementError(
+            "you were started to read, and this machine cannot run a command that is unable to "
+            "write — so commands are not available to you. Read files with read_file and grep."
+        )
+    return [SANDBOX_EXEC, "-p", _READ_ONLY_PROFILE, *argv]
+
+
 def environment(plugin_id: str, declared: dict[str, str]) -> dict[str, str]:
     """A constructed environment, not an inherited one.
 

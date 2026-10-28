@@ -58,10 +58,13 @@ def _here() -> str:
                     },
                     "workspace": {
                         "type": "string",
-                        "enum": ["own", "shared"],
+                        "enum": ["own", "read", "shared"],
                         "description": (
-                            "own (default): its own worktree and branch, which you merge. shared: "
-                            "it works in your folder — for research or review that changes nothing."
+                            "own (default): its own worktree and branch, which you merge. read: it "
+                            "looks at your folder and can change nothing — writes are refused and "
+                            "its commands run sandboxed; for research, review and verification. "
+                            "shared: it works in your folder and may write there — only for files "
+                            "outside version control, such as scratch notes."
                         ),
                     },
                     "model": {
@@ -109,7 +112,9 @@ def start_agents(path: Path, args: dict):
     "Say something to your agents. If one is waiting on a question it asked you, this is the "
     "answer. If it is working, it gets this at its next step — use it to steer. If it has "
     "reported or was stopped, this starts it again with new instructions: send it back to fix or "
-    "extend its work, and it keeps everything it already knows.",
+    "extend its work, and it keeps everything it already knows. Inside an agent, name the one "
+    "that started you to send it a note while you keep working — a finding it should not wait "
+    "for your report to hear.",
     {
         "messages": {
             "type": "array",
@@ -130,11 +135,36 @@ def message_agents(path: Path, args: dict):
     if not here:
         return {"ok": False, "error": "There are no agents outside a conversation."}
     said = [
-        agents.message(here, str(one.get("agent") or ""), str(one.get("text") or ""))
+        _say(here, str(one.get("agent") or ""), str(one.get("text") or ""))
         for one in args.get("messages") or []
         if isinstance(one, dict)
     ]
     return {"messages": said}
+
+
+def _say(here: str, name: str, text: str) -> dict:
+    """One message: to one of your agents, or — inside an agent — up to the one that started it.
+
+    Up is the direction an agent reaches for. On the first real tree (2026-10-27) 17 of 148 agents
+    sent an early finding with `message_agents(agent="conductor")` and every one was refused as
+    "you have no open agent called 'conductor'". The note channel was there all along, as
+    `reach_out` — whose description says "your person", while the agent is told it cannot talk
+    to the person, so one agent in 148 used it. Your own agent of the same name still wins.
+    """
+    if agents.find_child(here, name) is None and _is_my_handler(here, name):
+        sent = agents.note_up(here, text)
+        if not sent.get("ok"):
+            return {"agent": name, "error": str(sent.get("error") or "not sent")}
+        return {
+            "agent": name,
+            "delivered": "a note — it reaches them at their next step, and your work goes on",
+        }
+    return agents.message(here, name, text)
+
+
+def _is_my_handler(here: str, name: str) -> bool:
+    parent = str((agents.row(here) or {}).get("parent_id") or "")
+    return bool(parent) and name.strip().casefold() == agents.label(agents.row(parent)).casefold()
 
 
 @tool(

@@ -410,7 +410,16 @@ def _history_for_turn(conversation_id: str, latest: dict) -> list[dict]:
     # `full_messages` renders a recorded wake as a `user` turn — the record says `system`, the
     # prompt says what the API needs. So the tail is `user` either way and only the text has to
     # match. See `conversations.full_messages`.
-    recorded = bool(history) and history[-1].get("role") == "user" and history[-1].get("content") == said
+    #
+    # Or end it: messages recorded back to back come back as one, joined by a blank line — several
+    # pieces of mail that open a turn, or a wake still waiting for a slot when the person typed —
+    # and the newest is the last part of that one.
+    tail = str(history[-1].get("content") or "") if history else ""
+    recorded = (
+        bool(history)
+        and history[-1].get("role") == "user"
+        and (tail == said or (bool(said) and tail.endswith("\n\n" + said)))
+    )
     if not recorded:
         # The fallback for a message that never reached disk. `user` regardless of what the
         # caller called it, because this is the last message of a request and a request has to

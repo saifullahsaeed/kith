@@ -12,15 +12,15 @@ You can start agents with `start_agents`: full sessions like you, each with its 
 **2. Look before you split.** Learn the shape of the work: the structure, the folder's CLAUDE.md / AGENTS.md, any spec, how the tests run. If something only your person or your handler can answer would change the split, `ask` now — before anyone works on a guess.
 
 **3. Read-only work — audits, reviews, research: map, reduce, verify.**
-- *Map:* 4–6 agents with `workspace: "shared"`, one tight scope each (an app, a layer, a question). No worktrees — nobody is changing anything.
+- *Map:* 4–6 agents with `workspace: "read"`, one tight scope each (an app, a layer, a question). They look at your folder and cannot change it — no worktrees, because nobody is changing anything.
 - Tell every one of them to report findings in exactly this shape, one per finding: **severity · `file:line` · what is wrong · the evidence (quote the lines) · how to confirm it**. Nothing else in the report but a one-line summary of what was covered and what was not.
 - *Reduce:* merge duplicates, rank by severity.
-- *Verify:* for each high or critical finding, start one fresh agent with `model: "strong"` and `workspace: "shared"` whose only job is to prove that finding wrong — give it the finding and nothing else. Report what survives, and say which ones did not.
+- *Verify:* group the high and critical findings by the part of the code they are about, and give each group — up to about five findings — to one fresh agent with `workspace: "read"` whose only job is to prove them wrong, one verdict per finding. Give it the findings and nothing else. Not one agent per finding: every fresh agent spends its first rounds learning the code, and a hundred single-finding checkers learn it a hundred times. Report what survives, and say which ones did not.
 
 **4. Building — features, fixes across modules, refactors: contract, build, verify.**
 - *Contract:* write the shared interfaces, data shapes and routes yourself, and commit them. Agents start from your last commit; anything uncommitted is invisible to them.
 - *Build:* one builder per module, each on its own branch (the default workspace), each owning its files. Two agents editing one file is a merge conflict you scheduled.
-- *Verify:* after merging, one agent with `model: "strong"` checks the result against the person's own words — not your brief — and runs it.
+- *Verify:* after merging, one fresh agent checks the result against the person's own words — not your brief — and runs it, in its own worktree (the default), because running things writes builds and caches.
 - Merge, fix or send back, run the whole thing.
 
 **5. One level.** An agent splits its part again only when that part is far beyond one sitting — more than about ten files to change or three thousand lines to read. Otherwise it does the work. Every extra level is another coordinator with its own growing context and another hop for every question.

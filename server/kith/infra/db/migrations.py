@@ -1039,6 +1039,17 @@ def _migrations():
             if column not in held:
                 conn.execute(f"ALTER TABLE conversations ADD COLUMN {column} {ddl}")
 
+    def v55_agent_access(conn):
+        """What an agent may change: blank for anything its task needs, ``read`` for nothing.
+
+        "Shared" only ever meant *where* an agent works, and the tool said it was "for research or
+        review that changes nothing" while leaving every write tool and an unconfined shell in its
+        hands. A row has to say it, because every turn the agent takes is set up from its row.
+        """
+        held = {row[1] for row in conn.execute("PRAGMA table_info(conversations)")}
+        if "agent_access" not in held:
+            conn.execute("ALTER TABLE conversations ADD COLUMN agent_access TEXT NOT NULL DEFAULT ''")
+
     return [
         v1_brain,
         v2_custom_tools,
@@ -1094,6 +1105,7 @@ def _migrations():
         v52_what_each_host_charged,
         v53_agent_sessions,
         v54_session_usage,
+        v55_agent_access,
     ]
 
 

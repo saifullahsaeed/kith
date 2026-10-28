@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from kith.infra import permissions
+from kith.infra import confinement, permissions
 from kith.infra.db import repositories as repo
 from kith.infra.workspace import paths, worktrees
 from kith.kernel import live_turns, session_context, turns
@@ -329,6 +329,69 @@ class TestWhereTheWorkIs:
             assert "waited" not in seen
 
 
+class TestAnAgentStartedToRead:
+    """`shared` was only ever *where*: on the first real tree (2026-10-27) the "research" agents kept
+    every write tool and an unconfined shell in the person's checkout. `read` is what they can do."""
+
+    @pytest.fixture
+    def reader(self, db, repo_dir, no_turns, monkeypatch):
+        monkeypatch.setattr(agents, "base_dir", lambda: repo_dir)
+        chat = _chat(db)
+        answer = agents.start(chat, [{"name": "r", "task": "look", "workspace": "read"}])
+        return chat, answer["agents"][0]
+
+    def test_it_shares_the_folder_and_its_row_says_so(self, db, repo_dir, reader):
+        _, agent = reader
+        row = repo.conversations.get(db, agent["id"])
+        assert agent["workspace"] == "read" and row["agent_access"] == agents.READ
+        assert row["agent_branch"] == "" and row["agent_folder"] == str(repo_dir)
+
+    def test_writing_and_deleting_are_refused_even_in_bypass(self, repo_dir, reader, monkeypatch):
+        _, agent = reader
+        monkeypatch.setattr(permissions, "mode", lambda: permissions.Mode.BYPASS)
+        with agents.pinned(agent["id"]):
+            for kind in ("write", "delete"):
+                with pytest.raises(permissions.Denied, match="started to read"):
+                    permissions.require_path(kind, repo_dir / "app.py", repo_dir)
+            permissions.require_path("read", repo_dir / "app.py", repo_dir)
+
+    @pytest.mark.skipif(not confinement.available(), reason="no sandbox-exec")
+    def test_its_commands_can_read_but_not_write(self, repo_dir, reader, monkeypatch):
+        """Measured in a real folder under the real home: `tmp_path` is under /private/var, where
+        temporary files are allowed, so a write there proves nothing."""
+        import shutil
+        import uuid
+
+        from kith.infra.workspace import shell
+
+        _, agent = reader
+        place = Path.home() / f".kith-read-agent-test-{uuid.uuid4().hex[:8]}"
+        place.mkdir()
+        (place / "keep.txt").write_text("kept")
+        monkeypatch.setattr(permissions, "mode", lambda: permissions.Mode.BYPASS)
+        try:
+            with agents.pinned(agent["id"]):
+                assert "print('hi')" in shell.run_command("cat app.py").output
+                wrote = shell.run_command(f"echo x > {place}/new.txt")
+                removed = shell.run_command(f"rm {place}/keep.txt")
+            assert wrote.exit_code != 0 and not (place / "new.txt").exists()
+            assert removed.exit_code != 0 and (place / "keep.txt").exists()
+            # And outside a reading agent the same line writes, so the sandbox is what stopped it.
+            assert shell.run_command(f"echo x > {place}/new.txt").exit_code == 0
+        finally:
+            shutil.rmtree(place, ignore_errors=True)
+
+    def test_its_own_agents_read_too(self, db, repo_dir, reader, no_turns):
+        _, agent = reader
+        answer = agents.start(agent["id"], [{"name": "b", "task": "build it"}])
+        row = repo.conversations.get(db, answer["agents"][0]["id"])
+        assert row["agent_access"] == agents.READ and row["agent_branch"] == ""
+
+    def test_it_is_told_what_it_is(self, reader):
+        _, agent = reader
+        assert "started to read" in agents.directive(agent["id"])
+
+
 class TestMail:
     def test_a_running_turn_takes_it_at_its_next_step(self, db, started, no_turns, monkeypatch):
         chat, agent = started
@@ -362,6 +425,17 @@ class TestTheReport:
         assert row["agent_branch"] in report
         assert "1 commit(s)" in report and "committed for it" in report
         assert repo.conversations.get(db, agent["id"])["agent_state"] == agents.DONE
+
+    def test_it_is_also_saved_whole_where_it_can_be_handed_on(self, db, started, no_turns):
+        from kith import settings
+
+        chat, agent = started
+        conversations.record(db, agent["id"], "assistant", "High · api.py:1 · x is wrong")
+        agents.turn_ended(agent["id"])
+        report = _transcript(chat)[-1]["content"]
+        saved = settings.DATA_DIR / "agent-reports" / f"{agent['id']}-api.md"
+        assert str(saved) in report
+        assert "High · api.py:1 · x is wrong" in saved.read_text()
 
     def test_not_while_its_own_agents_are_busy(self, db, started, no_turns, repo_dir, monkeypatch):
         chat, agent = started
@@ -611,6 +685,28 @@ class TestTheTools:
             answer = outreach.reach_out(Path("x"), {"message": "found something odd"})
         assert answer == {"ok": True, "to": "conductor"}
         assert "Note from your agent “api”" in _transcript(chat)[-1]["content"]
+
+    def test_messaging_its_handler_by_name_is_a_note_up(self, started, no_turns):
+        from kith.tools import agents as agent_tools
+
+        chat, agent = started
+        with session_context.working_in(agent["id"]):
+            answer = agent_tools.message_agents(
+                Path("x"), {"messages": [{"agent": "conductor", "text": "the clock is unsafe"}]}
+            )
+        assert "error" not in answer["messages"][0]
+        last = _transcript(chat)[-1]
+        assert "Note from your agent “api”" in last["content"] and "the clock is unsafe" in last["content"]
+
+    def test_a_handler_still_cannot_message_an_agent_it_does_not_have(self, started):
+        from kith.tools import agents as agent_tools
+
+        chat, _ = started
+        with session_context.working_in(chat):
+            answer = agent_tools.message_agents(
+                Path("x"), {"messages": [{"agent": "conductor", "text": "hi"}]}
+            )
+        assert "no open agent" in answer["messages"][0]["error"]
 
     def test_an_agent_can_not_be_typed_at(self, started, client):
         _, agent = started

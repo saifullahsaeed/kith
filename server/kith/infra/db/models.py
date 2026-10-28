@@ -260,6 +260,9 @@ class Conversation(Base):
     agent_branch: Mapped[str] = mapped_column(Text, nullable=False, default="")
     agent_base: Mapped[str] = mapped_column(Text, nullable=False, default="")
     agent_source: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: What it may change: blank for whatever its task needs, ``read`` for nothing — its writes are
+    #: refused and its commands run in a sandbox that cannot write. See migration v55.
+    agent_access: Mapped[str] = mapped_column(Text, nullable=False, default="")
     #: What this session has used, kept as running totals so the agent map can show every agent's
     #: figures without reading its transcript: tokens processed (prompt and response, every
     #: round), dollars, seconds spent in turns, the context its last round carried, and the model

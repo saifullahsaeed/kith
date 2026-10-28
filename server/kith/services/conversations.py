@@ -364,8 +364,12 @@ def full_messages(conversation_id: str) -> list[dict]:
     #: before they were recorded, or written by something other than the turn recorder — keeps
     #: the message exactly as it was recorded.
     rounds_seen = False
+    #: The user-side message just placed, while nothing else has been read since — so the next
+    #: one, if it follows at once, can join it. See where it is used.
+    joinable: dict[str, Any] | None = None
     for entry in read(conversation_id):
         kind = entry.get("type")
+        follows, joinable = joinable, None
         if kind == "message" and entry.get("role") in ("user", "assistant", "system"):
             if entry["role"] in ("user", "system"):
                 pending = {}  # a turn boundary — nothing from before it can still be open
@@ -405,10 +409,27 @@ def full_messages(conversation_id: str) -> list[dict]:
             #
             # `_wake` says so to everything that reads this list and must not mistake it for the
             # person: the fold's "what they asked for", and the count of their recent turns.
-            message: dict[str, Any] = {"role": "user", "content": entry.get("content") or ""}
+            #
+            # **Messages recorded back to back went out as one.** Whatever is waiting at a round
+            # boundary — a steer, then every piece of agent mail — is sent as a single message
+            # joined by a blank line (`chat._deliver_steer`), and so is a turn opened by several
+            # pieces of mail (`chat.start_from_mail`); but each is recorded on its own, because the
+            # interface shows each report as its own card. Replayed one by one they were a
+            # different prompt from the one sent, and the next turn re-billed everything after the
+            # first place two had arrived together. Nothing else records two in a row: a turn
+            # writes its marker after the message that opened it.
+            content = entry.get("content") or ""
+            if follows is not None:
+                follows["content"] = f"{follows['content']}\n\n{content}"
+                if entry["role"] != "system":
+                    follows.pop("_wake", None)  # the person is in it, so it is not only a wake
+                joinable = follows
+                continue
+            message: dict[str, Any] = {"role": "user", "content": content}
             if entry["role"] == "system":
                 message["_wake"] = True
             out.append(message)
+            joinable = message
         elif kind == "present":
             # The present-state block this message was sent with. Kept on the message, not as one
             # of its own, so everything that reads the person's words still reads only their words;

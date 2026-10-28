@@ -175,7 +175,7 @@ class Processes:
         return [one for one in everything if one.conversation_id == chat]
 
     def start(self, command: str, name: str, cwd: str | Path | None = None) -> dict[str, Any]:
-        from kith.infra import permissions
+        from kith.infra import confinement, permissions
         from kith.infra import workspace as sandbox
 
         wanted = _clean_name(name)
@@ -189,6 +189,14 @@ class Processes:
         permissions.require_command(command, sandbox.root())
 
         here = Path(str(cwd)) if cwd else sandbox.base_dir()
+        argv = ["bash", "-lc", command]
+        if session_context.reads_only():
+            # The same boundary `shell` puts round an agent started to read: running it in the
+            # background is not a way out of it.
+            try:
+                argv = confinement.read_only(argv)
+            except confinement.ConfinementError as exc:
+                raise ProcessError(str(exc)) from None
 
         with self._lock:
             self._reap()
@@ -211,7 +219,7 @@ class Processes:
                 raise ProcessError(f"cannot open a log for {wanted}: {exc}") from None
             try:
                 process = subprocess.Popen(
-                    ["bash", "-lc", command],
+                    argv,
                     stdout=handle,
                     stderr=subprocess.STDOUT,
                     stdin=subprocess.DEVNULL,

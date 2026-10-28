@@ -151,6 +151,28 @@ def nobody_watching() -> Iterator[None]:
         _unattended.reset(token)
 
 
+#: Whether this work may change nothing — an agent started to read. Set around each of its turns by
+#: `services/agents.pinned`, from its row, and read by the two places every change passes through:
+#: the permission gate for files and the place a command is spawned.
+_reads_only: ContextVar[bool] = ContextVar("kith_reads_only", default=False)
+
+
+def reads_only() -> bool:
+    """Is this a session that may look and run but not change anything?"""
+    return _reads_only.get()
+
+
+@contextmanager
+def reading_only() -> Iterator[None]:
+    """Run a block as a session that cannot change anything. See `infra/permissions.check_path`
+    and `infra/confinement.read_only`."""
+    token = _reads_only.set(True)
+    try:
+        yield
+    finally:
+        _reads_only.reset(token)
+
+
 @contextmanager
 def working_on(project_id: int | None) -> Iterator[None]:
     """Run a block as work on one project, whatever the conversation says.

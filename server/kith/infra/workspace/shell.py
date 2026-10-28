@@ -9,7 +9,8 @@ from __future__ import annotations
 import os
 import subprocess
 
-from kith.infra import permissions
+from kith.infra import confinement, permissions
+from kith.kernel import session_context
 
 from .base import _EXEC_TIMEOUT, ExecResult, WorkspaceError, _clip
 from .checkpoints import _checkpoint_before_change
@@ -45,9 +46,15 @@ def _capture(command: str, timeout: int) -> tuple[int, str]:
     # folder AND the linked project both count as inside; but the command's cwd is the working base,
     # so relative paths in a shell line land in your project, not his scratch space.
     here = base_dir()
+    argv = ["bash", "-lc", command]
+    if session_context.reads_only():
+        try:
+            argv = confinement.read_only(argv)
+        except confinement.ConfinementError as exc:
+            raise WorkspaceError(str(exc)) from None
     try:
         proc = subprocess.run(
-            ["bash", "-lc", command],
+            argv,
             capture_output=True,
             timeout=timeout,
             cwd=str(here),

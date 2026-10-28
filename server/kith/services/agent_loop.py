@@ -60,7 +60,12 @@ _PARALLEL_SAFE = frozenset(
 # precisely because it has not changed yet. The thrash-guard below exists to catch calling
 # the same thing again with nothing to show for the last attempt; for these two, calling
 # again *is* what showing something for it looks like, not a sign of being stuck.
-_POLL_TOOLS = frozenset({"run_tests", "check_process"})
+#
+# `wait_for_agents` is the same contract and was missing: a handler with five agents out calls
+# `wait_for_agents({"minutes": 20})` once per report, and the third was refused as a stall. The
+# first real tree (2026-10-27, 148 agents) learned to dodge it by counting `minutes` down — 20,
+# 19, 18 … 2 across 94 waits — which also shortened every wait it made.
+_POLL_TOOLS = frozenset({"run_tests", "check_process", "wait_for_agents"})
 
 
 #: A name resolved to the tool that will actually run it.

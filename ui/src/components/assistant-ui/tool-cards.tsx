@@ -781,6 +781,8 @@ export const StartedAgentsCard: FC<{ args: Args; value: Obj }> = ({ args, value 
                   <GitBranch className="size-3 shrink-0" aria-hidden />
                   <span className="truncate">{s(one.branch)}</span>
                 </span>
+              ) : one.workspace === "read" ? (
+                <span className="text-muted-foreground text-[11px]">reading only</span>
               ) : one.workspace === "shared" ? (
                 <span className="text-muted-foreground text-[11px]">in this folder</span>
               ) : null}

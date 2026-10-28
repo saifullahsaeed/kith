@@ -172,6 +172,7 @@ AGENT_FIELDS = (
     "agent_branch",
     "agent_base",
     "agent_source",
+    "agent_access",
 )
 
 

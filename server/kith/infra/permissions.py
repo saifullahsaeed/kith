@@ -542,6 +542,16 @@ def _covers(grant: str, wanted: str) -> bool:
 
 def check_path(kind: Kind, target: Path, root: Path, purpose: str = "") -> Decision:
     """Is he allowed to touch this path?"""
+    if kind in ("write", "delete") and session_context.reads_only():
+        # Before every allowance, Bypass included: this is not a question of trust, it is what the
+        # agent was started to be. No request, so nothing waits and no card is drawn.
+        return Decision(
+            False,
+            reason=(
+                f"Not allowed: you were started to read, and cannot {kind} {target}. Put what should "
+                "change in your report — the one who started you decides."
+            ),
+        )
     if mode() is Mode.BYPASS:
         return Decision(True)
 

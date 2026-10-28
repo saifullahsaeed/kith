@@ -169,3 +169,95 @@ class TestTheMeterFilesItCorrectly:
         without = ledger.take(alone, window=1_000_000, chars_per_token=1.0)
         assert with_old.of("persona") == without.of("persona")
         assert with_old.of("system") == without.of("system")
+
+
+class TestMailThatArrivesTogether:
+    """Two reports taken at one round boundary went out as one message and came back as two.
+
+    `_deliver_steer` joins whatever is waiting — a steer, then every piece of agent mail — into
+    the one user message the round sends, while each piece is written to the transcript as its
+    own message (the interface shows each report as its own card). The replay rebuilt them as
+    separate messages, so the next turn's prompt stopped matching at exactly that point: on the
+    first real agent tree (2026-10-27) the three places the cache broke mid-history were the
+    three places two reports had arrived at once, and a one-line reply cost $0.61 instead of
+    three cents.
+    """
+
+    @pytest.fixture
+    def two_turns_with_mail(self, db, monkeypatch):
+        from kith.api.routes import chat
+        from kith.infra.db import repositories as repo
+        from kith.services import agents, steering
+
+        monkeypatch.setattr(turn_prompt, "AGENT_DB_PATH", db)
+        monkeypatch.setattr(chat, "AGENT_DB_PATH", db)
+        monkeypatch.setattr(agents, "AGENT_DB_PATH", db)
+        cid = conversations.start(db, "a chat")["id"]
+        sent: list[list[dict]] = []
+
+        def arrive(name, args, allow=None):
+            if args.get("at") == "config":
+                steering.steer(cid, "and check the env too")
+                repo.agent_mail.post(db, cid, "", "report", "api: done, tests pass")
+                repo.agent_mail.post(db, cid, "", "report", "ui: done, one screen left")
+            return {"ok": True, "result": f"{name} saw {json.dumps(args)} " * 30}
+
+        def turn(said: str, script) -> None:
+            conversations.record(db, cid, "user", said)
+            messages = turn_prompt._build_messages(conversations.full_messages(cid), default_config(), cid)
+            _record_present(cid, messages)
+            monkeypatch.setattr(agent_loop, "_stream_once", _model(script, sent))
+            recorder = _Recorder(cid)
+            host = ToolHost(schemas=lambda **_k: _SCHEMA, run=arrive)
+            for event in agent_loop._run_turn(
+                messages,
+                default_config(),
+                "host",
+                db,
+                host,
+                max_rounds=30,
+                landing_reserve=0,
+                steer=lambda: chat._deliver_steer(cid),
+            ):
+                recorder.saw(event)
+            recorder.finish()
+
+        try:
+            turn(
+                "what is in the config?",
+                [("", [("look", {"at": "config"})]), ("", [("look", {"at": "env"})]), ("Port 8611.", [])],
+            )
+            first_turn = len(sent)
+            turn("and the host?", [("localhost.", [])])
+        finally:
+            steering.forget_everything()
+        return sent[first_turn - 1], sent[first_turn]
+
+    def test_the_next_turn_still_begins_with_what_this_one_sent(self, two_turns_with_mail):
+        last, first = two_turns_with_mail
+        joined = [m for m in last if m["role"] == "user" and "tests pass" in str(m["content"])]
+        assert len(joined) == 1 and "one screen left" in joined[0]["content"], "delivered as one message"
+        for index, message in enumerate(last):
+            assert first[index] == message, f"the two prompts stop matching at message {index}"
+
+    def test_a_turn_opened_by_two_pieces_of_mail_is_asked_them_once(self, db):
+        """`start_from_mail` hands over only the last piece; it must still be found as recorded."""
+        from kith.api.routes import chat
+
+        cid = conversations.start(db, "a chat")["id"]
+        conversations.record(db, cid, "system", "[Report] api: done")
+        conversations.record(db, cid, "system", "[Report] ui: done")
+        history = chat._history_for_turn(cid, {"role": "system", "content": "[Report] ui: done"})
+        asked = [m for m in history if m["role"] == "user"]
+        assert [m["content"] for m in asked] == ["[Report] api: done\n\n[Report] ui: done"]
+
+    def test_a_wake_still_queued_when_the_person_types_is_not_asked_twice(self, db):
+        from kith.api.routes import chat
+
+        cid = conversations.start(db, "a chat")["id"]
+        conversations.record(db, cid, "system", "Something you started in the background has finished.")
+        conversations.record(db, cid, "user", "what happened?")
+        history = chat._history_for_turn(cid, {"role": "user", "content": "what happened?"})
+        asked = [m for m in history if m["role"] == "user"]
+        assert len(asked) == 1 and asked[0]["content"].endswith("\n\nwhat happened?")
+        assert "_wake" not in asked[0], "the person is in it"

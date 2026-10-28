@@ -62,6 +62,13 @@ class TestTheGuardItself:
         assert "_CHANGES_FILES" in source
 
 
+class TestWaitingForAgentsIsNotAStall:
+    def test_the_same_wait_can_be_made_once_per_report(self):
+        """A handler waits once per report, with the same arguments every time. Refusing the
+        third sent the first real tree counting `minutes` down to dodge the guard."""
+        assert agent_loop._is_repeat("wait_for_agents", seen=10) is False
+
+
 class TestAWriteIsNeverAStall:
     """Blocking a read costs a round; blocking a write loses the write.
 
