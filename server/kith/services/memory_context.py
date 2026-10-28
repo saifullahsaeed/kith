@@ -8,12 +8,14 @@ keeps but has to reach for, with the ``recall`` tool.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
 from kith.domain import present
 from kith.infra.db import repositories as repo
 from kith.infra.db.vectors import cosine
+from kith.infra.workspace import paths
 from kith.kernel import clock, session_context
 from kith.services import embeddings
 from kith.services.local_time import clock_line
@@ -207,7 +209,14 @@ def presence_block(path: Path) -> str:
     # said. See `session_context.arriving_from` for why it grants nothing.
     typed_in = session_context.sent_from_directory()
     if typed_in:
-        lines.append(f"This message was sent from a terminal, in {typed_in}.")
+        line = f"This message was sent from a terminal, in {typed_in}."
+        # Where it was typed is not where his commands run, and he took it to be. On 2026-10-28 a
+        # `kith send` from a scratch repo got `git status -- README.md` run in `~/Kith`, read the
+        # empty answer as "not under git", and made a backup copy before fixing a one-word typo.
+        here = paths.base_dir()
+        if os.path.realpath(typed_in) != os.path.realpath(here):
+            line += f" Your commands still start in `{here}`, so give paths in that folder in full."
+        lines.append(line)
 
     last = repo.activity.last_activity_at(path)
     since = clock.humanize_since(last)

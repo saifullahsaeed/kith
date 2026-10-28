@@ -75,3 +75,20 @@ def test_the_ambient_block_names_it(db: Path):
 
     plain = memory_context.presence_block(db)
     assert "terminal" not in plain, "a request from the window must not claim one"
+
+
+def test_the_ambient_block_says_his_commands_do_not_start_there(db: Path):
+    """Naming the folder read as "your shell is in it". It is not — commands start in the
+    project folder or `~/Kith` — and a relative `git status` run from the wrong one answered
+    "not under git" for a file that was."""
+    from kith.infra.workspace import paths
+    from kith.services import memory_context
+
+    here = paths.base_dir()
+    with session_context.arriving_from("/Users/someone/work/thing"):
+        elsewhere = memory_context.presence_block(db)
+    assert f"start in `{here}`" in elsewhere
+
+    with session_context.arriving_from(str(here)):
+        same = memory_context.presence_block(db)
+    assert "start in" not in same, "typed where his commands already run: nothing to correct"
