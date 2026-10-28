@@ -22,6 +22,7 @@ lines of what would have saved him an hour, and the second is what the directive
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 #: Where a project keeps what he has learned about it.
@@ -85,6 +86,12 @@ in the morning with nobody watching exactly as it applies to a conversation.
 ## Gotchas
 <!-- what wasted time once and should never waste it again. -->
 """
+
+#: The "Working here" section — heading line included, up to the next `## ` heading. Matched on
+#: the heading's opening words only, because people extend it: "## Working here — the AGENTS
+#: chain IS the instruction set" is a real one.
+_STANDING = re.compile(r"^## *Working here\b[^\n]*\n(.*?)(?=^## |\Z)", re.S | re.M | re.I)
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
 
 
 def path_for(project_dir: str | Path) -> Path:
@@ -160,18 +167,56 @@ def block(project_dir: str | Path, name: str = "") -> str:
             "session would need — the command that actually runs the tests, where the real "
             "logic lives, a decision worth not undoing — write it there."
         )
+    # "Working here" is not here: it rides with the board (see `standing`), so this is the rest.
+    rest = _STANDING.sub("", body, count=1).strip() if _standing_of(body) else body
+    if not rest:
+        return ""
     # The length is in the heading because the heading is the one line that always survives. The
     # present-state budget trims this section from the end when the file is long, and a section
     # that simply stops reads as the whole file; "71,223 characters" beside it says it is not,
     # and the path beside that says where the rest is.
+    #
+    # One line, and the request to keep it true goes *after* the body. Trimming keeps a block's
+    # first line and drops the whole block if nothing else fits, and this used to be three lines
+    # of preamble — so a long file was trimmed to a heading and an explanation with nothing
+    # under them, and shipped that way on 97 of 153 turns measured on 2026-10-27.
     return (
-        f"## What you already know about this project{label}\n"
-        f"From `{where}` ({len(body):,} characters — if this section ends before the file does, "
-        f"the rest is in the file). Anything under **Working here** is an instruction and holds for "
-        f"this whole project — it is not a note to consider, and it outranks your own habits "
-        f"where they differ. The rest is what has been learned so far: keep it true, fix what "
-        f"turns out to be wrong, and add what would have saved you time today.\n\n"
-        f"{body}"
+        f"## What you already know about this project{label} — from `{where}` "
+        f"({len(body):,} characters — if this section ends before the file does, the rest is in "
+        f"the file)\n"
+        f"{rest}\n\n"
+        f"That is what has been learned so far: keep it true, fix what turns out to be wrong, and "
+        f"add what would have saved you time today."
+    )
+
+
+def standing(project_dir: str | Path) -> str:
+    """The "Working here" section of this project's memory, heading and all — or "".
+
+    The one part of `memory.md` that is an instruction rather than a note, so it does not bid
+    for leftover room the way the rest of the file does: it bids second, after the board. It
+    used to sit inside the memory block, which bids last for the present-state budget — measured on 2026-10-27, the file's body was cut from 97 of 153 turns
+    that carried its heading, and the standing rules went with it on every one. A section holding
+    only the scaffold's comment is empty, not a section.
+    """
+    return _standing_of(read(project_dir))
+
+
+def _standing_of(body: str) -> str:
+    found = _STANDING.search(body)
+    if not found:
+        return ""
+    rules = _COMMENT.sub("", found.group(1)).strip()
+    if not rules:
+        return ""
+    # One line of heading, for the same reason as the memory block's: trimming keeps the first
+    # line, and anything more than that with no rule under it would ship as an empty promise.
+    heading = found.group(0).split("\n", 1)[0].strip()
+    return (
+        f"{heading} (standing instructions from `{MEMORY_DIR}/{MEMORY_FILE}`: they hold for every "
+        f"step and outrank your own habits where they differ; if this stops early, the rest is in "
+        f"the file)\n"
+        f"{rules}"
     )
 
 

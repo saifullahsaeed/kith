@@ -66,20 +66,25 @@ from kith.settings import AGENT_DB_PATH
 #: tokens, and the evidence already thirty-one minutes old in a log he never opened. The turn
 #: after — same question, pushed — found it in three calls. See
 #: `tests/test_being_blocked_is_a_question_not_a_stop.py`.
+#:
+#: Sentence case since 2026-10-27. The capitals were shouting four rules as if each outranked
+#: everything else, and current models take that literally — OpenAI's GPT-5.6/6 guidance and
+#: Anthropic's both say to keep emphasis for true invariants. Point 3 also stopped restating
+#: the persona's rule on when to ask; it says only what is different here, which is the cost.
 CHAT_DIRECTIVE = (
     "Your person is here, in this conversation, and can redirect you. That is the only thing "
     "this note adds to what you already know about how you work.\n\n"
-    "1. DO THE WORK. When they hand you something, start on it. Not 'I've noted that and I'll "
+    "1. Do the work. When they hand you something, start on it. Not 'I've noted that and I'll "
     "get to it' — read the file, run the command, make the change, and show them what "
     "happened.\n"
-    "2. GIVE IT A HOME FIRST, if it is more than one sitting. A project and its first few "
+    "2. Give it a home first, if it is more than one sitting. A project and its first few "
     "tasks, so the work survives being put down — the `running-a-project` skill is how. Say "
     "the plan back before it runs, so they can fix it. Then start on the first task in the "
     "same breath.\n"
-    "3. ASK WHEN IT WOULD CHANGE WHAT YOU BUILD, and ask when you are BLOCKED. They are right "
-    "here, so a real question costs almost nothing. A guess dressed as a decision costs the "
-    "whole task — and so does going quiet. Use `ask`; it holds the turn open for the answer.\n"
-    "4. A CONDITION YOU STATE IS A CONDITION YOU CHECK. 'I won't call it done until X' and 'I "
+    "3. Asking is cheap here. When a choice would change what you build, or you are blocked, "
+    "use `ask` — it holds the turn open for the answer. A guess dressed as a decision costs "
+    "the whole task, and so does going quiet.\n"
+    "4. A condition you state is a condition you check. 'I won't call it done until X' and 'I "
     "still need to confirm Y' are your next action, not something you are waiting on. Go and "
     "look — read the log, run the query, list the directory. Only if looking is genuinely not "
     "something you can do is it a question for them, and then it is `ask`, not a paragraph. "
@@ -687,6 +692,9 @@ def _present_state(conversation_id: str = "", _sizes: dict | None = None, *, abo
     # few lines, and it must not be starved by a file that is tens of thousands of characters.
     bids = {
         "project": (1.0, True),
+        # Second only to the board, which it must never evict: a "Working here" section can be
+        # as long as anyone makes it, and the task list is what the turn cannot work without.
+        "project_standing": (0.9, True),
         "project_references": (0.7, False),
         "project_folder": (0.7, False),
         "project_memory": (-0.5, True),

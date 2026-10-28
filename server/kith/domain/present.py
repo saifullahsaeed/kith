@@ -111,7 +111,9 @@ def _shorten(candidate: Block, room: int) -> Block | None:
     is a promise the block does not keep, and it costs tokens to make it.
     """
     lines = candidate.text.split("\n")
-    while len(lines) > 1 and len("\n".join(lines)) > room:
+    # A blank line left at the tail is not an item: kept, it let a heading followed by a
+    # paragraph break count as "something under the heading".
+    while len(lines) > 1 and (len("\n".join(lines)) > room or not lines[-1].strip()):
         lines.pop()
     if len(lines) <= 1:
         return None

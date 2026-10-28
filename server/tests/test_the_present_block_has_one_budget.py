@@ -86,6 +86,13 @@ class TestTrimmingAList:
         kept = present.allocate([block("projects", text, trimmable=True)], budget=16)
         assert kept == []
 
+    def test_a_blank_line_under_the_heading_is_not_something_under_it(self):
+        """How the project memory shipped as a heading with no body on 97 of 153 turns: the
+        blank line after its heading survived the trim and counted as an item."""
+        text = "## What you know\n\n- one\n- two"
+        kept = present.allocate([block("memory", text, trimmable=True)], budget=20)
+        assert kept == []
+
 
 class TestTheEdges:
     def test_an_empty_block_never_takes_a_slot(self):

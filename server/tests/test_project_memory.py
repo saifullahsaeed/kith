@@ -159,3 +159,40 @@ class TestHisRecordsAreNoLongerInsideHisWork:
         # transcript of every conversation he has ever had.
         assert ws.internal() == tmp_path / "data"
         assert ".kith" not in str(ws.internal())
+
+
+class TestTheStandingRules:
+    """ "Working here" is an instruction, so it rides with the board instead of bidding last."""
+
+    def _write(self, project, text):
+        pm.ensure(project)
+        pm.path_for(project).write_text(text)
+
+    def test_the_section_comes_out_whole_under_an_extended_heading(self, project):
+        self._write(
+            project,
+            "# Memory\n\n## Origin\n- started from V2\n\n"
+            "## Working here — the AGENTS chain IS the instruction set\n- Read AGENTS.md first.\n\n"
+            "## How to run it\n- `./dev.sh`\n",
+        )
+        rules = pm.standing(project)
+        assert rules.startswith("## Working here — the AGENTS chain IS the instruction set")
+        assert "Read AGENTS.md first." in rules
+        assert "dev.sh" not in rules and "started from V2" not in rules
+
+    def test_it_is_not_sent_twice(self, project):
+        self._write(
+            project, "## Working here\n- Never touch migrations/.\n\n## Gotchas\n- the port is 8040\n"
+        )
+        assert "Never touch migrations/." not in pm.block(project)
+        assert "the port is 8040" in pm.block(project)
+
+    def test_the_scaffold_alone_has_no_rules(self, project):
+        pm.ensure(project)
+        assert pm.standing(project) == ""
+        assert "## Working here" in pm.block(project), "the empty heading shows him where rules go"
+
+    def test_a_file_that_is_only_rules_leaves_no_empty_memory_block(self, project):
+        self._write(project, "## Working here\n- Commit when a checker passes.\n")
+        assert pm.standing(project)
+        assert pm.block(project) == ""

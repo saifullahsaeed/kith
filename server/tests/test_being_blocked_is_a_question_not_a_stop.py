@@ -66,10 +66,10 @@ class TestAskCoversBeingBlocked:
 
 class TestAStatedConditionIsTheNextAction:
     def test_the_directive_says_to_go_and_check(self):
-        assert "CONDITION YOU STATE IS A CONDITION YOU CHECK" in CHAT_DIRECTIVE
+        assert "a condition you state is a condition you check" in CHAT_DIRECTIVE.lower()
 
     def test_the_directive_sanctions_asking_when_stuck(self):
-        assert "BLOCKED" in CHAT_DIRECTIVE, (
+        assert "blocked" in CHAT_DIRECTIVE.lower(), (
             "point 3 covered only 'would change what you build', which being stuck is not"
         )
 

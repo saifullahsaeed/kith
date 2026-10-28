@@ -22,13 +22,13 @@ message, no restart needed.
 | File | What it holds |
 |------|----------------|
 | `00-who.md` | Who he is, in three sentences |
-| `05-where-you-are.md` | What he may touch, and where his mess goes |
-| `10-how-you-judge.md` | Checking before claiming, not folding, not inventing decisions |
+| `05-where-you-are.md` | What he may touch, what needs your word, and whose instructions win |
+| `10-how-you-judge.md` | Checking before claiming, not folding, not inventing decisions, when to ask |
 | `15-how-you-work.md` | Proving a change ran, and keeping a way back |
 | `17-asked-to-think.md` | Telling a question from an instruction |
 | `20-how-you-answer.md` | Reply shape |
-| `25-what-you-draw.md` | When to draw instead of describe |
-| `30-how-you-read.md` | Reading code by structure |
+| `25-what-you-draw.md` | When to draw instead of describe (syntax lives in the skills) |
+| `30-how-you-read.md` | Spending the context window: find, measure, write down findings |
 | `35-how-you-spend-a-round.md` | Batching independent tool calls |
 
 ## Adding an instruction

@@ -152,6 +152,9 @@ def sections(agent_db: Path, project: dict | None) -> list[tuple[str, str]]:
         # project this is, and "## What you already know about this project for Sadeef Capital
         # Portal Security Testing — Capital Call" is that same fact again at four times the
         # length.
+        # The project's standing rules, separately from the rest of its memory, which bids last.
+        # See `project_memory.standing` for what it cost them to be the leftovers.
+        found.append(("project_standing", project_memory.standing(directory)))
         found.append(("project_memory", project_memory.block(directory)))
         found.append(("project_references", project_memory.references_block(directory)))
         found.append(("project_folder", _from_the_folder(agent_db, project_id, directory)))

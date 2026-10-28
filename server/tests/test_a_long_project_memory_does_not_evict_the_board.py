@@ -26,7 +26,7 @@ def a_project_that_knows_a_lot(db, monkeypatch, tmp_path):
     folder = tmp_path / "vigil"
     (folder / ".kith").mkdir(parents=True)
     # 112k characters, the size of the real one that was being evicted.
-    lines = ["# Vigil", "", "## Working here", "- Run the tests with `make check`."]
+    lines = ["# Vigil", "", "## Working here", "- Run the tests with `make check`.", "", "## Gotchas"]
     lines += [f"- Finding {n}: the radar feed drops a frame when the queue is full." for n in range(1_700)]
     (folder / ".kith" / "memory.md").write_text("\n".join(lines))
     project = repo.projects.add_project(db, "Vigil", "A 24/7 watcher", str(folder))
@@ -56,6 +56,48 @@ class TestTheBoardSurvives:
         _, chat = a_project_that_knows_a_lot
         state = turn_prompt._present_state(chat, about="hey")
         assert "characters — if this section ends before the file does" in state
+
+
+class TestTheStandingRulesAreNeverTheLeftovers:
+    def test_rules_below_a_long_opening_section_still_arrive(self, db, monkeypatch, tmp_path):
+        """The real file put "Working here" under a long Origin section, so the start of the file
+        that fitted was the history and not the rules."""
+        monkeypatch.setattr(turn_prompt, "AGENT_DB_PATH", db)
+        folder = tmp_path / "fund"
+        (folder / ".kith").mkdir(parents=True)
+        origin = [f"- Origin note {n}: copied from the platform on day one." for n in range(200)]
+        lines = ["# Fund", "", "## Origin", *origin, "", "## Working here", "- Decimal money, never float."]
+        (folder / ".kith" / "memory.md").write_text("\n".join(lines))
+        project = repo.projects.add_project(db, "Fund", "Fund accounting", str(folder))
+        repo.projects.update_project(db, int(project["id"]), status="active")
+        chat = conversations.start(db, "a chat")
+        repo.conversations.set_project(db, chat["id"], int(project["id"]))
+
+        state = turn_prompt._present_state(chat["id"], about="hey")
+
+        assert "Decimal money, never float." in state
+        assert state.count("Decimal money, never float.") == 1
+
+    def test_rules_as_long_as_the_whole_file_still_leave_the_board(self, db, monkeypatch, tmp_path):
+        """Nothing stops a person filing everything under "Working here". The rules then take
+        what is left after the board, not the board's room."""
+        monkeypatch.setattr(turn_prompt, "AGENT_DB_PATH", db)
+        folder = tmp_path / "sprawl"
+        (folder / ".kith").mkdir(parents=True)
+        rules = [f"- Rule {n}: check the queue before the feed." for n in range(2_000)]
+        (folder / ".kith" / "memory.md").write_text("\n".join(["## Working here", *rules]))
+        project = repo.projects.add_project(db, "Sprawl", "Too many rules", str(folder))
+        repo.projects.update_project(db, int(project["id"]), status="active")
+        repo.tasks.add_task(db, goal="Ship the digest", project_id=int(project["id"]), status="working")
+        chat = conversations.start(db, "a chat")
+        repo.conversations.set_project(db, chat["id"], int(project["id"]))
+
+        state = turn_prompt._present_state(chat["id"], about="hey")
+
+        assert "Ship the digest" in state
+        assert "Rule 0: check the queue" in state
+        assert "the rest is in the file" in state
+        assert len(state) <= turn_prompt.PRESENT_BUDGET + 20
 
 
 class TestTheMeterCountsWhatWasSent:
