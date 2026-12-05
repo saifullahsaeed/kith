@@ -20,6 +20,7 @@ import { servedBy } from "@/lib/served-by";
 import { byGroup, FOLDS_AT, GROUP_OF, type GroupReading } from "@/lib/context-groups";
 import { formatCompact, formatTokens } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /**
  * What is in the window, and which of it is there twice.
@@ -498,10 +499,7 @@ function FoldPending() {
 
 function Waiting() {
   return (
-    <div className="text-muted-foreground/60 flex items-center gap-2 py-16 text-sm">
-      <Loader2 className="size-4 animate-spin" />
-      Counting what is in the window…
-    </div>
+    <ListSkeleton rows={6} className="px-0 py-6" />
   );
 }
 

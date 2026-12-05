@@ -1,6 +1,16 @@
 import { X } from "lucide-react";
 import { BoardOverlay } from "@/components/design/board-overlay";
-import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentType,
+  Fragment,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
@@ -81,18 +91,54 @@ import {
  * `WorkspaceFileViewer` above is deliberately not among them. It is mounted unconditionally
  * and renders nothing until a file is opened, so lazying it would trade a parse it already
  * does cheaply for a suspense boundary around the app's most common overlay. */
-const ControlPanel = lazy(() =>
-  import("@/components/control-panel").then((m) => ({ default: m.ControlPanel })),
+/** A screen whose code is fetched on first use, or earlier by `preload`.
+ *
+ * Plain `lazy` suspends on its first render even when the module is already in memory, and
+ * React 19 then keeps the fallback up for its ~300 ms reveal throttle, so a preloaded Settings
+ * still opened behind a blank `ScreenLoading` (measured 316 ms on 2026-12-06). Once loaded, this
+ * renders the component directly. The choice is made once per mount, so a screen that mounted
+ * through `lazy` is never swapped for the direct one mid-use, which would remount it. */
+function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>) {
+  let loaded: ComponentType<P> | null = null;
+  const preload = () =>
+    load().then((component) => {
+      loaded = component;
+      return component;
+    });
+  const Lazy = lazy(() => preload().then((component) => ({ default: component })));
+  function Screen(props: P) {
+    const [Ready] = useState(() => loaded);
+    return Ready ? <Ready {...props} /> : <Lazy {...props} />;
+  }
+  return Object.assign(Screen, { preload });
+}
+
+const ControlPanel = lazyScreen(() => import("@/components/control-panel").then((m) => m.ControlPanel));
+const SettingsPage = lazyScreen(() =>
+  import("@/components/settings/settings-page").then((m) => m.SettingsPage),
 );
-const SettingsPage = lazy(() =>
-  import("@/components/settings/settings-page").then((m) => ({ default: m.SettingsPage })),
+const ContextDetailScreen = lazyScreen(() =>
+  import("@/components/chat/context-detail").then((m) => m.ContextDetailScreen),
 );
-const ContextDetailScreen = lazy(() =>
-  import("@/components/chat/context-detail").then((m) => ({ default: m.ContextDetailScreen })),
-);
-const InboxPanel = lazy(() =>
-  import("@/components/chat/inbox-panel").then((m) => ({ default: m.InboxPanel })),
-);
+const InboxPanel = lazyScreen(() => import("@/components/chat/inbox-panel").then((m) => m.InboxPanel));
+
+/** Fetch those four screens' code once the window is idle, so their first open draws at once
+ *  instead of behind `ScreenLoading`. Kept off the first paint: the entry chunk stays as small
+ *  as the comment above wants it. */
+function warmScreens(): () => void {
+  // A failed warm-up is not an error: the screen fetches its code again when it is opened.
+  const warm = () => {
+    for (const screen of [SettingsPage, ControlPanel, ContextDetailScreen, InboxPanel]) {
+      screen.preload().catch(() => undefined);
+    }
+  };
+  if (typeof window.requestIdleCallback === "function") {
+    const id = window.requestIdleCallback(warm, { timeout: 4000 });
+    return () => window.cancelIdleCallback(id);
+  }
+  const id = window.setTimeout(warm, 1500);
+  return () => window.clearTimeout(id);
+}
 
 /** Where the open conversation is remembered across a reload.
  *
@@ -306,6 +352,8 @@ export function Workspace({
     },
     [attach, closeTab, companions, tabConversation, detach, layoutTree, openSurface],
   );
+
+  useEffect(warmScreens, []);
 
   // Reopen where you were. A reload used to land on an empty chat with the conversation you
   // were mid-way through two clicks away, looking gone.

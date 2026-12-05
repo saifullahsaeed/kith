@@ -3,6 +3,7 @@ import { Check, Loader2, Terminal, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cliStatus, installCli, type CliStatus } from "@/lib/backend/cli";
+import { SettingsSkeleton } from "@/components/ui/skeleton";
 
 /**
  * Putting `kith` on PATH, from the one screen where somebody is already deciding how this
@@ -47,9 +48,8 @@ export function CliPage() {
 
   if (!status) {
     return (
-      <div className="text-muted-foreground flex items-center gap-2 px-8 pt-1 text-sm">
-        <Loader2 className="size-4 animate-spin" />
-        Checking…
+      <div className="px-8 pt-1">
+        <SettingsSkeleton sections={1} rows={3} />
       </div>
     );
   }

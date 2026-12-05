@@ -123,9 +123,10 @@ def resolution(path: str, project_id: str | None) -> dict[str, object]:
         return {"path": None, "openable": bool(candidates), "candidates": candidates}
 
 
-#: How many paths one request may ask about. A miss costs a pruned walk of his folders — tens
-#: of milliseconds each — so this is the line between "a message's worth of mentions" and a
-#: request that ties up a worker. The interface caches per path, so it is asked once either way.
+#: How many paths one request may ask about. The whole batch shares one walk of his folders
+#: (`one_look`), which costs ~25 ms once their listings are cached, so this is the line between
+#: "a message's worth of mentions" and a request that ties up a worker. The interface caches
+#: per path, so it is asked once either way.
 _RESOLVE_LIMIT = 64
 
 
@@ -157,10 +158,12 @@ def workspace_resolve():
     project_id = body.get("projectId")
     project = str(project_id) if project_id is not None else None
     seen: dict[str, object] = {}
-    for item in asked[:_RESOLVE_LIMIT]:
-        path = str(item or "").strip()
-        if path and path not in seen:
-            seen[path] = resolution(path, project)
+    # One walk of his folders for the whole batch, however many of the names need a search.
+    with sandbox.one_look():
+        for item in asked[:_RESOLVE_LIMIT]:
+            path = str(item or "").strip()
+            if path and path not in seen:
+                seen[path] = resolution(path, project)
     return jsonify({"resolved": seen})
 
 

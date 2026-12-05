@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, FolderOpen, Loader2, Puzzle, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, FolderOpen, Puzzle, ShieldAlert, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm";
@@ -13,6 +13,7 @@ import {
   type SkillsSnapshot,
 } from "@/lib/backend";
 import { cn } from "@/lib/utils";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /**
  * Skills — capabilities you install into him, in a format he did not invent.
@@ -92,9 +93,7 @@ export function SkillsTab() {
 
   if (!snapshot) {
     return (
-      <p className="text-muted-foreground flex items-center gap-2 text-sm">
-        <Loader2 className="size-4 animate-spin" /> Reading his skills…
-      </p>
+      <ListSkeleton rows={5} className="px-0" />
     );
   }
 

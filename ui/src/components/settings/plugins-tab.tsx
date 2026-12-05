@@ -17,6 +17,7 @@ import {
   type PluginsSnapshot,
 } from "@/lib/backend";
 import { keys } from "@/lib/query-keys";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /**
  * What is installed, what it costs, and whether it is working.
@@ -54,7 +55,7 @@ export function PluginsTab() {
     [refetch],
   );
 
-  if (!data) return null;
+  if (!data) return <ListSkeleton rows={3} className="px-0" />;
 
   const spent = data.promptTokens;
   const share = data.promptLimit ? Math.round((data.promptChars / data.promptLimit) * 100) : 0;

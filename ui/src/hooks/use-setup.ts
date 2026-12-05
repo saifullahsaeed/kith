@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { fetchSetup, type SetupSnapshot } from "@/lib/backend";
+import { keys } from "@/lib/query-keys";
 
 export type SetupStatus = "loading" | "onboarding" | "ready" | "error";
 
@@ -16,12 +18,15 @@ export function useSetup() {
   const [status, setStatus] = useState<SetupStatus>("loading");
   const [snapshot, setSnapshot] = useState<SetupSnapshot | null>(null);
   const [error, setError] = useState("");
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     const controller = new AbortController();
     fetchSetup(controller.signal)
       .then((next) => {
         setSnapshot(next);
+        // Settings reads the same answer from the cache, so its first open draws at once.
+        queryClient.setQueryData(keys.setup(), next);
         setStatus(next.onboarded ? "ready" : "onboarding");
       })
       .catch((err: unknown) => {
@@ -30,7 +35,7 @@ export function useSetup() {
         setStatus("error");
       });
     return () => controller.abort();
-  }, []);
+  }, [queryClient]);
 
   const enter = useCallback(() => setStatus("ready"), []);
 

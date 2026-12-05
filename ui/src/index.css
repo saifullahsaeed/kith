@@ -900,3 +900,26 @@
 .kith-breathe {
   animation: kith-breathe 3.2s ease-in-out infinite;
 }
+
+/* The loading pulse — opacity only, walking down a list by a per-row `animation-delay`. Not
+ * `animate-pulse`, whose curve and floor read as a different thing. Under reduced motion the
+ * shapes stand still, and standing still is the whole signal. Used by `components/ui/skeleton.tsx`
+ * and `control-panel/panel-states.tsx`. */
+@keyframes kith-shimmer {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.kith-shimmer {
+  animation: kith-shimmer 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kith-shimmer {
+    animation: none;
+    opacity: 0.7;
+  }
+}

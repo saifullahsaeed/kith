@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cpu,
   FileText,
   FolderOpen,
   Gauge,
   Layers,
-  Loader2,
   MessageSquare,
   Moon,
   PlugZap,
@@ -34,9 +34,9 @@ import {
   fetchSetup,
   fetchTuning,
   type ServerConfig,
-  type SetupSnapshot,
-  type TuningSnapshot,
 } from "@/lib/backend";
+import { keys } from "@/lib/query-keys";
+import { SettingsSkeleton } from "@/components/ui/skeleton";
 import { PermissionsTab } from "@/components/settings/permissions-tab";
 import { PersonaTab } from "@/components/settings/persona-tab";
 import { PluginsTab } from "@/components/settings/plugins-tab";
@@ -259,26 +259,45 @@ export function SettingsPage({
   onClose: () => void;
 }) {
   const layer = useLayer(Layer.Overlay);
-  const [snapshot, setSnapshot] = useState<SetupSnapshot | null>(null);
+  const queryClient = useQueryClient();
+  /* From the query cache, not component state. This used to fetch both on every open into
+   * `useState`, so each visit started empty and showed a spinner until `/api/setup` answered,
+   * which took 1.6–4.5 s on 2026-12-06 (see `infra/workspace/paths.status`). Cached, a reopen
+   * draws the last answer at once and refreshes behind it. `useSetup` seeds `setup` at launch,
+   * so even the first open has it. */
+  // `staleTime: 0`: draw the cached answer, and always ask again behind it. Settings is where
+  // you check what is true now, so it must never sit on the app-wide 60 s of trust.
+  const setup = useQuery({
+    queryKey: keys.setup(),
+    queryFn: ({ signal }) => fetchSetup(signal),
+    staleTime: 0,
+  });
   /* Fetched here rather than inside the pages that show it, for the sidebar: "how many settings
    * on this page are away from their default" cannot be answered by a page that is not
-   * mounted, and it is the number that makes the badge worth having. */
-  const [tuning, setTuning] = useState<TuningSnapshot | null>(null);
+   * mounted, and it is the number that makes the badge worth having. A failure costs the
+   * badges and nothing else, so it does not reach `error`: a page that will not open is a
+   * worse answer than a page with no counts on it. */
+  const tuningQuery = useQuery({
+    queryKey: keys.tuning(),
+    queryFn: ({ signal }) => fetchTuning(signal),
+    staleTime: 0,
+  });
+  const snapshot = setup.data ?? null;
+  const tuning = tuningQuery.data ?? null;
   const [query, setQuery] = useState("");
-  const [error, setError] = useState("");
+  // Only when there is nothing to show. A failed refresh behind a good answer keeps the answer.
+  const error =
+    !snapshot && setup.error
+      ? setup.error instanceof Error
+        ? setup.error.message
+        : String(setup.error)
+      : "";
 
+  /** After a save: ask both again. The pages call it; the cached answer stays up meanwhile. */
   const load = useCallback(() => {
-    fetchSetup()
-      .then(setSnapshot)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
-    // A failure here costs the badges and nothing else, so it does not reach `error`: a page
-    // that will not open is a worse answer than a page with no counts on it.
-    fetchTuning()
-      .then(setTuning)
-      .catch(() => setTuning(null));
-  }, []);
-
-  useEffect(load, [load]);
+    void queryClient.invalidateQueries({ queryKey: keys.setup() });
+    void queryClient.invalidateQueries({ queryKey: keys.tuning() });
+  }, [queryClient]);
 
   /* Escape closes, like every other overlay in the app — but only when Escape has nothing
    * nearer to close.
@@ -461,7 +480,9 @@ export function SettingsPage({
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Every page opens the same way: its name, and one line on what it is for. The pages
               each wrote their own heading before, in their own size, or none at all. */}
-          {entry && !error && snapshot ? (
+          {/* Drawn before the data: the name and the line are known without it, and a page
+              whose frame is up reads as loading rather than as broken. */}
+          {entry && !error ? (
             <div className="shrink-0 px-8 pt-6 pb-3">
               <h1 className="text-[19px] font-semibold tracking-tight">{entry.label}</h1>
               <p className="text-muted-foreground mt-1 max-w-[62ch] text-[12.5px]">
@@ -491,9 +512,7 @@ export function SettingsPage({
               {error ? (
                 <p className="text-destructive text-sm">{error}</p>
               ) : !snapshot ? (
-                <p className="text-muted-foreground flex items-center gap-2 text-sm">
-                  <Loader2 className="size-4 animate-spin" /> Reading his setup…
-                </p>
+                <SettingsSkeleton />
               ) : tab === "model" ? (
                 <ModelTab
                   connection={snapshot.connection}

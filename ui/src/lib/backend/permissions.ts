@@ -18,8 +18,6 @@ export interface WorkspaceStatus {
   root: string;
   exists: boolean;
   mode: string;
-  bytes: number;
-  entries: number;
 }
 
 export interface PermissionState {

@@ -19,6 +19,7 @@ import { openOnHost } from "@/lib/files";
 import type { ConnectionState } from "@/lib/backend";
 import { estimateTokens } from "@/lib/tokens";
 import { cn } from "@/lib/utils";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /**
  * Who he is, as the files it actually is.
@@ -304,9 +305,7 @@ export function PersonaTab({ connection }: { connection: ConnectionState }) {
 
   if (!state) {
     return (
-      <p className="text-muted-foreground flex items-center gap-2 p-6 text-sm">
-        <Loader2 className="size-4 animate-spin" /> Reading his persona…
-      </p>
+      <ListSkeleton rows={6} className="p-6" />
     );
   }
 

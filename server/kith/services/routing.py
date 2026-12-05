@@ -189,7 +189,10 @@ def _priced(config: Config) -> list[endpoint_policy.Endpoint]:
     The bills are only read when there is a table to price: a model OpenRouter does not list has
     nothing to rank, and the first read of an empty record is the one that fills it.
     """
-    rows = _rows(config)
+    # Through the same ten-minute cache as `_hosts`, not straight to the network: this is
+    # behind the Settings host picker (`/api/models/endpoints`), which paid an OpenRouter round
+    # trip (0.5–1.4 s measured 2026-12-06) on every open, and behind every ranking refresh.
+    rows = _hosts(config)
     return endpoint_policy.priced(rows, host_costs.bills(config.model)) if rows else rows
 
 

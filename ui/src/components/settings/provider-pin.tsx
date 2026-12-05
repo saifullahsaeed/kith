@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { AlertTriangle, Check, Loader2 } from "lucide-react";
+import { AlertTriangle, Check } from "lucide-react";
 
 import {
   fetchModelEndpoints,
@@ -9,6 +9,7 @@ import {
   type ModelEndpoints,
 } from "@/lib/backend";
 import { cn } from "@/lib/utils";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /**
  * Pinning an OpenRouter host, as a list of the hosts there are rather than a text box.
@@ -62,10 +63,7 @@ export function ProviderPin({
 
   if (loading) {
     return (
-      <div className="text-muted-foreground flex items-center gap-2 px-4 py-4 text-[11.5px]">
-        <Loader2 className="size-3 animate-spin" />
-        Reading which hosts serve this model…
-      </div>
+      <ListSkeleton rows={3} className="px-4 py-4" />
     );
   }
 

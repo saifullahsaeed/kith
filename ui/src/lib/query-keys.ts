@@ -71,6 +71,11 @@ export const keys = {
   activityRecent: () => ["activity", "recent"] as const,
   /** Mode, pending requests and standing grants, together as the endpoint answers them. */
   permissions: () => ["permissions"] as const,
+  /** `GET /api/setup`: the connection, provider choices and readiness checks. Asked once at
+   *  launch (`useSetup` seeds it) and read from here by Settings, so opening it is instant. */
+  setup: () => ["setup"] as const,
+  /** `GET /api/tuning`: every knob with its value, for the settings pages and their badges. */
+  tuning: () => ["tuning"] as const,
   /** What is queued for this conversation's running turn, not yet delivered. */
   steers: (conversationId: string) => ["steers", conversationId] as const,
   /** The question this conversation is waiting on, if any. */

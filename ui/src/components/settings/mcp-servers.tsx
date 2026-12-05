@@ -13,6 +13,7 @@ import {
   type MCPServerInput,
 } from "@/lib/backend/mcp";
 import { cn } from "@/lib/utils";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /**
  * Other programs whose tools become his.
@@ -152,7 +153,7 @@ export function MCPServers() {
 
       <div className="divide-y rounded-xl border">
         {servers === null ? (
-          <p className="text-muted-foreground p-3 text-sm">Reading…</p>
+          <ListSkeleton rows={2} />
         ) : servers.length === 0 ? (
           <p className="text-muted-foreground p-3 text-sm">
             None yet. Most servers are a one-line command from their README.

@@ -44,15 +44,6 @@ export function frameFor(tab: Tab): { title: string; subtitle: string } {
   }
 }
 
-/* The board's pulse: opacity only, walking down the list by a per-row delay. Not `animate-pulse`,
- * whose curve and floor are different enough to read as a different thing beside the board, and
- * still under reduced motion — the rows standing still is the whole of the signal then. */
-const SHIMMER = `
-@keyframes kith-shimmer { 0%, 100% { opacity: .4 } 50% { opacity: 1 } }
-.kith-shimmer { animation: kith-shimmer 1.4s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .kith-shimmer { animation: none; opacity: .7; } }
-`;
-
 function Bar({ className, delay, style }: { className: string; delay?: number; style?: CSSProperties }) {
   return (
     <span
@@ -138,7 +129,6 @@ export function PanelLoading({ tab, task }: { tab: Tab; task?: boolean }) {
   const frame = frameFor(tab);
   return (
     <div aria-busy="true" aria-label="Loading" className="flex h-full flex-col gap-[22px] px-10 pt-7 pb-7">
-      <style>{SHIMMER}</style>
       {/* A task page has its own header, and it isn't the tab's — so a task loads as rows alone. */}
       {task ? null : (
         <PageTitle

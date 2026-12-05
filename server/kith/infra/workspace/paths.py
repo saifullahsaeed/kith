@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from kith import settings
@@ -413,9 +416,28 @@ _LOOKUP_SKIP = {
 #: the same sense a report in `work/` is; everything else under `.kith` still is not.
 _INTERNAL_PRODUCTS = {"screens", "design"}
 
-#: How many files a lookup will walk before it stops looking. A workspace with something the
-#: pruning above missed should make one click slow, not hang the interface on it.
+#: How many files one lookup will *read off disk* before it stops looking. A workspace with
+#: something the pruning above missed should make one click slow, not hang the interface on it.
+#: Folders already in `_listings` and unchanged cost nothing against it, so a cold walk that
+#: stops here carries on from the same place next time instead of never reaching the rest.
 _LOOKUP_LIMIT = 40_000
+
+#: Each folder's listing as last read: its (inode, mtime), its file names, and its subfolders
+#: with whether each is a symlink. A folder's mtime changes whenever an entry in it is added,
+#: removed or renamed, so an unchanged pair means an unchanged listing, and a lookup stats a
+#: folder instead of listing it.
+#:
+#: Why it exists: every name a lookup missed walked all of his folders again, and on
+#: 2026-12-06 that was ~90,000 files across 18 linked roots. Each miss took 175–260 ms, and
+#: `/workspace/resolve` asks about every file name in a chat as it opens. A walk now takes
+#: ~25 ms, and it stays exact because nothing is trusted without checking the folder first.
+_listings: dict[str, tuple[tuple[int, int], frozenset[str], tuple[tuple[str, bool], ...]]] = {}
+#: A ceiling on remembered folders, so folders that were deleted or unlinked cannot grow it
+#: forever. Reaching it costs one cold walk.
+_LISTINGS_MAX = 250_000
+
+#: Inside `one_look()`: the folders walked for the first lookup, reused by the rest.
+_look: ContextVar[list[list[tuple[str, frozenset[str]]]] | None] = ContextVar("kith_one_look", default=None)
 
 
 def locate(path: str) -> str:
@@ -523,7 +545,11 @@ def _told_apart(found: list[Path]) -> list[str]:
     named from the deepest folder they share, which is the shortest form that can still tell
     them apart.
     """
-    names = [display(item) for item in found]
+    # The roots resolved once for the whole list, not once per match: `display` reads the
+    # settings database and resolves every linked root each call, and a name like README.md
+    # matches a dozen or more files (~80 ms of a resolve batch on 2026-12-06).
+    bases = _known_roots()
+    names = [_display_among(item, bases) for item in found]
     if len(set(names)) == len(names):
         return names
     try:
@@ -588,31 +614,115 @@ def _named(name: str) -> list[Path]:
     """Every file called `name` under a folder he is allowed to be in, nearest root first."""
     found: list[Path] = []
     seen: set[str] = set()
-    walked = 0
+    for folder, files in _searchable():
+        if name in files:
+            candidate = Path(folder) / name
+            if str(candidate) not in seen:
+                seen.add(str(candidate))
+                found.append(candidate)
+    return found
+
+
+@contextmanager
+def one_look() -> Iterator[None]:
+    """Let every lookup inside this block share one walk of his folders.
+
+    For a batch: `/workspace/resolve` asks about every file name in a chat at once, and each
+    name it has to search for would otherwise check every folder again. Inside the block the
+    folders are as they were at the first lookup, which for one request is the right answer.
+    """
+    token = _look.set([])
+    try:
+        yield
+    finally:
+        _look.reset(token)
+
+
+def _searchable() -> list[tuple[str, frozenset[str]]]:
+    """Every folder a lookup may find a file in, with the names of the files in it, in the
+    order `os.walk` would visit them, nearest root first."""
+    shared = _look.get()
+    if shared:
+        return shared[0]
+    out: list[tuple[str, frozenset[str]]] = []
+    read = 0
     for base in (root(), *permissions.linked_project_roots()):
         if not base.is_dir():
             continue
-        for folder, dirs, files in os.walk(base):
-            # In place, because os.walk reads this list back to decide where to go next.
-            at_internal = Path(folder).name == INTERNAL_DIR
-            if at_internal:
-                # Entered only to reach `screens/` and `design/`. Nothing else below here is
-                # a file of his, and the loose files at this level — `memory.md`,
-                # `references.md` — are the clearest case of that, so they are skipped too.
-                dirs[:] = [d for d in dirs if d in _INTERNAL_PRODUCTS]
-                continue
-            dirs[:] = [
-                d for d in dirs if d == INTERNAL_DIR or (d not in _LOOKUP_SKIP and not d.startswith("."))
+        for folder, files, fresh in _walk(base):
+            out.append((folder, files))
+            if fresh:
+                read += len(files)
+            if read > _LOOKUP_LIMIT:
+                break
+        if read > _LOOKUP_LIMIT:
+            break
+    if shared is not None:
+        shared.append(out)
+    return out
+
+
+def _walk(base: Path) -> Iterator[tuple[str, frozenset[str], bool]]:
+    """`os.walk` with the lookup's pruning, read through `_listings`: (folder, files, read from
+    disk this time). Top-down in the order `os.walk` uses, symlinked folders listed but not
+    entered, and unreadable folders skipped, as `os.walk` does with no `onerror`."""
+    stack = [str(base)]
+    while stack:
+        folder = stack.pop()
+        listing = _listing(folder)
+        if listing is None:
+            continue
+        files, subfolders, fresh = listing
+        if os.path.basename(folder) == INTERNAL_DIR:
+            # Entered only to reach `screens/` and `design/`. Nothing else below here is a file
+            # of his, and the loose files at this level — `memory.md`, `references.md` — are the
+            # clearest case of that, so they are skipped too.
+            keep = [name for name, link in subfolders if not link and name in _INTERNAL_PRODUCTS]
+            files = frozenset()
+        else:
+            keep = [
+                name
+                for name, link in subfolders
+                if not link
+                and (name == INTERNAL_DIR or (name not in _LOOKUP_SKIP and not name.startswith(".")))
             ]
-            walked += len(files)
-            if name in files:
-                candidate = Path(folder) / name
-                if str(candidate) not in seen:
-                    seen.add(str(candidate))
-                    found.append(candidate)
-            if walked > _LOOKUP_LIMIT:
-                return found
-    return found
+        yield folder, files, fresh
+        stack.extend(os.path.join(folder, name) for name in reversed(keep))
+
+
+def _listing(folder: str) -> tuple[frozenset[str], tuple[tuple[str, bool], ...], bool] | None:
+    """A folder's files and subfolders, from `_listings` when the folder has not changed since,
+    else off disk. The bool says which. None when the folder cannot be read."""
+    try:
+        stat = os.stat(folder)
+    except OSError:
+        return None
+    key = (stat.st_ino, stat.st_mtime_ns)
+    known = _listings.get(folder)
+    if known is not None and known[0] == key:
+        return known[1], known[2], False
+    files: list[str] = []
+    subfolders: list[tuple[str, bool]] = []
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    is_dir = False
+                if is_dir:
+                    subfolders.append((entry.name, entry.is_symlink()))
+                else:
+                    files.append(entry.name)
+    except OSError:
+        return None
+    if len(_listings) >= _LISTINGS_MAX:
+        _listings.clear()
+    # Stored under the stat taken *before* reading: a change that lands mid-read moves the
+    # mtime past this key, so the next lookup reads the folder again rather than trusting it.
+    remembered = (key, frozenset(files), tuple(subfolders))
+    _listings[folder] = remembered
+    return remembered[1], remembered[2], True
 
 
 def display(path: Path | str) -> str:
@@ -634,12 +744,19 @@ def display(path: Path | str) -> str:
     useful one. A path under no known root is returned whole: there is nothing for it to be
     relative to, and inventing something would name a file he cannot open.
     """
-    target = Path(path)
-    resolved = _resolved(target)
+    return _display_among(Path(path), _known_roots())
 
+
+def _known_roots() -> list[Path]:
+    """Every root a path may be named relative to, resolved: his folder and the linked ones."""
+    return [_resolved(base) for base in (root(), *permissions.linked_project_roots())]
+
+
+def _display_among(target: Path, bases: list[Path]) -> str:
+    """`display`, given the roots already resolved."""
+    resolved = _resolved(target)
     innermost: Path | None = None
-    for base in (root(), *permissions.linked_project_roots()):
-        candidate = _resolved(base)
+    for candidate in bases:
         if resolved != candidate and not resolved.is_relative_to(candidate):
             continue
         if innermost is None or len(candidate.parts) > len(innermost.parts):
@@ -661,30 +778,23 @@ def _resolved(path: Path) -> Path:
 
 
 def status() -> dict:
-    """What the interface shows about where he works."""
+    """What the interface shows about where he works.
+
+    No folder size. This used to carry `bytes` (a walk of every file under his folder) and
+    `entries`, which no screen read. It is behind `/api/setup` and `/api/permissions`, and
+    `/api/setup` is the gate the window waits on before it draws anything. On 2026-12-06,
+    with ~/Kith holding several projects' node_modules, the walk took 1.6–4.5 s a call, so
+    "Waking Kith up…" and every Settings open sat on it. Anything that needs a size should
+    ask for it on its own, off the request path.
+    """
     here = root()
     return {
         "root": str(here),
         "exists": here.exists(),
         "mode": str(permissions.mode()),
-        "bytes": _tree_size(here),
-        "entries": sum(1 for _ in here.iterdir()) if here.exists() else 0,
     }
 
 
 # `ensure_ready()` used to sit here — a no-op kept, its docstring said, because "the name is
 # load-bearing at a dozen call sites". There were none. The sites went with the sandbox
 # container and the justification outlived the fact by long enough that nobody rechecked it.
-
-
-def _tree_size(path: Path) -> int:
-    total = 0
-    if not path.exists():
-        return 0
-    for item in path.rglob("*"):
-        try:
-            if item.is_file():
-                total += item.stat().st_size
-        except OSError:
-            continue
-    return total

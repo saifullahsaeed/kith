@@ -65,6 +65,7 @@ import { FolderTree } from "./files-tree";
 import { DropTarget, UploadTray } from "./files-upload";
 import { carriesFiles, dropped, useUploads } from "./upload-queue";
 import { joinPath, modifiedLabel, parentOf, sortEntries, visibleEntries, type SortBy } from "./library";
+import { ListSkeleton } from "@/components/ui/skeleton";
 
 /* ── Small preferences, kept per viewer ─────────────────────────────────── */
 
@@ -698,12 +699,12 @@ export function WorkspaceFiles() {
             </div>
           ) : null}
 
-          {visible.length === 0 ? (
+          {visible.length === 0 && listing.isPending ? (
+            <ListSkeleton rows={8} className="px-4" />
+          ) : visible.length === 0 ? (
             <div className="flex min-h-0 flex-1 items-center justify-center px-6">
               <p className="text-muted-foreground/80 text-[13px]">
-                {listing.isPending
-                  ? "Looking…"
-                  : filter
+                {filter
                     ? `Nothing in ${here} matches “${filter}”.`
                     : entries.length
                       ? "Only hidden files here — Show hidden to see them."
