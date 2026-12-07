@@ -721,9 +721,11 @@ def _make_room(
     2. **Shave** — stub old tool results, strip bulky call arguments. Lossy, and it rewrites the
        middle of the history every time it runs, so the prefix cache dies with it.
 
-    Seen pictures are not one of the moves: they are set down on every round, pressure or not.
     3. **Drop** whole exchanges. Guaranteed to free room and guaranteed to break the cache,
        which is exactly why it is last.
+
+    Pictures are not one of the moves: they are capped by bytes before any of them, and again
+    after, in blocks rather than one per look (`_compact_images`).
 
     Two pressure signals feed it and they used to get two different responses. ``over`` is the
     fold point (`history.fold_at`), the same one the fold between turns uses, against the same
@@ -741,19 +743,14 @@ def _make_room(
     40-round turn would remove shell and every file tool for the remaining 37 and leave him
     structurally unable to do what he was asked. Trim the history; leave the capability alone.
     """
-    # Only the newest `keep_images` pictures travel as pixels, on every round. This sat in the
-    # shaving branch below, which a million-token window never reaches, and every picture is
-    # replayed as it was sent — so nothing ever took one out. On 2026-10-21 one conversation
-    # carried 63 screenshots, 18.3MB of base64 and 90% of every request's bytes, which the meter
-    # showed as 58k tokens because a picture is costed flat. OpenRouter's edge pauses for seconds
-    # ingesting a body that size, urllib3 sends the body under the 10s *connect* timeout, and four
-    # turns in a row died on "The write operation timed out" after 9-11 attempts each.
-    #
-    # Unlike shaving this does not cost the cache. It is idempotent, so it only rewrites a message
-    # when a new picture pushes the oldest kept one out — a picture a round or two back, not the
-    # head of the history. And across turns it lands on the same bytes: the replay hands every
-    # picture back whole, and the same rule over the same pictures sets down the same ones the
-    # turn before did.
+    # Pictures are capped by bytes, in blocks, before anything is measured (`_compact_images`).
+    # Every picture is replayed as it was sent, and on 2026-10-21 nothing ever took one out: one
+    # conversation carried 63 screenshots, 18.3MB of base64 and 90% of every request's bytes,
+    # which the meter showed as 58k tokens because a picture is costed flat. urllib3 sends the
+    # body under the 10s *connect* timeout, and four turns in a row died on "The write operation
+    # timed out". Until 2026-12-07 the cap was "the newest two", which rewrote an old message on
+    # every new look and re-billed everything after it — 12% of a long build. It now rewrites
+    # once per block of picture data, and the fold takes the rest with the middle.
     _compact_images(convo)
     book = take_reading()
 
@@ -805,6 +802,12 @@ def _make_room(
     while room.is_tight(conversation_chars(convo, schemas)) and _drop_oldest_exchange(convo):
         dropped_any = True
     if dropped_any:
+        book = take_reading()
+
+    # A fold or a drop took pictures with the middle, so the ones left sit at new places in the
+    # blocks. Settled here, in the request that already breaks the prefix, rather than by the
+    # next round's pass, which would rewrite a message this one is about to send.
+    if _compact_images(convo):
         book = take_reading()
 
     # Every move above takes results away oldest-first — stubbing, the fold, dropping — and a

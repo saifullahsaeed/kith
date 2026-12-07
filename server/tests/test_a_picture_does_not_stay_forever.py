@@ -29,6 +29,7 @@ import pytest
 
 from kith.services import tuning
 from kith.services.agent_loop import _images_from, without_image
+from kith.services.turn import history as turn_history
 from kith.services.turn.history import _carries_image, _compact_images
 
 BIG = "data:image/jpeg;base64," + "A" * 228_000
@@ -86,42 +87,90 @@ class TestTheBase64LeavesTheToolResult:
         assert without_image("just text") == "just text"
 
 
-class TestAPictureIsSetDownOnceItHasBeenSeen:
-    def test_the_newest_are_kept(self):
-        tuning.apply({"keep_images": 2})
-        convo = [looked_at(f"/p{n}.jpg") for n in range(4)]
-        _compact_images(convo)
-        assert [_carries_image(m) for m in convo] == [False, False, True, True]
+#: One picture's characters, as the conversation carries them.
+PICTURE = len(BIG)
 
-    def test_an_older_one_keeps_its_name(self):
+
+def sent(convo: list[dict]) -> list[str]:
+    """Each message as it goes out, so a test can say whether one already sent was rewritten."""
+    return [json.dumps(m) for m in convo]
+
+
+def held(convo: list[dict]) -> int:
+    """Characters of picture data still riding whole."""
+    return sum(
+        len(part["image_url"]["url"])
+        for m in convo
+        if isinstance(m.get("content"), list)
+        for part in m["content"]
+        if isinstance(part, dict) and part.get("type") == "image_url"
+    )
+
+
+class TestAPictureStaysUntilThereIsAReasonToLetItGo:
+    """Setting a picture down rewrites a message that has already been sent, and everything after
+    it is then billed again uncached.
+
+    The rule this replaces kept the newest two picture messages and set down the third-newest on
+    every new look. The comment beside it said that message was "a round or two back"; it was
+    wherever the look before last happened. Measured 2026-12-07 on the driving-simulator turn:
+    all 11 history rewrites came the round after a screenshot read, one of them rewrote message 9
+    of 142 and re-billed 174k tokens, and together they were 12% of the chat. Dec 4-7 overall:
+    96 rounds, $3.61. A picture costs ~1,200 tokens, so carrying one to the next fold costs about
+    $0.008 against $0.058 for an average set-down.
+
+    So pictures stay. A fold takes the ones in the middle with it, and only bytes are capped: a
+    block of picture data (`PICTURE_BLOCK_CHARS`), counted from the first picture, and when the
+    newest look starts a new block everything before it goes in one rewrite instead of one per look.
+    """
+
+    def test_pictures_under_the_block_are_all_kept(self):
+        convo = [looked_at(f"/p{n}.jpg") for n in range(6)]
+        _compact_images(convo)
+        assert all(_carries_image(m) for m in convo)
+
+    def test_a_new_picture_leaves_everything_already_sent_as_it_was(self):
+        convo: list[dict] = []
+        for n in range(6):
+            before = sent(convo)
+            convo.append(looked_at(f"/p{n}.jpg"))
+            convo.append({"role": "assistant", "content": f"page {n} looks fine"})
+            _compact_images(convo)
+            assert sent(convo)[: len(before)] == before, f"look {n} rewrote history"
+
+    def test_past_the_block_the_older_ones_go_together(self, monkeypatch):
+        monkeypatch.setattr(turn_history, "PICTURE_BLOCK_CHARS", 3 * PICTURE, raising=False)
+        convo: list[dict] = []
+        rewrites = 0
+        for n in range(9):
+            before = sent(convo)
+            convo.append(looked_at(f"/p{n}.jpg"))
+            _compact_images(convo)
+            rewrites += sent(convo)[: len(before)] != before
+        # At the fourth and seventh look, each setting down three, not once per look past the second.
+        assert rewrites == 2
+        assert [_carries_image(m) for m in convo] == [False] * 6 + [True] * 3
+
+    def test_what_rides_whole_never_passes_the_block_and_one_more(self, monkeypatch):
+        """The bound that keeps the Oct 21 failure away: a request body of 18MB of screenshots."""
+        block = 3 * PICTURE
+        monkeypatch.setattr(turn_history, "PICTURE_BLOCK_CHARS", block, raising=False)
+        convo: list[dict] = []
+        for n in range(10):
+            convo.append(looked_at(f"/p{n}.jpg"))
+            _compact_images(convo)
+            assert held(convo) <= block + PICTURE
+
+    def test_an_older_one_keeps_its_name(self, monkeypatch):
         """So he can tell a picture he looked at from one he never opened."""
-        tuning.apply({"keep_images": 1})
+        monkeypatch.setattr(turn_history, "PICTURE_BLOCK_CHARS", PICTURE, raising=False)
         convo = [looked_at("/work/page-1.jpg"), looked_at("/work/page-2.jpg")]
         _compact_images(convo)
         assert "/work/page-1.jpg" in convo[0]["content"]
         assert "read the file again" in convo[0]["content"].lower()
 
-    def test_dropping_it_is_what_makes_the_turn_affordable(self):
-        tuning.apply({"keep_images": 1})
-        convo = [looked_at(f"/p{n}.jpg") for n in range(3)]
-        before = sum(len(json.dumps(m)) for m in convo)
-        _compact_images(convo)
-        after = sum(len(json.dumps(m)) for m in convo)
-        # Three page renders is 650KB; this is the difference between paying for it once
-        # and paying for it on every remaining round.
-        assert before > 600_000
-        assert after < before / 2
-
-    def test_zero_means_he_looks_and_lets_go_immediately(self):
-        tuning.apply({"keep_images": 0})
-        convo = [looked_at("/p.jpg")]
-        _compact_images(convo)
-        assert not _carries_image(convo[0])
-
-    def test_running_it_twice_changes_nothing_the_second_time(self):
-        """It rewrites history, and every rewrite costs the cache from that point on. It runs on
-        every round, which is affordable only because it rewrites once per picture."""
-        tuning.apply({"keep_images": 1})
+    def test_running_it_twice_changes_nothing_the_second_time(self, monkeypatch):
+        monkeypatch.setattr(turn_history, "PICTURE_BLOCK_CHARS", PICTURE, raising=False)
         convo = [looked_at("/a.jpg"), looked_at("/b.jpg")]
         _compact_images(convo)
         once = json.dumps(convo)
@@ -129,7 +178,6 @@ class TestAPictureIsSetDownOnceItHasBeenSeen:
         assert json.dumps(convo) == once
 
     def test_ordinary_messages_are_left_alone(self):
-        tuning.apply({"keep_images": 0})
         convo = [
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": "hi"},
@@ -140,17 +188,13 @@ class TestAPictureIsSetDownOnceItHasBeenSeen:
         assert json.dumps(convo) == before
 
 
-class TestTheKnob:
-    def test_it_is_a_declared_setting_so_it_can_be_changed_without_a_restart(self):
+class TestTheCountKnobIsGone:
+    def test_keep_images_is_not_a_setting_any_more(self):
+        """A count of pictures is the wrong unit: the cost is a rewrite, and the limit is bytes."""
         from kith.domain.tuning import for_key
 
-        assert for_key("keep_images").default == 2
-
-    @pytest.mark.parametrize("raw,expected", [(-5, 0), (999, 20)])
-    def test_it_is_clamped_rather_than_refused(self, raw, expected):
-        from kith.domain.tuning import for_key
-
-        assert for_key("keep_images").coerce(raw) == expected
+        with pytest.raises(ValueError):
+            for_key("keep_images")
 
 
 class TestAnOldWriteLetsGoOfTheFile:
@@ -274,17 +318,13 @@ class TestAnOldWriteLetsGoOfTheFile:
         assert for_key("keep_full_tool_results").coerce(0) == 1
 
 
-class TestEveryRequestCarriesOnlyTheNewest:
-    """The setting was only obeyed when the window was short of room.
+class TestEveryRequestCarriesWhatTheLastOneDid:
+    """`_compact_images` runs at the top of `_make_room` on every round.
 
-    `_compact_images` ran inside `_make_room`'s shaving branch, which a million-token window
-    never reaches, and since every picture is replayed as it was sent (`conversations.
-    full_messages`) nothing else took one out. Measured 2026-10-21 on the Though School
-    conversation: 63 screenshots, 18.3MB of base64, sent again on every round of every turn
-    — 90% of a 20MB request the meter called 58k tokens, because a picture is costed flat.
-    OpenRouter's edge pauses for seconds at a time ingesting a body that size, urllib3 sends the
-    body under the 10s *connect* timeout, and four turns in a row died with "The write operation
-    timed out" after 9-11 attempts each.
+    It used to keep only the newest two pictures, after the 2026-10-21 Though School conversation
+    sent 63 screenshots, 18.3MB of base64, on every round, and four turns in a row died with "The
+    write operation timed out" (urllib3 sends the body under the 10s *connect* timeout). The bound
+    on bytes stays; what changed is that it is a block, not a count.
     """
 
     def roomy(self, convo: list[dict]):
@@ -309,28 +349,58 @@ class TestEveryRequestCarriesOnlyTheNewest:
             except StopIteration:
                 return
 
+    def look(self, convo: list[dict], n: int) -> None:
+        convo.append({"role": "user", "content": f"look at page {n}"})
+        convo.append(looked_at(f"/p{n}.jpg"))
+        convo.append({"role": "assistant", "content": f"page {n} looks fine"})
+
     def history(self, pictures: int) -> list[dict]:
         convo: list[dict] = [{"role": "system", "content": "persona"}]
         for n in range(pictures):
-            convo.append({"role": "user", "content": f"look at page {n}"})
-            convo.append(looked_at(f"/p{n}.jpg"))
-            convo.append({"role": "assistant", "content": f"page {n} looks fine"})
+            self.look(convo, n)
         return convo
 
-    def test_a_conversation_with_room_to_spare_still_sends_only_the_newest(self):
-        tuning.apply({"keep_images": 2, "fold_at_tokens": 1_000_000})
+    def test_a_conversation_with_room_to_spare_keeps_its_pictures(self):
+        tuning.apply({"fold_at_tokens": 1_000_000})
         convo = self.history(6)
         self.roomy(convo)
-        assert sum(_carries_image(m) for m in convo) == 2
-        assert _carries_image(convo[-2]) and _carries_image(convo[-5])
+        assert sum(_carries_image(m) for m in convo) == 6
 
-    def test_the_next_turn_sends_the_same_bytes_this_one_ended_on(self):
-        """Why setting a picture down on every round does not cost the cache across turns: the
-        replay hands back every picture whole, and the same rule over the same pictures lands on
-        the same messages the turn before ended with."""
-        tuning.apply({"keep_images": 2, "fold_at_tokens": 1_000_000})
-        ended = self.history(6)
-        self.roomy(ended)
-        replayed = [*self.history(6), {"role": "user", "content": "next"}]
+    def test_the_next_turn_sends_the_same_bytes_this_one_ended_on(self, monkeypatch):
+        """The turn grows a look at a time; the next turn's replay hands every picture back whole
+        at once. The rule has to land both on the same messages, or the next turn re-bills from
+        the first one they disagree on."""
+        monkeypatch.setattr(turn_history, "PICTURE_BLOCK_CHARS", 3 * PICTURE, raising=False)
+        tuning.apply({"fold_at_tokens": 1_000_000})
+        ended: list[dict] = [{"role": "system", "content": "persona"}]
+        for n in range(8):
+            self.look(ended, n)
+            self.roomy(ended)
+        assert any("set down" in str(m["content"]) for m in ended), "the block was never crossed"
+        replayed = [*self.history(8), {"role": "user", "content": "next"}]
         self.roomy(replayed)
-        assert [json.dumps(m) for m in replayed[: len(ended)]] == [json.dumps(m) for m in ended]
+        assert sent(replayed)[: len(ended)] == sent(ended)
+
+    def test_a_fold_settles_the_pictures_in_the_same_request(self, monkeypatch):
+        """The fold takes the middle, and with it the picture data counted before the tail, so the
+        tail's place in the blocks moves. Settled in the request the fold already rewrote, it is
+        free; left to the next round's pass, it rewrites a message the fold just sent."""
+        from kith.services import agent_loop, compaction
+
+        monkeypatch.setattr(turn_history, "PICTURE_BLOCK_CHARS", 3 * PICTURE, raising=False)
+        tuning.apply({"fold_at_tokens": 1_000_000})
+        convo = self.history(5)  # pictures at 2, 5, 8, 11, 14; the last two in the second block
+
+        def fold(c, ask):
+            del c[1:4]  # the first look, picture and all
+            return True
+
+        monkeypatch.setattr(agent_loop.history, "fold_due", lambda used, window: True)
+        monkeypatch.setattr(compaction, "can_fold", lambda c, *a, **k: True)
+        monkeypatch.setattr(compaction, "fold", fold)
+        self.roomy(convo)
+
+        pictures = [m for m in convo if m["role"] == "user" and str(m["content"]).find("/p") >= 0]
+        names = [("/p3.jpg" in json.dumps(m), _carries_image(m)) for m in pictures]
+        assert (True, False) in names, "page 3 is in the old block now and should be set down"
+        assert _carries_image(convo[-2])

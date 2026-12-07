@@ -124,27 +124,52 @@ def _compact_call_arguments(convo: list[dict[str, Any]]) -> None:
                 function["arguments"] = json.dumps(stubbed)
 
 
-def _compact_images(convo: list[dict[str, Any]]) -> None:
-    """Let go of pictures he has already looked at.
+#: How much picture data (characters of data URI) may arrive before the older pictures are set
+#: down. Bytes, not a count, because bytes are the limit: on 2026-10-21 63 screenshots made an
+#: 18.3MB body and four turns died on "The write operation timed out". Dec 4-7 rounds carried up
+#: to 9.6MB of pictures with no failure; rounds over 8MB ran ~9s slower than those under 2MB.
+#: A block of 4MB keeps the peak where it already was (sim over Dec 4-7: 9.6MB) and sets
+#: pictures down 16 times where the count rule did it 109 times.
+PICTURE_BLOCK_CHARS = 4_000_000
 
-    An image rides as its own user message, and `_compact_tool_history` only ever walked
-    messages with ``role == "tool"`` — so a picture, once in, re-sent in full on every
-    remaining round of the turn and nothing could take it out. Fifteen rounds of that is
-    fifteen times the cost of looking once.
 
-    Dropping it is safe in a way dropping a tool result is not: he has already seen it, and
-    the round he saw it in is where he says what it showed. That sentence stays. If he needs
-    another look the file is still on disk and reading it again costs one image, not fifteen.
+def _compact_images(convo: list[dict[str, Any]]) -> bool:
+    """Set pictures down only when their bytes demand it, and then all at once. True if any went.
+
+    Setting a picture down rewrites a message that has already been sent, so the prompt stops
+    matching the cached one there and everything after it is billed again uncached. The rule
+    this replaces kept the newest two picture messages and set down the third-newest on every
+    new look, wherever it sat. Measured 2026-12-07 on a 290-round build: all 11 history rewrites
+    came the round after a screenshot read, one rewrote message 9 of 142 and re-billed 174k
+    tokens, and together they were 12% of the chat. A picture is ~1,200 tokens; carrying one to
+    the next fold costs about $0.008 at the cached rate, against $0.058 for an average set-down.
+
+    So pictures stay. The fold takes the ones in the middle of the turn with the middle. What is
+    capped is bytes, in blocks of `PICTURE_BLOCK_CHARS` counted from the first picture: when the
+    newest look starts a new block, every picture before it is set down in that one rewrite.
+    What rides whole is then never more than a block plus the newest look.
+
+    **A pure function of the messages**, which is what keeps the next turn's cache: the replay
+    hands every picture back whole (`conversations.full_messages`) and this lands on the same
+    messages the turn ended on. A set-down message keeps its size in ``_picture_chars`` so the
+    blocks do not move under the pictures still held.
 
     The label is kept — "Here is work/page-1.jpg:" — so he can tell the difference between a
     picture he looked at and one he never opened.
     """
-    keep = tuning.value("keep_images")
-    seen = [i for i, m in enumerate(convo) if _carries_image(m)]
-    stale = seen[:-keep] if keep > 0 else seen
-    for i in stale:
+    seen = [(i, _picture_chars(m)) for i, m in enumerate(convo) if _picture_chars(m)]
+    if not seen:
+        return False
+    starts: list[int] = []
+    total = 0
+    for _, size in seen:
+        starts.append(total)
+        total += size
+    current = starts[-1] // PICTURE_BLOCK_CHARS
+    changed = False
+    for (i, size), start in zip(seen, starts):
         parts = convo[i].get("content")
-        if not isinstance(parts, list):
+        if start // PICTURE_BLOCK_CHARS >= current or not isinstance(parts, list):
             continue
         label = next(
             (p.get("text", "") for p in parts if isinstance(p, dict) and p.get("type") == "text"),
@@ -154,6 +179,23 @@ def _compact_images(convo: list[dict[str, Any]]) -> None:
             f"{label} [you looked at this picture earlier; it has been set down to save room. "
             "Read the file again if you need another look.]"
         )
+        convo[i]["_picture_chars"] = size
+        changed = True
+    return changed
+
+
+def _picture_chars(message: dict[str, Any]) -> int:
+    """Characters of picture data this message carries, or carried before it was set down."""
+    if "_picture_chars" in message:
+        return int(message["_picture_chars"])
+    parts = message.get("content")
+    if not isinstance(parts, list):
+        return 0
+    return sum(
+        len(str((part.get("image_url") or {}).get("url") or ""))
+        for part in parts
+        if isinstance(part, dict) and part.get("type") == "image_url"
+    )
 
 
 def _carries_image(message: dict[str, Any]) -> bool:
