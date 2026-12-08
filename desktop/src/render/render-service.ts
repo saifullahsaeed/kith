@@ -144,6 +144,14 @@ async function handle(request: http.IncomingMessage, response: http.ServerRespon
  * This checks the shape of the request and not the right to make it: the `browser` tool is one
  * of Kith's own, and the token is what says the caller is the Python server.
  */
+/** Acts that read only what the shell already holds, so a dialog open on the page does not stop
+ *  them — and the one that answers it. */
+const DIALOG_SAFE = new Set(["dialog", "tabs", "switch", "close", "errors", "console", "network", "steps", "status", "downloads"]);
+/** Acts that leave the page — going is allowed with a dialog open; the navigation closes it. */
+const LEAVING = new Set(["open", "back", "forward", "reload"]);
+/** Kith's acts on the page: a dialog that opens during one is answered in the page, not on screen. */
+const DRIVING = new Set(["webmcp", "perf", "audit", "open", "click", "hover", "drag", "type", "press", "scroll", "js", "upload", "back", "forward", "reload", "wait", "read", "look"]);
+
 async function browse(
   request: http.IncomingMessage,
   reply: (status: number, body: unknown) => void,
@@ -175,11 +183,41 @@ async function browse(
   const quiet = asked.quiet === true;
   const answer = async (body: unknown, list: "none" | "changed" | "always" = "none") => {
     if (!body || typeof body !== "object") return reply(200, body);
-    const listed = list === "none" || quiet ? {} : await views.elementsFor(at, list === "always", turn);
+    // A dialog blocks the page: listing its elements would wait for an answer nobody can give.
+    const blocking = views.dialogOf(at);
+    const listed = list === "none" || quiet || blocking ? {} : await views.elementsFor(at, list === "always", turn);
     const fresh = views.problems(at);
-    return reply(200, { ...body, ...listed, ...(fresh.length ? { errors: fresh } : {}) });
+    // Dialogs the page asked and Kith's side answered in the page, said on the act that caused them.
+    const answered = views.takeDialogs(at);
+    const said = [
+      ...answered,
+      ...(blocking && !("dialog" in (body as object)) ? [views.dialogSentence(blocking)] : []),
+      ...("dialog" in (body as object) ? [String((body as { dialog?: unknown }).dialog)] : []),
+    ];
+    const got = views.newDownloads(at);
+    if (RECORDED.has(act)) await views.recordFrame(at, captionOf(act, asked));
+    return reply(200, {
+      ...body,
+      ...listed,
+      ...(fresh.length ? { errors: fresh } : {}),
+      ...(said.length ? { dialog: said.join("; ") } : {}),
+      ...(got.length ? { downloaded: got } : {}),
+    });
   };
   const ref = typeof asked.ref === "string" ? asked.ref : undefined;
+  const str = (key: string) => (typeof asked[key] === "string" ? (asked[key] as string) : undefined);
+  const num = (key: string) => (typeof asked[key] === "number" ? (asked[key] as number) : undefined);
+  const where = () => ({ text: str("text"), selector: str("selector"), ref, x: num("x"), y: num("y") });
+
+  /* While the page has a dialog open, nothing that runs in the page can: every script would wait
+   * for the answer. Acts that only read what the shell already holds still answer; leaving the
+   * page (`open`, `back`, `reload`) dismisses the dialog first — the model chose to go. */
+  const blocking = views.dialogOf(at);
+  if (blocking && !DIALOG_SAFE.has(act) && !LEAVING.has(act)) return reply(409, { error: views.dialogSentence(blocking) });
+
+  // While Kith acts, a dialog the page opens is his to answer — even on a tab the person can see.
+  const drives = DRIVING.has(act) && !blocking;
+  if (drives) await views.driving(at, true).catch(() => undefined);
 
   try {
     switch (act) {
@@ -227,21 +265,88 @@ async function browse(
         return answer(views.closeTab(at, String(asked.tab ?? "")), "changed");
       case "read":
         return answer(await views.read(at), "always");
-      case "click":
+      case "click": {
+        const button = str("button");
         return answer(
           await views.click(at, {
-            text: typeof asked.text === "string" ? asked.text : undefined,
-            selector: typeof asked.selector === "string" ? asked.selector : undefined,
-            ref,
-            x: typeof asked.x === "number" ? asked.x : undefined,
-            y: typeof asked.y === "number" ? asked.y : undefined,
+            ...where(),
+            button: button === "right" || button === "middle" ? button : "left",
+            count: num("count"),
           }),
           "changed",
         );
+      }
+      case "hover":
+        return answer(await views.hover(at, where()), "changed");
+      case "drag": {
+        const target = (asked.to ?? {}) as Record<string, unknown>;
+        const pick = (key: string) => (typeof target[key] === "string" ? (target[key] as string) : undefined);
+        const pickNum = (key: string) => (typeof target[key] === "number" ? (target[key] as number) : undefined);
+        return answer(
+          await views.drag(at, where(), {
+            text: pick("text"),
+            selector: pick("selector"),
+            ref: pick("ref"),
+            x: pickNum("x"),
+            y: pickNum("y"),
+            by_x: pickNum("by_x"),
+            by_y: pickNum("by_y"),
+          }),
+          "changed",
+        );
+      }
       case "type":
-        return answer(await views.type(at, String(asked.text ?? ""), String(asked.into ?? ""), ref ?? ""));
+        return answer(await views.type(at, String(asked.text ?? ""), String(asked.into ?? ""), ref ?? "", asked.slowly === true));
       case "press":
-        return answer(await views.press(at, String(asked.key ?? "Enter")), "changed");
+        return answer(await views.press(at, String(asked.key ?? "Enter"), num("hold") ?? 0), "changed");
+      case "js":
+        return answer(await views.evaluate(at, String(asked.code ?? ""), ref ?? ""), "changed");
+      case "dialog":
+        return answer(await views.answerDialog(at, asked.accept !== false, str("text")), "changed");
+      case "upload":
+        return answer(
+          await views.upload(at, { ...where(), into: str("into") }, Array.isArray(asked.files) ? asked.files.map(String) : []),
+          "changed",
+        );
+      case "emulate":
+        return answer(
+          await views.emulate(at, {
+            color_scheme: str("color_scheme"),
+            reduced_motion: typeof asked.reduced_motion === "boolean" ? asked.reduced_motion : undefined,
+            network: str("network"),
+            cpu: num("cpu"),
+            reset: asked.reset === true,
+            geolocation: str("geolocation"),
+            locale: str("locale"),
+            timezone: str("timezone"),
+          }),
+        );
+      case "console":
+        return reply(200, views.consoleOf(at, { all: asked.all === true, level: str("level") }));
+      case "network":
+        if (ref) return reply(200, await views.requestOf(at, ref));
+        return reply(200, views.networkOf(at, { all: asked.all === true, filter: str("filter") }));
+      case "pdf":
+        return reply(200, await views.pdf(at));
+      case "audit":
+        return answer(await views.audit(at));
+      case "webmcp":
+        return answer(await views.webmcp(at, str("name") ?? "", asked.input ?? {}), "changed");
+      case "record":
+        return reply(200, await views.record(at, str("action") ?? "start"));
+      case "perf":
+        return answer(await views.perf(at, { reload: asked.reload !== false }));
+      case "mock":
+        return answer(
+          await views.mockOf(at, { action: str("action"), url: str("url"), status: num("status"), text: str("text"), delay: num("hold"), id: str("id") }),
+        );
+      case "storage":
+        return reply(
+          200,
+          await views.storageOf(at, { action: str("action") ?? "list", name: str("name"), text: str("text"), area: str("area"), all: asked.all === true, state: str("state") }),
+        );
+      case "downloads":
+        return reply(200, { ...(views.status(at) ?? {}), ...views.downloadsOf(at, str("id") ?? "") });
       case "scroll":
         return answer(await views.scroll(at, Number(asked.by ?? 600)));
       case "back":
@@ -277,6 +382,8 @@ async function browse(
           (typeof asked.selector === "string" && asked.selector) ||
           (typeof asked.text === "string" && asked.text) ||
           ref;
+        if (!named && asked.full === true) return answer(await views.lookWhole(at));
+        if (!named && asked.labels === true) return answer(await views.lookAt(at, { labels: true, turn }), "always");
         if (!named) {
           return answer(
             await views.lookAt(at, {
@@ -306,8 +413,20 @@ async function browse(
     // 409 rather than 500: "its tab is not open" is a state the caller can act on, and the
     // model is told to ask the person to open it rather than to retry.
     reply(409, { error: (error as Error).message });
+  } finally {
+    if (drives) void views.driving(at, false).catch(() => undefined);
   }
 }
+
+/** What an act did, as a recording's caption says it: `click "Save"`, `open localhost:5173/`. */
+function captionOf(act: string, asked: Record<string, unknown>): string {
+  const pick = (...keys: string[]) => keys.map((key) => asked[key]).find((value) => typeof value === "string" && value) as string | undefined;
+  const what = pick("text", "ref", "selector", "into", "key", "url", "code", "preset");
+  return what ? `${act} ${JSON.stringify(what.length > 80 ? `${what.slice(0, 80)}…` : what)}` : act;
+}
+
+/** Acts worth a frame in a recording: the ones that change or show the page. */
+const RECORDED = new Set(["open", "click", "hover", "drag", "type", "press", "scroll", "js", "upload", "back", "forward", "reload", "wait", "dialog", "emulate", "resize", "mock", "switch"]);
 
 function readBody(request: http.IncomingMessage, limit = 8_192): Promise<string> {
   return new Promise((resolve, reject) => {

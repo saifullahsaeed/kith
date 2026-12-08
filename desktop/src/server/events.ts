@@ -101,6 +101,22 @@ export function onServerEvent(listener: (event: ServerEvent) => void): () => voi
   return () => listeners.delete(listener);
 }
 
+/**
+ * Run something every time the stream (re)connects.
+ *
+ * A reconnect is how this process learns the server came back, and a server that came back is a
+ * new process that remembers nothing the old one was told. The render service's registration is
+ * the case that needed this: the shell offered its browser once, at launch, so a server restarted
+ * under a running window — the reloader on a saved .py, or `./run server` — answered every
+ * browser call afterwards with "No window is open" until the app itself was restarted.
+ */
+export function onStreamOpen(listener: () => void): () => void {
+  openListeners.add(listener);
+  return () => openListeners.delete(listener);
+}
+
+const openListeners = new Set<() => void>();
+
 /** Open the stream, and keep it open. */
 function connect(): void {
   if (stopped || request) return;
@@ -127,6 +143,13 @@ function connect(): void {
       // Connected: the next drop starts its backoff from the bottom again rather than from
       // however long the last outage took to end.
       wait = RETRY_MIN_MS;
+      for (const opened of openListeners) {
+        try {
+          opened();
+        } catch {
+          // As with events: one listener must not be able to break the stream.
+        }
+      }
       response.setEncoding("utf8");
       const feed = reader(({ raw, ...event }) => {
         // The raw id is what goes back on the wire; the page gets everything but it.

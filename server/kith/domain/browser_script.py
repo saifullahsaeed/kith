@@ -31,6 +31,7 @@ reads, and "unchanged" must be counted against the one he actually has.
 from __future__ import annotations
 
 import ast
+import json
 import re
 import time
 from collections.abc import Callable
@@ -83,10 +84,20 @@ class _Continue(Exception):
 #: What a script can call, and the keywords each takes. Positional arguments fill these in order.
 FUNCTIONS: dict[str, tuple[str, ...]] = {
     "open": ("url", "new_tab", "private", "login"),
-    "click": ("target", "selector"),
-    "fill": ("field", "text"),
-    "type": ("text",),
-    "press": ("key",),
+    "click": ("target", "selector", "button", "count"),
+    "hover": ("target", "selector"),
+    "drag": ("target", "to", "selector", "by_x", "by_y"),
+    "fill": ("field", "text", "slowly"),
+    "type": ("text", "slowly", "into"),
+    "press": ("key", "hold"),
+    "js": ("code", "target"),
+    "dialog": ("accept", "text"),
+    "emulate": ("color_scheme", "reduced_motion", "network", "cpu", "reset", "geolocation", "locale", "timezone"),
+    "console": ("level",),
+    "mock": ("url", "status", "text", "delay"),
+    "audit": (),
+    "perf": ("reload",),
+    "unmock": ("id",),
     "scroll": ("by",),
     "wait": ("text", "selector", "url", "gone", "seconds"),
     "expect": ("text", "selector", "url", "gone", "seconds"),
@@ -94,9 +105,10 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "read": (),
     "url": (),
     "title": (),
-    "look": ("target", "selector", "sizes", "whole"),
+    "look": ("target", "selector", "sizes", "whole", "labels"),
     "resize": ("size", "width", "height"),
     "back": (),
+    "forward": (),
     "reload": (),
     "note": ("*",),
     "fail": ("message",),
@@ -106,7 +118,20 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "int": ("value",),
     "range": ("start", "stop"),
     "lower": ("value",),
+    "upper": ("value",),
+    "strip": ("value",),
+    "split": ("value", "sep"),
+    "join": ("sep", "values"),
+    "replace": ("value", "old", "new"),
+    "float": ("value",),
+    "round": ("value", "digits"),
+    "abs": ("value",),
+    "min": ("*",),
+    "max": ("*",),
 }
+
+#: Calls whose answer is worth having even when the script did not keep it in a name.
+_SAID_WHEN_BARE = ("audit", "perf", "console", "js", "url", "title", "errors")
 
 _STATEMENTS = (
     ast.Expr,
@@ -143,9 +168,13 @@ _WHY_NOT = {
     ast.FunctionDef: "a script cannot define functions — write the steps out, or loop over the values",
     ast.Import: "a script cannot import anything",
     ast.ImportFrom: "a script cannot import anything",
-    ast.Attribute: "`.` is not allowed — call the acts by name: `lower(x)`, not `x.lower()`",
+    ast.Attribute: (
+        "`.` is not allowed — the page's own objects are read with `js(\"DS.sim.frames\")`, and text "
+        "with the functions by name: `lower(x)`, not `x.lower()`"
+    ),
     ast.Try: "`try` is not allowed — check first with `visible(...)` or `wait(...)`, which answer True or False",
     ast.With: "`with` is not allowed",
+    ast.Return: "`return` is not something a script does — to run JavaScript in the page, use js(\"…\") inside it or the `js` act",
     ast.Lambda: "a script cannot define functions",
     ast.ListComp: "comprehensions are not allowed — use a `for` loop",
     ast.GeneratorExp: "comprehensions are not allowed — use a `for` loop",
@@ -161,7 +190,12 @@ def check(source: str) -> ast.Module:
     try:
         tree = ast.parse(source, mode="exec")
     except SyntaxError as exc:
-        raise ScriptError(exc.lineno or 0, f"it is not valid script: {exc.msg}") from None
+        # Half of the refused scripts on record were JavaScript, written where a script goes.
+        hint = (
+            " — a script is Python-shaped calls like click(\"Save\"); to run JavaScript in the page, "
+            "use js(\"…\") inside it or the `js` act"
+        )
+        raise ScriptError(exc.lineno or 0, f"it is not valid script: {exc.msg}{hint}") from None
     if not tree.body:
         raise ScriptError(0, "the script is empty")
     for node in ast.walk(tree):
@@ -282,6 +316,27 @@ class _Walker:
         self.handlers: dict[str, Callable[..., Any]] = {
             "open": self._open,
             "click": self._click,
+            "hover": self._hover,
+            "drag": self._drag,
+            "js": self._js,
+            "dialog": self._dialog,
+            "emulate": self._emulate,
+            "console": self._console,
+            "mock": self._mock,
+            "audit": self._audit,
+            "perf": self._perf,
+            "unmock": self._unmock,
+            "forward": self._forward,
+            "upper": self._upper,
+            "strip": self._strip,
+            "split": self._split,
+            "join": self._join,
+            "replace": self._replace,
+            "float": self._float,
+            "round": self._round,
+            "abs": self._abs,
+            "min": self._min,
+            "max": self._max,
             "fill": self._fill,
             "type": self._type,
             "press": self._press,
@@ -317,9 +372,15 @@ class _Walker:
         self._tick(node.lineno)
         if isinstance(node, ast.Expr):
             value = self.value(node.value)
-            # A bare `read()` is asking to see the page — kept, since nothing else would show it.
-            if isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "read" and value:
+            # A bare `read()` is asking to see the page — kept, since nothing else would show it. The
+            # same for the calls that answer with a report or a value: `audit()` on a line of its own
+            # was an audit nobody saw (2026-12-07, in the first real review that used it).
+            called = getattr(node.value.func, "id", "") if isinstance(node.value, ast.Call) else ""
+            if called == "read" and value:
                 self.out.notes.append(_clip(str(value), READ_NOTE_CHARS))
+            elif called in _SAID_WHEN_BARE and value not in (None, ""):
+                said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                self.out.notes.append(_clip(f"{called}: {said}", READ_NOTE_CHARS * 2 if called in ("audit", "perf") else READ_NOTE_CHARS))
         elif isinstance(node, ast.Assign):
             self.names[node.targets[0].id] = self.value(node.value)  # type: ignore[union-attr]
         elif isinstance(node, ast.AugAssign):
@@ -508,11 +569,15 @@ class _Walker:
         if answer.get("signed_in"):
             self.out.log[-1] += f" ({answer['signed_in']})"
 
-    def _click(self, line, target=None, selector=None):
+    def _click(self, line, target=None, selector=None, button=None, count=None):
         if not target and not selector:
             raise ScriptError(line, "click needs what to click: a ref, the words on it, or selector=")
         args = {"selector": str(selector)} if selector else _target(str(target))
-        said = f"click {_quote(target or selector)}"
+        if button in ("right", "middle"):
+            args["button"] = button
+        if isinstance(count, int) and not isinstance(count, bool) and count > 1:
+            args["count"] = min(3, count)
+        said = f"{'double-' if args.get('count') == 2 else ''}{'right-' if button == 'right' else ''}click {_quote(target or selector)}"
         answer = self._act(line, "click", args, said)
         if not answer.get("clicked"):
             options = answer.get("options") or []
@@ -525,21 +590,127 @@ class _Walker:
         if answer.get("signed_in"):
             self.out.log[-1] += f" — {answer['signed_in']}"
 
-    def _fill(self, line, field=None, text=None):
+    def _fill(self, line, field=None, text=None, slowly=False):
         where = _required(line, "fill", "field", field)
         if text is None:
             raise ScriptError(line, 'fill needs the field and the text: fill("Email", "a@b.com")')
-        args = {"text": str(text), **({"ref": where} if _REF.fullmatch(where) else {"into": where})}
+        args = {"text": str(text), "slowly": bool(slowly), **({"ref": where} if _REF.fullmatch(where) else {"into": where})}
         self._act(line, "type", args, f"fill {_quote(where)}")
 
-    def _type(self, line, text=None):
+    def _type(self, line, text=None, slowly=False, into=None):
         if text is None:
             raise ScriptError(line, "type needs the text")
-        self._act(line, "type", {"text": str(text), "into": ""}, "type into the focused field")
+        if into:
+            return self._fill(line, str(into), text, slowly)
+        self._act(line, "type", {"text": str(text), "into": "", "slowly": bool(slowly)}, "type into the focused field")
 
-    def _press(self, line, key=None):
+    def _hover(self, line, target=None, selector=None):
+        if not target and not selector:
+            raise ScriptError(line, "hover needs what to point at: a ref, its words, or selector=")
+        args = {"selector": str(selector)} if selector else _target(str(target))
+        self._act(line, "hover", args, f"hover {_quote(target or selector)}")
+
+    def _drag(self, line, target=None, to=None, selector=None, by_x=None, by_y=None):
+        if not target and not selector:
+            raise ScriptError(line, "drag needs what to drag: a ref, its words, or selector=")
+        args = {"selector": str(selector)} if selector else _target(str(target))
+        if to is not None:
+            args["to"] = _target(str(to))
+        elif by_x is not None or by_y is not None:
+            args["to"] = {"by_x": by_x or 0, "by_y": by_y or 0}
+        else:
+            raise ScriptError(line, 'drag needs where to: drag("Card", "Done") or drag("Slider", by_x=120)')
+        answer = self._act(line, "drag", args, f"drag {_quote(target or selector)}")
+        if answer.get("dragged"):
+            self.out.log[-1] += f" — {answer['dragged']}"
+
+    def _js(self, line, code=None, target=None):
+        source = _required(line, "js", "code", code)
+        args: dict = {"code": source}
+        if target:
+            if not _REF.fullmatch(str(target).strip()):
+                raise ScriptError(line, "js's target is a ref from the element list, e12")
+            args["ref"] = str(target).strip()
+        answer = self._act(line, "js", args, f"js {_quote(source)}")
+        raw = str(answer.get("value") or "")
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            value = raw
+        if isinstance(value, dict):
+            # A script has no dictionaries; the JSON text is the honest way to hand one back.
+            value = raw
+        return value
+
+    def _dialog(self, line, accept=True, text=None):
+        args: dict = {"accept": accept is not False}
+        if text is not None:
+            args["text"] = str(text)
+        answer = self._act(line, "dialog", args, "answer the dialog")
+        if answer.get("answered"):
+            self.out.log[-1] += f" — {answer['answered']}"
+
+    def _emulate(
+        self, line, color_scheme=None, reduced_motion=None, network=None, cpu=None, reset=None,
+        geolocation=None, locale=None, timezone=None,
+    ):
+        args = {
+            key: value
+            for key, value in (
+                ("color_scheme", color_scheme),
+                ("reduced_motion", reduced_motion),
+                ("network", network),
+                ("cpu", cpu),
+                ("reset", True if reset else None),
+                ("geolocation", geolocation),
+                ("locale", locale),
+                ("timezone", timezone),
+            )
+            if value is not None
+        }
+        if not args:
+            raise ScriptError(line, 'emulate needs what to change: emulate(color_scheme="dark"), or emulate(reset=True)')
+        answer = self._act(line, "emulate", args, "emulate")
+        if answer.get("emulating"):
+            self.out.log[-1] += f" — {answer['emulating']}"
+
+    def _console(self, line, level=None):
+        answer = self._act(line, "console", {"all": False, **({"level": str(level)} if level else {})}, "console")
+        return _clip(str(answer.get("console") or ""), MAX_TEXT)
+
+    def _mock(self, line, url=None, status=200, text="", delay=0):
+        pattern = _required(line, "mock", "url", url)
+        if not isinstance(status, int) or isinstance(status, bool):
+            raise ScriptError(line, "status is a number — 0 makes the request fail")
+        args = {"action": "add", "url": pattern, "status": status, "text": str(text or "")}
+        if delay:
+            args["hold"] = int(delay)
+        answer = self._act(line, "mock", args, f"mock {_quote(pattern)} → {status or 'fail'}")
+        return str(answer.get("mocks") or "").split(" ", 1)[0]
+
+    def _audit(self, line):
+        answer = self._act(line, "audit", {}, "audit")
+        return _clip(str(answer.get("audit") or ""), MAX_TEXT)
+
+    def _perf(self, line, reload=True):
+        answer = self._act(line, "perf", {"reload": reload is not False}, "perf")
+        return _clip(str(answer.get("perf") or ""), MAX_TEXT)
+
+    def _unmock(self, line, id=None):
+        self._act(line, "mock", {"action": "clear", **({"id": str(id)} if id else {})}, "unmock")
+
+    def _forward(self, line):
+        self._act(line, "forward", {}, "forward")
+
+    def _press(self, line, key=None, hold=None):
         name = _required(line, "press", "key", key)
-        answer = self._act(line, "press", {"key": name}, f"press {name}")
+        args: dict = {"key": name}
+        if hold is not None:
+            if not isinstance(hold, int | float) or isinstance(hold, bool):
+                raise ScriptError(line, "hold is milliseconds: press(\"ArrowUp\", hold=1500)")
+            args["hold"] = int(max(0, min(10_000, hold)))
+        held = f" for {args['hold']}ms" if args.get("hold") else ""
+        answer = self._act(line, "press", args, f"press {name}{held}")
         if answer.get("signed_in"):
             self.out.log[-1] += f" — {answer['signed_in']}"
 
@@ -565,6 +736,16 @@ class _Walker:
         return self._act(line, "wait", args, f"{act} {what}{' gone' if gone else ''}")
 
     def _wait(self, line, text=None, selector=None, url=None, gone=False, seconds=None):
+        if not text and not selector and not url and seconds is not None:
+            # A pause, for a page that changes by itself — a game running, an animation — when
+            # what to wait *for* is the time itself. Bounded like any wait.
+            if not isinstance(seconds, int | float) or isinstance(seconds, bool):
+                raise ScriptError(line, "seconds is a number")
+            pause = max(0.0, min(10.0, float(seconds)))
+            self._tick(line)
+            time.sleep(pause)
+            self.out.log.append(f"{line}: wait {pause:g}s")
+            return True
         answer = self._waiting(line, "wait", text, selector, url, gone, seconds)
         self.out.log[-1] += f" — {answer.get('waited') or ('yes' if answer.get('found') else 'no')}"
         return bool(answer.get("found"))
@@ -614,8 +795,8 @@ class _Walker:
             self.out.title = str(self.drive("tabs", {}).get("title") or "")
         return self.out.title
 
-    def _look(self, line, target=None, selector=None, sizes=None, whole=False):
-        args: dict = {"whole": bool(whole)}
+    def _look(self, line, target=None, selector=None, sizes=None, whole=False, labels=False):
+        args: dict = {"whole": bool(whole), "labels": bool(labels)}
         if selector:
             args["selector"] = str(selector)
         elif target:
@@ -726,6 +907,53 @@ class _Walker:
 
     def _lower(self, line, value=None):
         return str(value).lower()
+
+    def _upper(self, line, value=None):
+        return str(value).upper()
+
+    def _strip(self, line, value=None):
+        return str(value).strip()
+
+    def _split(self, line, value=None, sep=None):
+        return str(value).split(sep if sep else None)
+
+    def _join(self, line, sep=None, values=None):
+        if not isinstance(values, list | tuple):
+            raise ScriptError(line, 'join takes the separator and a list: join(", ", names)')
+        return _clip(str(sep or "").join(str(one) for one in values), MAX_TEXT)
+
+    def _replace(self, line, value=None, old=None, new=None):
+        return str(value).replace(str(old or ""), str(new or ""))
+
+    def _float(self, line, value=None):
+        try:
+            return float(str(value).strip().replace(",", ""))
+        except ValueError:
+            raise ScriptError(line, f"{_quote(value)} is not a number") from None
+
+    def _round(self, line, value=None, digits=None):
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            raise ScriptError(line, "round takes a number")
+        return round(value, int(digits)) if digits is not None else round(value)
+
+    def _abs(self, line, value=None):
+        if not isinstance(value, int | float) or isinstance(value, bool):
+            raise ScriptError(line, "abs takes a number")
+        return abs(value)
+
+    def _min(self, line, values):
+        items = values[0] if len(values) == 1 and isinstance(values[0], list | tuple) else values
+        try:
+            return min(items)
+        except (TypeError, ValueError):
+            raise ScriptError(line, "min takes numbers, or a list of them") from None
+
+    def _max(self, line, values):
+        items = values[0] if len(values) == 1 and isinstance(values[0], list | tuple) else values
+        try:
+            return max(items)
+        except (TypeError, ValueError):
+            raise ScriptError(line, "max takes numbers, or a list of them") from None
 
 
 def _compare(op: ast.cmpop, left: Any, right: Any, line: int) -> bool:

@@ -166,6 +166,40 @@ function browserDigest(command: string, r: Obj, args?: Args): string {
       return short(r.saved);
     case "show":
       return r.opened ? "opened" : "";
+    case "hover":
+      return short(r.hovered);
+    case "drag":
+      return short(r.dragged);
+    case "js":
+      return r.dialog ? "opened a dialog" : short(r.value);
+    case "dialog":
+      return short(r.answered);
+    case "upload":
+      return short(r.uploaded);
+    case "emulate":
+      return short(r.emulating);
+    case "console":
+      return r.console ? plural(lineCount(s(r.console)), "line") : "";
+    case "network":
+      return r.request ? short(s(r.request).split("\n")[0]) : r.requests ? plural(lineCount(s(r.requests)), "request") : "";
+    case "pdf":
+      return short(r.saved);
+    case "downloads":
+      return r.kept ? short(r.kept) : r.downloads ? plural(lineCount(s(r.downloads)), "file") : "";
+    case "storage":
+      return r.saved ? "saved" : short(s(r.storage).split("\n")[0]);
+    case "mock":
+      return short(s(r.mocks).split("\n")[0]);
+    case "audit":
+      return short(s(r.audit).split("\n")[0]);
+    case "perf":
+      return short(s(r.perf).split("\n")[0].replace(/^Web Vitals[^:]*: /, ""));
+    case "record":
+      return r.saved ? short(r.saved) : short(r.recording);
+    case "playwright":
+      return r.error ? "failed" : r.ran ? (r.passed ? "passed" : "failed") : short(r.value) || "ran";
+    case "webmcp":
+      return short(s(r.tools).split("\n")[0]);
     default:
       return "";
   }

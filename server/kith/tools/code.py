@@ -18,6 +18,7 @@ from kith.engine.code import repomap as repomap_service
 from kith.engine.code import search as search_service
 from kith.engine.run import processes as process_service
 from kith.engine.run import testing as testing_service
+from kith.tools.browser import preview_server
 from kith.tools.params import INT, LIST_STR, STR
 from kith.tools.registry import tool
 
@@ -329,9 +330,16 @@ def run_tests(path: Path, args: dict):
 )
 def start_process(path: Path, args: dict):
     try:
-        return process_service.processes.start(str(args["command"]), str(args["name"]))
+        started = process_service.processes.start(str(args["command"]), str(args["name"]))
     except process_service.ProcessError as exc:
         return {"error": str(exc)}
+    # A dev server goes in front of him: opened in the Browser tab, so the app he is editing is
+    # the app his edits report on. See `browser.preview_server`.
+    try:
+        said = preview_server(str(started.get("name") or args["name"]), started)
+    except Exception:
+        said = ""
+    return {**started, "preview": said} if said else started
 
 
 #: The longest `check_process` will sit waiting before it looks anyway.

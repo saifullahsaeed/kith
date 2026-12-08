@@ -87,7 +87,7 @@ class Mode(StrEnum):
 #: renders `undefined`: ``check_path``'s verb map below, ``ui/src/lib/backend/permissions.ts``,
 #: and ``VERB`` in ``permission-prompt.tsx``. There is no type coupling across that boundary
 #: and `strict` is off in `tsconfig.app.json`, so nothing will tell you.
-Kind = Literal["read", "write", "delete", "command", "plugin"]
+Kind = Literal["read", "write", "delete", "command", "plugin", "site"]
 
 
 #: Commands that can cost you something you cannot get back, wherever they run. Matched on
@@ -612,7 +612,7 @@ def check_path(kind: Kind, target: Path, root: Path, purpose: str = "") -> Decis
     where = "somewhere sensitive" if sensitive else "outside his workspace"
     # `plugin` cannot reach here — a program grant is not a path — but the map is total so a
     # future caller gets a sentence rather than a KeyError inside a refusal.
-    verb = {"read": "read", "write": "write to", "delete": "delete", "command": "use", "plugin": "use"}[kind]
+    verb = {"read": "read", "write": "write to", "delete": "delete", "command": "use", "plugin": "use", "site": "use"}[kind]
     return _refuse(kind, str(resolved), f"he wants to {verb} something {where}", signature, purpose)
 
 
@@ -715,6 +715,54 @@ def check_plugin(signature: str, what: str, who: str) -> Decision:
         f"he wants to use {who}, which is a program running on your machine",
         signature,
     )
+
+
+#: Hosts that are this machine: a dev server he started, an app being built. The same line every
+#: agent browser draws — Claude's desktop browser, Antigravity — between local work and the web.
+_LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0")
+
+
+def is_local_host(host: str) -> bool:
+    name = (host or "").strip().lower().split("@")[-1]
+    if name.startswith("["):
+        name = name.split("]")[0] + "]"
+    else:
+        name = name.split(":")[0]
+    return name in _LOCAL_HOSTS or name.endswith(".localhost")
+
+
+def check_site(host: str, what: str) -> Decision:
+    """May he script, read the private data of, or hand files to this website?
+
+    **The Browser tab holds your real logins.** Running JavaScript in a page, reading a
+    request's body, putting a file into a form, reading its cookies, saving what it downloads —
+    on a site you are signed into, each is acting as you. The 2026 baseline for an agent browser
+    that holds real logins (Claude in Chrome, Antigravity's Chrome mode, Atlas) is a per-site
+    grant: local addresses free, every other site asked once, remembered if you say so. One
+    grant per host, for all of them — asking separately for "scripts" and "data" on the same
+    site is the click-training the module docstring warns about.
+
+    Bypass skips it, as it skips everything. Auto does not: a site where you are signed in is
+    the genuinely dangerous set auto mode still asks about.
+    """
+    if mode() is Mode.BYPASS or is_local_host(host):
+        return Decision(True)
+    name = (host or "").strip().lower()
+    signature = f"site:{name}"
+    if granted(signature):
+        return Decision(True)
+    return _refuse(
+        "site",
+        what,
+        f"he wants to run scripts in, read data from, or hand files to {name} — a website where you may be signed in",
+        signature,
+    )
+
+
+def require_site(host: str, what: str) -> None:
+    decision = check_site(host, what)
+    if not decision.allowed:
+        _wait_for(decision)
 
 
 def require_plugin(signature: str, what: str, who: str) -> None:

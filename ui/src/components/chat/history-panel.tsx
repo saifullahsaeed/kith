@@ -921,6 +921,7 @@ const PERMISSION_WHAT: Record<PermissionRequest["kind"], string> = {
   delete: "Wants to delete outside his folder",
   command: "Wants to run a command",
   plugin: "Wants to use a program that is not Kith",
+  site: "Wants to script and read a website you may be signed into",
 };
 
 /** The same, as a verb to put in front of the command or path — for a request pinned on a chat. */
@@ -930,6 +931,7 @@ const PERMISSION_VERB: Record<PermissionRequest["kind"], string> = {
   delete: "Wants to delete",
   command: "Wants to run",
   plugin: "Wants to use",
+  site: "Wants to",
 };
 
 /** "Wants to run ffmpeg -i …" — the reason line for a permission, wherever it is shown. */

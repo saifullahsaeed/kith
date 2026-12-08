@@ -21,6 +21,30 @@ export async function registerRenderer(endpoint: RenderEndpoint): Promise<void> 
 }
 
 /**
+ * Offer the browser now, and again every time the server comes back.
+ *
+ * The server holds the offer in memory only, so a server that restarts under a running window
+ * forgets it — and nothing told it again, so every browser call, notification and folder picker
+ * after a restart said there was no window. The event stream reconnects whenever the server comes
+ * back, which makes its reconnect the moment to offer again. Registering is idempotent, so a
+ * reconnect after a mere network blip costs one small request and changes nothing.
+ */
+export async function keepRegistered(
+  endpoint: RenderEndpoint,
+  onReconnect: (listener: () => void) => () => void,
+): Promise<() => void> {
+  // Subscribed first, so a first offer that fails (a server mid-restart) is made good by the
+  // reconnect that follows instead of leaving the app without a browser until it is relaunched.
+  const stop = onReconnect(() => {
+    registerRenderer(endpoint).catch((error: unknown) => {
+      console.warn("[kith] could not offer the browser again after a reconnect:", error);
+    });
+  });
+  await registerRenderer(endpoint);
+  return stop;
+}
+
+/**
  * Withdraw the offer on the way out.
  *
  * Not tidiness: the registration outlives the port it points at, so leaving it

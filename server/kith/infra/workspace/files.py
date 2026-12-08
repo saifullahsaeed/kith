@@ -321,6 +321,44 @@ def write_file(path: str, content: str) -> str:
     return f"wrote {len(data)} bytes to {target}"
 
 
+def write_bytes(path: str, data: bytes) -> str:
+    """`write_file` for bytes — a PDF the browser printed, a picture — through the same gate,
+    checkpoint and ledger, so a binary file he makes is as visible and as undoable as a text one."""
+    if len(data) > _MAX_WRITE:
+        raise WorkspaceError(f"content too large ({len(data)} bytes; max {_MAX_WRITE})")
+    target = Path(resolve(path))
+    permissions.require_path("write", target, root())
+    _checkpoint_before_change("write_file")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    except OSError as exc:
+        raise WorkspaceError(f"cannot write {path}: {exc}") from None
+    _wrote()
+    return str(target)
+
+
+def copy_in(source: str, path: str) -> str:
+    """Copy a file from outside his folder — a download waiting in the app's data — to `path` in it,
+    through the same gate, checkpoint and ledger as a write. Copied, not read and rewritten, so a
+    download of any size arrives whole."""
+    origin = Path(source)
+    if not origin.is_file():
+        raise WorkspaceError(f"{source} is not there any more")
+    target = Path(resolve(path))
+    if target.is_dir() or str(path).endswith("/"):
+        target = target / origin.name.split("-", 1)[-1]
+    permissions.require_path("write", target, root())
+    _checkpoint_before_change("write_file")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(origin, target)
+    except OSError as exc:
+        raise WorkspaceError(f"cannot write {path}: {exc}") from None
+    _wrote()
+    return str(target)
+
+
 def _indent_of(line: str) -> str:
     return line[: len(line) - len(line.lstrip())]
 

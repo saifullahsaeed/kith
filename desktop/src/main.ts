@@ -35,8 +35,8 @@ import {
   installApplicationMenu,
   lockDownPermissions,
 } from "./hardening";
-import { startEvents, stopEvents } from "./server/events";
-import { registerRenderer, unregisterRenderer } from "./render/renderer-registration";
+import { onStreamOpen, startEvents, stopEvents } from "./server/events";
+import { keepRegistered, unregisterRenderer } from "./render/renderer-registration";
 import { startRenderService } from "./render/render-service";
 import { createTray, destroyTray } from "./window/tray";
 import { ensureServer, stopServer } from "./server/server-process";
@@ -116,7 +116,7 @@ async function start(): Promise<void> {
     // Before the render service, which serves `/browse` against these views: the handler has
     // to be able to answer the first call rather than the second.
     installWebViewChannel();
-    await registerRenderer(await startRenderService());
+    await keepRegistered(await startRenderService(), onStreamOpen);
   } catch (error) {
     console.warn("[kith] render service unavailable, sandbox will render instead:", error);
   }

@@ -148,6 +148,210 @@ const CASES: Record<string, string> = {
     await views.navigate({ owner: "c" }, page("/red"));
     const shot = await views.shot({ owner: "c" });
     return { width: shot.width, height: shot.height, png: shot.png.length };`,
+  trustedInput: `
+    const at = { owner: "ti" };
+    await views.navigate(at, page("/trusted"));
+    await wait(300);
+    const clicked = await views.click(at, { text: "Press me" });
+    await views.click(at, { text: "Press me", count: 2 });
+    await views.click(at, { text: "Press me", button: "right" });
+    const hovered = await views.hover(at, { text: "Hover me" });
+    const menu = await views.evaluate(at, "getComputedStyle(document.getElementById('menu')).display");
+    await views.click(at, { selector: "#k" });
+    const keyed = await views.press(at, "Control+Shift+K");
+    const tabbed = await views.press(at, "Tab");
+    await views.type(at, "abc", "Search", "", true);
+    const inputs = await views.evaluate(at, "window.inputs");
+    const events = await views.evaluate(at, "events");
+    return { clicked: clicked.clicked, hovered: hovered.hovered, menu: menu.value, keyed: keyed.did, tabbed: tabbed.did, inputs: inputs.value, events: JSON.parse(events.value) };`,
+  aDialogIsSaidAndAnswered: `
+    const at = { owner: "dl" };
+    await views.navigate(at, page("/trusted"));
+    await views.click(at, { text: "Delete" });
+    const first = views.takeDialogs(at);
+    const r1 = await views.evaluate(at, "window.answer");
+    const armed = await views.answerDialog(at, true);
+    await views.click(at, { text: "Delete" });
+    const second = views.takeDialogs(at);
+    const r2 = await views.evaluate(at, "window.answer");
+    await views.answerDialog(at, true, "Bob");
+    await views.click(at, { text: "Name me" });
+    const third = views.takeDialogs(at);
+    const r3 = await views.evaluate(at, "window.named");
+    return { first, r1: r1.value, armed: armed.answered, second, r2: r2.value, third, r3: r3.value, open: views.dialogOf(at) };`,
+  jsConsoleAndNetwork: `
+    const at = { owner: "js" };
+    await views.navigate(at, page("/trusted"));
+    await wait(500);
+    const title = await views.evaluate(at, "document.title");
+    const awaited = await views.evaluate(at, "await new Promise((r) => setTimeout(() => r(7), 50))");
+    let threw = "";
+    try { await views.evaluate(at, "nope.nothing"); } catch (problem) { threw = problem.message; }
+    const list = await views.elementsFor(at, true, "T");
+    const ref = list.elements.split("\\n").find((line) => line.includes('"Press me"')).split(" ")[0];
+    const viaRef = await views.evaluate(at, "(el) => el.id", ref);
+    const logged = views.consoleOf(at, { all: true });
+    const net = views.networkOf(at, {});
+    const line = net.requests.split("\\n").find((one) => one.includes("/api/data"));
+    const detail = line ? await views.requestOf(at, line.split(" ")[0]) : { request: "" };
+    return { title: title.value, awaited: awaited.value, threw, viaRef: viaRef.value, logged: logged.console, net: net.requests, detail: detail.request };`,
+  emulateUploadDragWhole: `
+    const at = { owner: "em" };
+    await views.navigate(at, page("/trusted"));
+    const style = "getComputedStyle(document.getElementById('scheme'), '::after').content";
+    // Light first: the machine running this may itself be in dark mode.
+    await views.emulate(at, { color_scheme: "light" });
+    const before = await views.evaluate(at, style);
+    const em = await views.emulate(at, { color_scheme: "dark" });
+    const dark = await views.evaluate(at, style);
+    const file = userData + "/hello.txt";
+    fs.writeFileSync(file, "hi");
+    const viaButton = await views.upload(at, { text: "Attach" }, [file]);
+    // A second file: setting the same file again changes nothing, so the page hears nothing.
+    const second = userData + "/second.txt";
+    fs.writeFileSync(second, "again");
+    const direct = await views.upload(at, {}, [second]);
+    const dragged = await views.drag(at, { text: "Drag source" }, { text: "Drop here" });
+    const events = await views.evaluate(at, "events");
+    await views.navigate(at, page("/tall"));
+    const whole = await views.lookWhole(at);
+    const printed = await views.pdf(at);
+    const picture = whole.pictures[0];
+    return { before: before.value, em: em.emulating, dark: dark.value, viaButton: viaButton.uploaded, direct: direct.uploaded, dragged: dragged.dragged, events: JSON.parse(events.value), whole: [picture.width, picture.height, picture.png.length], pdf: printed.bytes };`,
+  aScaledPageIsClickedWhereItIsDrawn: `
+    window.setOpacity(0);
+    window.showInactive();
+    const at = { owner: "sc" };
+    await views.navigate(at, page("/trusted"));
+    views.place(at, { x: 0, y: 0, width: 500, height: 400 });
+    await views.resize(at, { preset: "desktop" });
+    await wait(300);
+    const clicked = await views.click(at, { text: "Press me" });
+    const events = await views.evaluate(at, "events");
+    views.hide(at);
+    window.hide();
+    return { clicked: clicked.clicked, events: JSON.parse(events.value) };`,
+  anUnsavedGuardDoesNotStrandHim: `
+    const at = { owner: "ul" };
+    await views.navigate(at, page("/editor"));
+    await views.click(at, { selector: "textarea" });
+    await views.type(at, "half a thought", "Draft");
+    await views.navigate(at, page("/two"));
+    await wait(300);
+    return { url: views.status(at).url, said: views.problems(at) };`,
+  pageToolsAreListedAndCalled: `
+    const at = { owner: "mcp" };
+    await views.navigate(at, page("/tools"));
+    const listed = (await views.webmcp(at)).tools;
+    const called = (await views.webmcp(at, "add_to_cart", { item: "tea" })).tools;
+    const total = (await views.webmcp(at, "cart_total")).tools;
+    const cart = (await views.read(at)).text;
+    let missing = "";
+    try { await views.webmcp(at, "nope"); } catch (problem) { missing = problem.message; }
+    return { listed, called, total, cart, missing };`,
+  aRecordingKeepsFrames: `
+    const at = { owner: "rc" };
+    await views.navigate(at, page("/toggle"));
+    await views.record(at, "start");
+    await views.click(at, { text: "Toggle" });
+    await views.recordFrame(at, 'click "Toggle"');
+    const done = await views.record(at, "stop");
+    const files = fs.readdirSync(done.dir).sort();
+    const first = nativeImage.createFromPath(done.dir + "/" + files[0]).getSize();
+    const caption = await views.evaluate(at, "!!document.getElementById('__kith-caption')");
+    return { frames: done.frames, files, width: first.width, caption: caption.value };`,
+  aPageIsTimed: `
+    const at = { owner: "pf" };
+    await views.navigate(at, page("/busy"));
+    return (await views.perf(at)).perf;`,
+  anAccessibilityAudit: `
+    const at = { owner: "ax" };
+    await views.navigate(at, page("/a11y"));
+    return (await views.audit(at)).audit;`,
+  aLookCanCarryItsRefs: `
+    const at = { owner: "lb" };
+    await views.navigate(at, page("/many"));
+    const plain = (await views.lookAt(at, { turn: "L" })).pictures[0];
+    const marked = (await views.lookAt(at, { labels: true, turn: "L" })).pictures[0];
+    const leftover = await views.evaluate(at, "!!document.getElementById('__kith-labels')");
+    const a = nativeImage.createFromBuffer(Buffer.from(plain.png, "base64")).toBitmap();
+    const b = nativeImage.createFromBuffer(Buffer.from(marked.png, "base64")).toBitmap();
+    let differ = 0;
+    for (let i = 0; i < Math.min(a.length, b.length); i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) differ += 1;
+    return { note: marked.note, differ, leftover: leftover.value };`,
+  answersAreMocked: `
+    const at = { owner: "mk" };
+    await views.navigate(at, page("/orders"));
+    await wait(300);
+    const real = (await views.read(at)).text;
+    await views.mockOf(at, { url: "/api/orders-list", status: 500, text: '{"error":"down"}' });
+    await views.reload(at);
+    await wait(400);
+    const broken = (await views.read(at)).text;
+    await views.mockOf(at, { action: "clear" });
+    await views.mockOf(at, { url: "/api/orders-list", status: 0 });
+    await views.reload(at);
+    await wait(400);
+    const failed = (await views.read(at)).text;
+    const listed = (await views.mockOf(at, { action: "list" })).mocks;
+    await views.mockOf(at, { action: "clear" });
+    await views.reload(at);
+    await wait(400);
+    const back = (await views.read(at)).text;
+    return { real, broken, failed, listed, back };`,
+  placeLanguageAndTime: `
+    const at = { owner: "geo" };
+    await views.navigate(at, page("/two"));
+    const said = await views.emulate(at, { geolocation: "35.6762,139.6503", locale: "ja-JP", timezone: "Asia/Tokyo" });
+    const where = await views.evaluate(at, "await new Promise((ok) => navigator.geolocation.getCurrentPosition((p) => ok([p.coords.latitude, p.coords.longitude]), (e) => ok('error ' + e.message)))");
+    const zone = await views.evaluate(at, "Intl.DateTimeFormat().resolvedOptions().timeZone");
+    const lang = await views.evaluate(at, "new Intl.NumberFormat().resolvedOptions().locale");
+    await views.emulate(at, { reset: true });
+    const after = await views.evaluate(at, "await new Promise((ok) => navigator.geolocation.getCurrentPosition(() => ok('allowed'), (e) => ok('refused')))");
+    return { said: said.emulating, where: where.value, zone: zone.value, lang: lang.value, after: after.value };`,
+  storageIsReadSavedClearedAndRestored: `
+    const at = { owner: "st" };
+    await views.navigate(at, page("/login"));
+    await views.storageOf(at, { action: "set", name: "theme", text: "dark" });
+    await views.storageOf(at, { action: "set", name: "authToken", text: "s3cret" });
+    const listed = (await views.storageOf(at, { action: "list" })).storage;
+    const saved = await views.storageOf(at, { action: "save" });
+    await views.storageOf(at, { action: "clear" });
+    await views.navigate(at, page("/whoami"));
+    const cleared = (await views.read(at)).text;
+    await views.storageOf(at, { action: "load", state: saved.state });
+    await views.navigate(at, page("/whoami"));
+    const restored = (await views.read(at)).text;
+    const theme = await views.evaluate(at, "localStorage.getItem('theme')");
+    return { listed, state: JSON.parse(saved.state), cleared, restored, theme: theme.value };`,
+  downloadsAreHeldAndInstallersRefused: `
+    const at = { owner: "dn" };
+    await views.navigate(at, page("/files"));
+    await views.click(at, { text: "Report" });
+    await wait(800);
+    const fresh = views.newDownloads(at);
+    const listed = views.downloadsOf(at);
+    const held = views.downloadsOf(at, "d1").download;
+    const body = fs.readFileSync(held.path, "utf8");
+    await views.click(at, { text: "Installer" });
+    await wait(800);
+    const refused = views.status(at).failure;
+    return { fresh, listed: listed.downloads, name: held.name, state: held.state, body, refused, again: views.newDownloads(at) };`,
+  aClosedWindowsPaneCanBePictured: `
+    // The pane is showing the tab, then the window is closed (hidden) and the page moves on:
+    // the state most failed pictures were taken in, overnight with the window shut.
+    window.setOpacity(0);
+    window.showInactive();
+    await views.navigate({ owner: "w" }, page("/red"));
+    views.place({ owner: "w" }, { x: 0, y: 0, width: 400, height: 300 });
+    await wait(400);
+    window.hide();
+    await wait(400);
+    await views.navigate({ owner: "w" }, page("/two"));
+    let shot = null;
+    let error = "";
+    try { shot = await views.shot({ owner: "w" }); } catch (problem) { error = problem.message; }
+    return { error, png: shot ? shot.png.length : 0 };`,
   aPaneKeepsAPictureOfItsPage: `
     // On screen for real — shown, but invisible — so the pane's surface has something to copy.
     window.setOpacity(0);
@@ -287,6 +491,7 @@ describe.skipIf(!electron || !existsSync(electron))("the browser's tabs, in real
     // module sits — the harness answers for it, but the path has to resolve.
     for (const [from, to] of [
       ["web/web-views.ts", "web/web-views.js"],
+      ["web/cdp.ts", "web/cdp.js"],
       ["web/page-scripts.ts", "web/page-scripts.js"],
       ["web/sign-ins.ts", "web/sign-ins.js"],
       ["web/source-maps.ts", "web/source-maps.js"],
@@ -307,10 +512,10 @@ describe.skipIf(!electron || !existsSync(electron))("the browser's tabs, in real
     execFileSync(
       electron,
       [join(root, "scripts/views-harness.js"), join(scratch, "job.json"), join(scratch, "results.json")],
-      { env, timeout: 120_000, stdio: "ignore" },
+      { env, timeout: 240_000, stdio: "ignore" },
     );
     results = JSON.parse(readFileSync(join(scratch, "results.json"), "utf8")) as Record<string, unknown>;
-  }, 150_000);
+  }, 270_000);
 
   afterAll(() => {
     if (scratch) rmSync(scratch, { recursive: true, force: true });
@@ -462,6 +667,175 @@ describe.skipIf(!electron || !existsSync(electron))("the browser's tabs, in real
        screen. It is lent to an invisible stage for the capture instead. */
     const got = result<{ width: number; height: number; png: number }>("aHiddenTabCanBePictured");
     expect(got.width).toBeGreaterThan(0);
+    expect(got.png).toBeGreaterThan(100);
+  });
+
+  describe("driven through the DevTools protocol", () => {
+    it("clicks, double-clicks, right-clicks, hovers and presses keys as trusted input", () => {
+      const got = result<{ clicked: string; hovered: string; menu: string; keyed: string; tabbed: string; inputs: string; events: string[] }>("trustedInput");
+      expect(got.clicked).toBe("Press me");
+      expect(got.events).toContain("click:true:1");
+      expect(got.events).toContain("dbl");
+      expect(got.events).toContain("ctx");
+      expect(got.events).toContain("enter:true");
+      // A real hover applies :hover — a dispatched mouseover never did.
+      expect(got.menu).toBe('"block"');
+      expect(got.events).toContain("key:K:true:true:true");
+      expect(got.keyed).toBe("Control+Shift+K reached the page on Keys; nothing it shows in a field, focus, address or scroll changed (a page drawing on a canvas may still have reacted — `look` to see)");
+      // A real Tab moves focus by itself; the answer says where it went.
+      expect(got.tabbed).toContain("moved focus to Search");
+      // `slowly`: one input event a key.
+      expect(got.inputs).toBe("3");
+    });
+
+    it("answers a dialog it caused in the page, Cancel unless an answer was armed, and says so", () => {
+      /* Not with Page.handleJavaScriptDialog: Electron puts a native box on screen for every page
+         dialog, even a hidden tab's, and answering over the protocol left that box up, orphaned. */
+      const got = result<{ first: string[]; r1: string; armed: string; second: string[]; r2: string; third: string[]; r3: string; open: unknown }>("aDialogIsSaidAndAnswered");
+      expect(got.first).toEqual(['the page asked confirm("Delete it?"), answered Cancel — to answer OK, call dialog(accept: true) before the act that opens it']);
+      expect(got.r1).toBe("false");
+      expect(got.armed).toBe("the next dialog the page opens will be answered OK");
+      expect(got.second).toEqual(['the page asked confirm("Delete it?"), answered OK as you armed it']);
+      expect(got.r2).toBe("true");
+      expect(got.third).toEqual(['the page asked prompt("Your name?"), answered OK with "Bob" as you armed it']);
+      expect(got.r3).toBe('"Bob"');
+      expect(got.open).toBeNull();
+    });
+
+    it("runs JavaScript in the page, with await and with an element by ref, and reads the console and network", () => {
+      const got = result<{ title: string; awaited: string; threw: string; viaRef: string; logged: string; net: string; detail: string }>("jsConsoleAndNetwork");
+      expect(got.title).toBe('"Trusted"');
+      expect(got.awaited).toBe("7");
+      expect(got.threw).toContain("nope is not defined");
+      expect(got.viaRef).toBe('"b"');
+      expect(got.logged).toContain("[log] page ready 42");
+      expect(got.net).toMatch(/r\d+ GET 200 fetch .*\/api\/data/);
+      expect(got.detail).toContain('{"n": 5}');
+    });
+
+    it("emulates dark mode, uploads through a button or a hidden input, drags natively, and pictures and prints a whole page", () => {
+      const got = result<{ before: string; em: string; dark: string; viaButton: string; direct: string; dragged: string; events: string[]; whole: number[]; pdf: number }>("emulateUploadDragWhole");
+      expect(got.before).toBe('"\\"light\\""');
+      expect(got.em).toBe("dark color scheme");
+      expect(got.dark).toBe('"\\"dark\\""');
+      expect(got.viaButton).toBe("hello.txt into Attach");
+      expect(got.direct).toBe("second.txt into the file input");
+      expect(got.events).toContain("file:hello.txt");
+      expect(got.events).toContain("file:second.txt");
+      expect(got.events).toContain("drop:moved");
+      expect(got.whole[1]).toBeGreaterThanOrEqual(3000);
+      expect(got.whole[2]).toBeGreaterThan(1000);
+      expect(got.pdf).toBeGreaterThan(1000);
+    });
+
+    it("clicks a page laid out wider than its pane where the page says the thing is", () => {
+      const got = result<{ clicked: string; events: string[] }>("aScaledPageIsClickedWhereItIsDrawn");
+      expect(got.clicked).toBe("Press me");
+      expect(got.events).toContain("click:true:1");
+    });
+  });
+
+  it("leaves a page that guards unsaved changes when Kith navigates, and says the page asked", () => {
+    /* Real input arms beforeunload, and Electron cancels the navigation silently by default — an
+       \`open\` away from an editor he had typed in went nowhere and said nothing. */
+    const got = result<{ url: string; said: string[] }>("anUnsavedGuardDoesNotStrandHim");
+    expect(got.url).toMatch(/\/two$/);
+    expect(got.said).toContain("the page warned about unsaved changes when it was left; it was left anyway");
+  });
+
+  it("lists the WebMCP tools a page registers, the current way and the old, and calls them", () => {
+    const got = result<{ listed: string; called: string; total: string; cart: string; missing: string }>("pageToolsAreListedAndCalled");
+    expect(got.listed).toContain("add_to_cart — Add an item to the cart");
+    expect(got.listed).toContain('input: {"type":"object","properties":{"item":{"type":"string"}},"required":["item"]}');
+    expect(got.listed).toContain("cart_total — The total");
+    expect(got.listed).not.toContain("old_tool");
+    expect(got.called).toBe("add_to_cart answered:\nadded tea");
+    expect(got.total).toBe("cart_total answered:\n42");
+    expect(got.cart).toContain("1 items: tea");
+    expect(got.missing).toContain("the page offers no tool called nope");
+  });
+
+  it("records a frame after each act, captioned, and leaves no caption on the page", () => {
+    const got = result<{ frames: number; files: string[]; width: number; caption: string }>("aRecordingKeepsFrames");
+    expect(got.frames).toBe(3);
+    expect(got.files).toEqual(["frame-0001.png", "frame-0002.png", "frame-0003.png"]);
+    expect(got.width).toBeGreaterThan(100);
+    expect(got.caption).toBe("false");
+  });
+
+  it("times a fresh load: Web Vitals with what the LCP was, long tasks, and what it cost", () => {
+    const got = result<string>("aPageIsTimed");
+    expect(got).toMatch(/^Web Vitals: LCP \d+ms (good|needs work|poor) \(h1#hero "Big hello"\)/);
+    expect(got).toMatch(/TBT \d+ms/);
+    expect(got).toMatch(/main thread: [1-9]\d* long tasks?, longest 1\d\dms/);
+    expect(got).toMatch(/memory: JS heap [\d.]+(kB|MB), \d+ DOM elements/);
+  });
+
+  it("audits a page's accessibility, naming each problem and the element by its ref", () => {
+    const got = result<string>("anAccessibilityAudit");
+    for (const rule of ["[lang]", "[title]", "[landmark]", "[headings]", "[duplicate-id]", "[image-alt]", "[name]", "[label]", "[contrast]", "[target-size]"]) {
+      expect(got, rule).toContain(rule);
+    }
+    expect(got).toMatch(/\[contrast\] p "Faint text": 1\.\d+:1, needs 4\.5:1/);
+    expect(got).toMatch(/\[label\] e\d+ input "Search": a field labelled only by its placeholder/);
+    expect(got).toMatch(/\[target-size\] e\d+ button "‹": 16×16px and crowded/);
+    expect(got).not.toContain("Fine button");
+  });
+
+  it("draws each element's ref on a look when asked, and leaves nothing behind on the page", () => {
+    const got = result<{ note: string; differ: number; leftover: string }>("aLookCanCarryItsRefs");
+    expect(got.note).toMatch(/^1[01] elements marked with their refs$/);
+    expect(got.differ).toBeGreaterThan(500);
+    expect(got.leftover).toBe("false");
+  });
+
+  it("fakes an API's answer — an error, a failure — and gives the real one back when cleared", () => {
+    const got = result<{ real: string; broken: string; failed: string; listed: string; back: string }>("answersAreMocked");
+    expect(got.real).toContain("orders: 3");
+    expect(got.broken).toContain("error 500");
+    expect(got.failed).toContain("network failed");
+    expect(got.listed).toMatch(/^m\d+ \*\/api\/orders-list\* → fails — hit 1×$/);
+    expect(got.back).toContain("orders: 3");
+  });
+
+  it("tells a page it is somewhere else, in another language and time zone, and lets the location go again", () => {
+    const got = result<{ said: string; where: string; zone: string; lang: string; after: string }>("placeLanguageAndTime");
+    expect(got.said).toBe("located at 35.6762,139.6503, language ja-JP, time zone Asia/Tokyo");
+    expect(JSON.parse(got.where)).toEqual([35.6762, 139.6503]);
+    expect(got.zone).toBe('"Asia/Tokyo"');
+    expect(got.lang).toBe('"ja-JP"');
+    expect(got.after).toBe('"refused"');
+  });
+
+  it("reads, saves, clears and restores a site's cookies and storage, hiding values that look like logins", () => {
+    const got = result<{ listed: string; state: { cookies: { name: string; value: string }[]; origins: { localStorage: { name: string }[] }[] }; cleared: string; restored: string; theme: string }>("storageIsReadSavedClearedAndRestored");
+    expect(got.listed).toContain("session = [hidden, 3 chars]");
+    expect(got.listed).toContain('theme = "dark"');
+    expect(got.listed).toContain("authToken = [hidden, 6 chars]");
+    expect(got.state.cookies.map((one) => [one.name, one.value])).toContainEqual(["session", "abc"]);
+    expect(got.state.origins[0]?.localStorage.map((one) => one.name)).toEqual(expect.arrayContaining(["theme", "authToken"]));
+    expect(got.cleared).toContain("nobody");
+    expect(got.restored).toContain("session=abc");
+    expect(got.theme).toBe('"dark"');
+  });
+
+  it("holds a file Kith downloads until he keeps it, says so once, and refuses installers", () => {
+    const got = result<{ fresh: string[]; listed: string; name: string; state: string; body: string; refused: string; again: string[] }>("downloadsAreHeldAndInstallersRefused");
+    expect(got.fresh).toHaveLength(1);
+    expect(got.fresh[0]).toMatch(/^d1 report\.csv \d+B from 127\.0\.0\.1:\d+\/report\.csv$/);
+    expect(got.name).toBe("report.csv");
+    expect(got.state).toBe("done");
+    expect(got.body).toBe("name,total\nA,1\n");
+    expect(got.refused).toContain("setup.dmg is a program or an installer");
+    expect(got.again).toEqual([]);
+  });
+
+  it("takes a picture of a pane's tab while the window is closed and the page has moved on", () => {
+    /* Closing the window hides it and leaves the pane's rectangle set, so the tab counted as on
+       screen and was copied directly — and a view that navigated in a hidden window has no
+       surface: UnknownVizError, 61 of 65 failed looks. It goes to the stage like any hidden tab. */
+    const got = result<{ error: string; png: number }>("aClosedWindowsPaneCanBePictured");
+    expect(got.error).toBe("");
     expect(got.png).toBeGreaterThan(100);
   });
 

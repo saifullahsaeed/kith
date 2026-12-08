@@ -11,6 +11,7 @@ const VERB: Record<PermissionRequest["kind"], string> = {
   delete: "delete",
   command: "run",
   plugin: "use",
+  site: "script and read",
 };
 
 /** What the thing being asked about *is*, which used to be a single hardcoded phrase.
@@ -25,6 +26,7 @@ const SUBJECT: Record<PermissionRequest["kind"], string> = {
   delete: "something outside his folder",
   command: "a command",
   plugin: "a program on your machine that is not Kith",
+  site: "a website in the Browser tab, where you may be signed in",
 };
 
 /**

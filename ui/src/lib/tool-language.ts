@@ -257,6 +257,23 @@ const BROWSER_VERB: Record<string, { verb: string; of?: string }> = {
   switch: { verb: "switched to tab", of: "tab" },
   close: { verb: "closed a tab" },
   script: { verb: "drove the browser through a script" },
+  hover: { verb: "pointed at", of: "text" },
+  drag: { verb: "dragged", of: "text" },
+  js: { verb: "ran JavaScript in the page" },
+  dialog: { verb: "answered the page's dialog" },
+  upload: { verb: "uploaded", of: "files" },
+  emulate: { verb: "changed how the page sees this machine" },
+  console: { verb: "read the page's console" },
+  network: { verb: "looked at the page's requests" },
+  pdf: { verb: "printed the page to", of: "path" },
+  downloads: { verb: "looked at the downloads" },
+  storage: { verb: "worked with the site's storage" },
+  mock: { verb: "faked the answers to", of: "url" },
+  audit: { verb: "checked the page's accessibility" },
+  perf: { verb: "timed the page" },
+  record: { verb: "recorded the browser" },
+  playwright: { verb: "ran Playwright" },
+  webmcp: { verb: "used the page's own tools" },
 };
 
 const PLUGIN_VERB: Record<string, Record<string, { verb: string; of?: string }>> = {

@@ -48,6 +48,7 @@ from .checkpoints import restore_to_sha
 from .files import _IMAGE_SUFFIXES as _IMAGE_SUFFIXES
 from .files import (
     check_code,
+    copy_in,
     edit_file,
     edit_files,
     glob,
@@ -63,6 +64,7 @@ from .files import (
     read_raw,
     remove,
     trash_path,
+    write_bytes,
     write_file,
 )
 from .git import commit_all, diff, ensure_repo, fetch, has_git, log, pull, push, standing
@@ -129,5 +131,7 @@ __all__ = [
     "standing",
     "status",
     "trash_path",
+    "copy_in",
+    "write_bytes",
     "write_file",
 ]

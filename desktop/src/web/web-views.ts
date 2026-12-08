@@ -44,27 +44,36 @@
  */
 
 import { randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 
-import { BrowserWindow, WebContentsView, session } from "electron";
+import { BrowserWindow, WebContentsView, app, dialog, session } from "electron";
 
 import { BROWSER_PARTITION, KITH_PORTS } from "../config";
+
+import { cdpFor, keyDef, macCommand, parseKey, type Cdp, type DialogAnswered, type DialogOpen, type KeyDef } from "./cdp";
 
 import { getMainWindow } from "../window/window";
 
 import {
   KEYS,
+  a11yAudit,
   boxOf,
   chooseOption,
   dispatchClick,
   elements,
   focusField,
+  keyState,
+  labelRefs,
   locate,
   pageText,
   picker,
+  pointLabel,
   pressKey,
   scrollPage,
   seen,
   typed,
+  unlabelRefs,
   type Elements,
   type FieldBy,
   type Focused,
@@ -230,7 +239,12 @@ export type Step =
   | { kind: "fill"; by: FieldBy; key: string; text: string; secret?: boolean; page?: string }
   | { kind: "select"; by: FieldBy; key: string; option: string }
   | { kind: "press"; key: string }
-  | { kind: "wait"; text: string; selector: string; url: string; gone: boolean };
+  | { kind: "wait"; text: string; selector: string; url: string; gone: boolean }
+  | { kind: "hover"; role: string; name: string; selector: string }
+  | { kind: "drag"; from: string; to: string; fromSelector: string; toSelector: string }
+  | { kind: "dialog"; accept: boolean; text?: string }
+  | { kind: "upload"; files: string[]; into: string }
+  | { kind: "js"; code: string };
 
 /** The named sizes `resize` accepts, and the reason they are named rather than invented: the
  *  model should not have to remember what a phone's width is, and a closed list is the
@@ -387,6 +401,10 @@ interface Held {
   /** When a navigation last turned out to be a file download, which this browser refuses. Lets
    *  `navigate` tell "that address is a download" from a navigation something else cut short. */
   downloaded: number;
+  /** Files this tab downloaded for Kith, waiting in the holding folder. */
+  downloads: Download[];
+  /** A recording in progress: the folder its frames go to, and how many there are. */
+  recording: { dir: string; frames: number } | null;
   /** The latest picture of this tab on screen — what its pane shows while the view is out of the
    *  way. Kept after the tab leaves the screen: it is the picture to show when it comes back. */
   frame: Frame | null;
@@ -525,6 +543,8 @@ export function place(at: Target, rect: Rect): ViewStatus {
   applyBounds(one, fitted(rounded, one.viewport));
   showNow(one);
   keepWarm(one);
+  watchWindow();
+  syncShown(one);
   return statusOf(one);
 }
 
@@ -757,8 +777,11 @@ export function viewportNamed(raw: string): { width: number; height: number } {
 export function hide(at: Target): void {
   const browser = browsers.get(at.owner);
   if (!browser) return;
-  for (const one of browser.tabs) rest(one);
   browser.rect = null;
+  for (const one of browser.tabs) {
+    rest(one);
+    syncShown(one);
+  }
 }
 
 /**
@@ -977,6 +1000,7 @@ function bringForward(browser: Browser, one: Held): void {
   } else {
     rest(one);
   }
+  for (const other of browser.tabs) syncShown(other);
 }
 
 /** Open a tab — blank, or at an address. The `+` in the strip, and `open` with `new_tab`. */
@@ -1268,6 +1292,10 @@ export function partitionOf(at: Target): string {
 /** Load an address into one tab and record how it went. Resolves when the load has answered —
  *  arrived, failed, or run out of time — and says nothing about settling, which is the caller's. */
 async function loadInto(one: Held, target: string): Promise<void> {
+  const contents = one.contents.webContents;
+  await cdpFor(contents).whenReady(3_000);
+  // The blank page a tab starts on (see `makeTab`) is not somewhere `back` should go.
+  const first = contents.getURL() === "about:blank" || !contents.getURL();
   const started = Date.now();
   one.failure = "";
   announce(one);
@@ -1275,7 +1303,14 @@ async function loadInto(one: Held, target: string): Promise<void> {
     await load(one, target);
   } catch (error) {
     if (!aborted(error)) one.failure = (error as Error).message;
-    else if (one.downloaded >= started) one.failure = downloadRefused(target);
+    else if (one.downloaded >= started && !one.downloads.length) one.failure = downloadRefused(target);
+  }
+  if (first && !contents.isDestroyed() && contents.getURL() !== "about:blank") {
+    try {
+      contents.navigationHistory.clear();
+    } catch {
+      /* an older Electron: one extra step back, to a blank page */
+    }
   }
   announce(one);
 }
@@ -1337,68 +1372,181 @@ export async function read(at: Target): Promise<{ text: string } & ViewStatus> {
  * framework listen for bubbling events, which these are — but something gated specifically on a
  * user gesture may refuse.
  */
+/** Where an act is aimed: a ref, the words on it, a selector, or a point. */
+export interface Where {
+  text?: string | undefined;
+  selector?: string | undefined;
+  ref?: string | undefined;
+  x?: number | undefined;
+  y?: number | undefined;
+}
+
+type Aimed =
+  | { point: { x: number; y: number }; described: string; covered: string; role: string }
+  | { options: string[] };
+
+/** Find what an act is aimed at and scroll it into view, the way a person scrolls before they
+ *  click — or say, in a sentence the model can act on, why it cannot be reached. */
+async function aim(one: Held, where: Where, anything = false): Promise<Aimed> {
+  if (typeof where.x === "number" && typeof where.y === "number") {
+    return { point: { x: where.x, y: where.y }, described: `${where.x},${where.y}`, covered: "", role: "" };
+  }
+  const found = (await one.contents.webContents.executeJavaScript(
+    locate(where.selector ?? "", where.text ?? "", where.ref ?? "", anything),
+    false,
+  )) as Located;
+  if ("stale" in found) throw await staleRef(one, found);
+  if ("options" in found) return { options: found.options };
+  if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
+  if ("unreachable" in found) {
+    throw new Error(
+      `"${found.unreachable}" is on the page but could not be brought into view to reach — it may be inside a panel that is closed or clipped.`,
+    );
+  }
+  return { point: { x: found.x, y: found.y }, described: found.label, covered: found.covered, role: found.role };
+}
+
+/** Nothing matched what an act was aimed at: say what was asked for and what is there. */
+function notFound(where: Where, options: string[]): Error {
+  const asked = where.text ? `"${where.text}"` : where.selector || where.ref || "that";
+  const there = options.length ? ` What can be pointed at includes: ${options.slice(0, 15).join(", ")}.` : "";
+  return new Error(`Nothing on the page is ${asked}.${there}`);
+}
+
+/** The tab's DevTools session, or null when it cannot be had — then the old in-page way is used. */
+async function liveSession(one: Held): Promise<Cdp | null> {
+  const session = cdpFor(one.contents.webContents);
+  return session.attached || (await session.start()) ? session : null;
+}
+
+async function needSession(one: Held): Promise<Cdp> {
+  const session = await liveSession(one);
+  if (!session) throw new Error("This page's DevTools session could not be opened, so that cannot be done here.");
+  if (session.dialog) throw new Error(dialogSentence(session.dialog));
+  return session;
+}
+
+/**
+ * Run input with the tab painted somewhere — on screen if it is, else lent to the stage.
+ *
+ * Trusted input reaches a hidden tab, but a tab that has navigated while hidden has no surface,
+ * and its first event then waits about four seconds before it is delivered (probed, Electron 43:
+ * `mouseMoved` 4,124ms on a hidden view after a load; 0–1ms on the same view shown). The stage
+ * is what `look` already uses to give such a tab a surface, so input borrows it the same way.
+ */
+function withSurface<T>(one: Held, work: () => Promise<T>): Promise<T> {
+  return onScreen(one) ? work() : onStage(one, work);
+}
+
+/**
+ * A point in the page's own CSS pixels, as the protocol's input wants it: in the pane's.
+ *
+ * A page laid out wider than its pane is painted at `scale`, and `Input.dispatchMouseEvent`
+ * takes the widget's coordinates — so a desktop-width page in a 500px pane took a click aimed at
+ * 44,19 at 168,72 (×3.84, exactly 1/scale). Everything the page tells us is in its own pixels.
+ */
+function widgetPoint(one: Held, point: { x: number; y: number }): { x: number; y: number } {
+  const scale = one.emulated?.scale ?? 1;
+  return scale === 1 ? point : { x: point.x * scale, y: point.y * scale };
+}
+
+const BUTTONS = { left: 1, right: 2, middle: 4 } as const;
+
+/** A real click: move, press, release — `count` times for a double click. Trusted events, so the
+ *  browser does what a person's click makes it do, user activation included. */
+async function mouseClick(
+  session: Cdp,
+  point: { x: number; y: number },
+  button: keyof typeof BUTTONS = "left",
+  count = 1,
+): Promise<"done" | "dialog"> {
+  const { x, y } = point;
+  if ((await session.input("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 })) === "dialog") return "dialog";
+  for (let n = 1; n <= count; n += 1) {
+    const at = { x, y, button, clickCount: n };
+    if ((await session.input("Input.dispatchMouseEvent", { type: "mousePressed", ...at, buttons: BUTTONS[button] })) === "dialog") return "dialog";
+    if ((await session.input("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, buttons: 0 })) === "dialog") return "dialog";
+  }
+  return "done";
+}
+
+/** What a dialog the page opened means for the model, and what to do about it. */
+export function dialogSentence(dialog: DialogOpen): string {
+  const quoted = dialog.message ? ` ("${dialog.message}")` : "";
+  return `A ${dialog.type} dialog${quoted} is open on screen for the person — they answer it in the window, and the page can do nothing else until they do.`;
+}
+
+/** The dialog open in this conversation's front tab, if any. */
+export function dialogOf(at: Target): DialogOpen | null {
+  const one = browsers.get(at.owner)?.active;
+  if (!one || one.contents.webContents.isDestroyed()) return null;
+  return cdpFor(one.contents.webContents).dialog;
+}
+
 export async function click(
   at: Target,
-  where: {
-    text?: string | undefined;
-    selector?: string | undefined;
-    ref?: string | undefined;
-    x?: number | undefined;
-    y?: number | undefined;
-  },
-): Promise<{ clicked: string; options: string[]; signed_in?: string } & ViewStatus> {
+  where: Where & { button?: "left" | "right" | "middle" | undefined; count?: number | undefined },
+): Promise<{ clicked: string; options: string[]; signed_in?: string; dialog?: string } & ViewStatus> {
   const one = required(at);
   const contents = one.contents.webContents;
-  let point: { x: number; y: number };
-  let described: string;
-  let covered = "";
-  let role = "";
-
-  if (typeof where.x === "number" && typeof where.y === "number") {
-    point = { x: where.x, y: where.y };
-    described = `${where.x},${where.y}`;
-  } else {
-    const found = (await contents.executeJavaScript(
-      locate(where.selector ?? "", where.text ?? "", where.ref ?? ""),
-      false,
-    )) as Located;
-    if ("stale" in found) throw await staleRef(one, found);
-    if ("options" in found) return { clicked: "", options: found.options, ...statusOf(one) };
-    if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
-    if ("unreachable" in found) {
-      throw new Error(
-        `"${found.unreachable}" is on the page but could not be brought into view to click — it may be inside a panel that is closed or clipped.`,
-      );
-    }
-    point = { x: found.x, y: found.y };
-    described = found.label;
-    covered = found.covered;
-    role = found.role;
-  }
+  const aimed = await aim(one, where);
+  if ("options" in aimed) return { clicked: "", options: aimed.options, ...statusOf(one) };
+  let { point, described, covered, role } = aimed;
+  const button = where.button ?? "left";
+  const count = Math.max(1, Math.min(3, Math.round(where.count ?? 1)));
 
   const since = Date.now();
-  const hit = (await contents.executeJavaScript(dispatchClick(point.x, point.y), true)) as string | null;
+  const session = await liveSession(one);
+  if (session?.dialog) throw new Error(dialogSentence(session.dialog));
+  let hit: string | null = null;
+  let outcome: "done" | "dialog" = "done";
+  if (session) {
+    outcome = await withSurface(one, async () => {
+      const moved = widgetPoint(one, point);
+      if ((await session.input("Input.dispatchMouseEvent", { type: "mouseMoved", ...moved, button: "none", buttons: 0 })) === "dialog") return "dialog";
+      /* Aimed again once the pointer is there, the way Playwright re-checks a target is still
+       * where it was: moving the mouse can move the page — leaving something that opened a menu
+       * on hover closes it, and what was below the menu jumps back up. Measured in the harness: a
+       * click aimed while a hover menu was open went in 18px below the field it was aimed at. */
+      if (typeof where.x !== "number") {
+        const again = await aim(one, where);
+        if (!("options" in again)) ({ point, described, covered, role } = again);
+      }
+      hit = (await contents.executeJavaScript(pointLabel(point.x, point.y), true)) as string | null;
+      return hit === null ? "done" : mouseClick(session, widgetPoint(one, point), button, count);
+    });
+  } else {
+    hit = (await contents.executeJavaScript(dispatchClick(point.x, point.y), true)) as string | null;
+  }
   if (hit === null) {
     throw new Error(
       `Nothing on the page is at ${point.x},${point.y}, so nothing was clicked. \`read\` the page, or click by what it says.`,
     );
   }
+  const kind = count === 2 ? "double-clicked " : count === 3 ? "triple-clicked " : button === "right" ? "right-clicked " : "";
+  const record = (openedTab: boolean) =>
+    recordStep(one, {
+      kind: "click",
+      role,
+      name: covered ? "" : described,
+      selector: where.selector ?? "",
+      point: typeof where.x === "number" ? `${where.x},${where.y}` : "",
+      openedTab,
+    });
+  if (outcome === "dialog" && session?.dialog) {
+    record(false);
+    announce(one);
+    return { clicked: `${kind}${described}`, options: [], dialog: dialogSentence(session.dialog), ...statusOf(one) };
+  }
   const opened = await settleAfterInput(one, since);
-  recordStep(one, {
-    kind: "click",
-    role,
-    name: covered ? "" : described,
-    selector: where.selector ?? "",
-    point: typeof where.x === "number" ? `${where.x},${where.y}` : "",
-    openedTab: opened !== null,
-  });
+  record(opened !== null);
   const kept = (await keepSignIn(one)) || (await signInAgain(at, one, /\b(log|sign)\s*-?\s*out\b/i.test(described)));
   announce(one);
   const clicked = covered
-    ? `${described} — but "${covered}" was on top of it and took the click`
+    ? `${kind}${described} — but "${covered}" was on top of it and took the click`
     : opened
-      ? `${described} — it opened in a new tab, ${opened.id}${opened.browser.active === opened ? ", now in front" : ", behind this one"}`
-      : described;
+      ? `${kind}${described} — it opened in a new tab, ${opened.id}${opened.browser.active === opened ? ", now in front" : ", behind this one"}`
+      : `${kind}${described}`;
   return { clicked, options: [], ...statusOf(one), ...(kept ? { signed_in: kept } : {}) };
 }
 
@@ -1420,8 +1568,11 @@ export async function type(
   text: string,
   into = "",
   ref = "",
+  slowly = false,
 ): Promise<{ into: string } & ViewStatus> {
   const one = required(at);
+  const blocking = cdpFor(one.contents.webContents).dialog;
+  if (blocking) throw new Error(dialogSentence(blocking));
   const contents = one.contents.webContents;
   const field = (await contents.executeJavaScript(focusField(into, ref), true)) as Focused;
 
@@ -1451,7 +1602,19 @@ export async function type(
     }
     recordStep(one, { kind: "select", by: field.by, key: field.key, option: chosen.chose });
   } else {
-    await contents.insertText(text);
+    // `slowly`: a key at a time, for fields that act on each keystroke — search-as-you-type,
+    // masked inputs, autocompletes — which a whole string arriving at once can skip past.
+    const session = slowly ? await liveSession(one) : null;
+    if (session) {
+      await withSurface(one, async () => {
+        for (const ch of text) {
+          const def = ch === "\n" ? keyDef("Enter") : keyDef(ch, ch !== ch.toLowerCase());
+          await keyPress(session, def ?? { key: ch, code: "", keyCode: 0, text: ch }, 0);
+        }
+      });
+    } else {
+      await contents.insertText(text);
+    }
     const result = (await contents.executeJavaScript(typed(text, field.before, !!into || !!ref), true)) as {
       landed: boolean;
     };
@@ -1465,10 +1628,91 @@ export async function type(
   return { into: field.name, ...statusOf(one) };
 }
 
-/** A key that is an instruction rather than a character. Answers with `did`, what the key
- *  actually did — see `pressKey` for why that has to be asked rather than assumed. */
-export async function press(at: Target, key: string): Promise<{ did: string; signed_in?: string } & ViewStatus> {
+/** The longest a key may be held down: a game's "drive forward for two seconds", not a stuck key. */
+const MAX_HOLD_MS = 10_000;
+
+/**
+ * Press a key — any key, with modifiers ("Control+A", "Shift+Tab", "ArrowLeft", "a", "F5"), and
+ * optionally held for `hold` ms (games read key state between keydown and keyup).
+ *
+ * Through the DevTools protocol, so it is a real key: the browser carries out its own default —
+ * Tab moves focus, Enter submits, Backspace deletes, arrows move a caret or a select — and the
+ * answer says what changed, measured either side, instead of what was done by hand. Without a
+ * session it falls back to the old dispatched key, which knows only six keys.
+ */
+export async function press(
+  at: Target,
+  key: string,
+  hold = 0,
+): Promise<{ did: string; signed_in?: string; dialog?: string } & ViewStatus> {
   const one = required(at);
+  const session = await liveSession(one);
+  if (!session) return pressDispatched(at, one, key);
+  if (session.dialog) throw new Error(dialogSentence(session.dialog));
+  const parsed = parseKey(key);
+  if ("problem" in parsed) throw new Error(`${parsed.problem}.`);
+  const contents = one.contents.webContents;
+  const before = (await contents.executeJavaScript(keyState(), true)) as KeyState;
+  const since = Date.now();
+  const outcome = await withSurface(one, () => keyPress(session, parsed.def, parsed.modifiers, hold));
+  recordStep(one, { kind: "press", key });
+  if (outcome === "dialog" && session.dialog) {
+    announce(one);
+    return { did: `${key} opened a dialog`, dialog: dialogSentence(session.dialog), ...statusOf(one) };
+  }
+  await settleAfterInput(one, since);
+  const after = (await contents.executeJavaScript(keyState(), true).catch(() => null)) as KeyState | null;
+  const kept = (await keepSignIn(one)) || (await signInAgain(at, one, false));
+  announce(one);
+  return { did: keyEffect(key, before, after, hold), ...statusOf(one), ...(kept ? { signed_in: kept } : {}) };
+}
+
+interface KeyState {
+  focus: string;
+  value: string;
+  caret: number;
+  url: string;
+  scroll: number;
+  checked: boolean | null;
+  selected: string | null;
+}
+
+/** Down, held if asked (with the auto-repeats a held key makes), and up. */
+async function keyPress(session: Cdp, def: KeyDef, modifiers: number, hold = 0): Promise<"done" | "dialog"> {
+  // Control and Meta chords type nothing; everything else types its character.
+  const text = modifiers & (2 | 4) ? undefined : def.text;
+  const commands = macCommand(def, modifiers);
+  const shape = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, modifiers };
+  const down = { ...shape, type: text ? "keyDown" : "rawKeyDown", ...(text ? { text, unmodifiedText: text } : {}), ...(commands.length ? { commands } : {}) };
+  if ((await session.input("Input.dispatchKeyEvent", down)) === "dialog") return "dialog";
+  const until = Date.now() + Math.max(0, Math.min(MAX_HOLD_MS, hold));
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    if ((await session.input("Input.dispatchKeyEvent", { ...down, autoRepeat: true })) === "dialog") return "dialog";
+  }
+  return session.input("Input.dispatchKeyEvent", { ...shape, type: "keyUp" });
+}
+
+/** What a key did, from the page either side of it. */
+function keyEffect(key: string, before: KeyState, after: KeyState | null, hold: number): string {
+  const held = hold > 0 ? ` (held ${(Math.min(hold, MAX_HOLD_MS) / 1000).toFixed(1)}s)` : "";
+  if (!after) return `${key}${held} was pressed and the page went on to something new`;
+  if (after.url !== before.url) return `${key}${held} went to ${after.url}`;
+  const said: string[] = [];
+  if (after.focus !== before.focus) said.push(after.focus ? `moved focus to ${after.focus}` : `took focus off ${before.focus}`);
+  else if (after.selected !== null && after.selected !== before.selected) said.push(`chose ${after.selected}`);
+  else if (after.checked !== null && after.checked !== before.checked) said.push(`${after.checked ? "checked" : "unchecked"} ${after.focus}`);
+  else if (after.value !== before.value) {
+    said.push(after.value.length < before.value.length ? `deleted in ${after.focus || "the field"}` : `changed ${after.focus || "the field"} to "${after.value.slice(-80)}"`);
+  } else if (after.caret !== before.caret && after.caret >= 0) said.push(`moved the caret in ${after.focus || "the field"}`);
+  if (after.scroll !== before.scroll) said.push(`scrolled ${after.scroll > before.scroll ? "down" : "up"} ${Math.abs(after.scroll - before.scroll)}px`);
+  if (said.length) return `${key}${held}: ${said.join(", ")}`;
+  const on = after.focus ? ` on ${after.focus}` : "";
+  return `${key}${held} reached the page${on}; nothing it shows in a field, focus, address or scroll changed (a page drawing on a canvas may still have reacted — \`look\` to see)`;
+}
+
+/** The old way, for a tab without a DevTools session: a dispatched key, defaults done by hand. */
+async function pressDispatched(at: Target, one: Held, key: string): Promise<{ did: string; signed_in?: string } & ViewStatus> {
   const named = KEYS[key];
   if (!named) throw new Error(`${key} is not a key this can press.`);
   const since = Date.now();
@@ -1485,6 +1729,923 @@ export async function press(at: Target, key: string): Promise<{ did: string; sig
     ? `${answer.did}`
     : `${key} reached the page${on}, and nothing further happens for it by default there`;
   return { did, ...statusOf(one), ...(kept ? { signed_in: kept } : {}) };
+}
+
+/** Move the pointer onto something and leave it there: menus that open on hover, tooltips, hover
+ *  styles. A real `mouseMoved`, so `:hover` applies — a dispatched `mouseover` never set it. */
+export async function hover(at: Target, where: Where): Promise<{ hovered: string; dialog?: string } & ViewStatus> {
+  const one = required(at);
+  const aimed = await aim(one, where, true);
+  if ("options" in aimed) throw notFound(where, aimed.options);
+  const session = await needSession(one);
+  const since = Date.now();
+  const { x, y } = widgetPoint(one, aimed.point);
+  const outcome = await withSurface(one, () => session.input("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }));
+  if (outcome === "dialog" && session.dialog) return { hovered: aimed.described, dialog: dialogSentence(session.dialog), ...statusOf(one) };
+  /* Back from the stage, a page can lose its pointer — the view changing windows reads to it as the
+   * mouse leaving, depending on where the real cursor happens to be — and a hover menu closes before
+   * the next act reaches it (1 run in 3 of the harness). So the tab is told again where the pointer
+   * is, straight to it: it has painted on the stage, so this does not wait on a first frame. */
+  if (!onScreen(one)) {
+    await Promise.race([session.input("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }), delay(800)]);
+  }
+  recordStep(one, { kind: "hover", role: aimed.role, name: aimed.covered ? "" : aimed.described, selector: where.selector ?? "" });
+  await settleAfterInput(one, since);
+  announce(one);
+  return { hovered: aimed.described, ...statusOf(one) };
+}
+
+/**
+ * Drag one thing onto another (or by an offset): press, move in steps, release — real mouse
+ * events, which pointer-based drag libraries (dnd-kit, sortable lists, sliders, canvases) follow.
+ * A native HTML5 drag (`draggable`) is caught with `Input.setInterceptDrags` and dropped with
+ * `Input.dispatchDragEvent`, the way Playwright does it, because a real OS drag session cannot
+ * run in a view nobody is holding a mouse over.
+ */
+export async function drag(
+  at: Target,
+  from: Where,
+  to: Where & { by_x?: number | undefined; by_y?: number | undefined },
+): Promise<{ dragged: string; dialog?: string } & ViewStatus> {
+  const one = required(at);
+  const start = await aim(one, from, true);
+  if ("options" in start) throw notFound(from, start.options);
+  let end: { point: { x: number; y: number }; described: string };
+  if (typeof to.by_x === "number" || typeof to.by_y === "number") {
+    end = {
+      point: { x: start.point.x + (to.by_x ?? 0), y: start.point.y + (to.by_y ?? 0) },
+      described: `${to.by_x ?? 0},${to.by_y ?? 0} along`,
+    };
+  } else {
+    const aimed = await aim(one, to, true);
+    if ("options" in aimed) throw notFound(to, aimed.options);
+    end = aimed;
+  }
+  const session = await needSession(one);
+  const since = Date.now();
+  const a = widgetPoint(one, start.point);
+  const b = widgetPoint(one, end.point);
+  await session.send("Input.setInterceptDrags", { enabled: true }).catch(() => undefined);
+  let intercepted: Record<string, unknown> | null = null;
+  const caught = session.next("Input.dragIntercepted", 2_000).then((params) => {
+    intercepted = params;
+  });
+  const mouse = (type: string, x: number, y: number, buttons: number) =>
+    session.input("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? (buttons ? "left" : "none") : "left", buttons, clickCount: 1 });
+  try {
+    await withSurface(one, async () => {
+    if ((await mouse("mouseMoved", a.x, a.y, 0)) === "dialog") throw new Error("dialog");
+    await mouse("mousePressed", a.x, a.y, 1);
+    const steps = 10;
+    for (let n = 1; n <= steps; n += 1) {
+      await mouse("mouseMoved", a.x + ((b.x - a.x) * n) / steps, a.y + ((b.y - a.y) * n) / steps, 1);
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
+    await Promise.race([caught, new Promise((resolve) => setTimeout(resolve, 200))]);
+    const data = (intercepted as Record<string, unknown> | null)?.data;
+    if (data) {
+      for (const type of ["dragEnter", "dragOver", "drop"]) {
+        await session.send("Input.dispatchDragEvent", { type, x: b.x, y: b.y, data, modifiers: 0 });
+      }
+    }
+    await mouse("mouseReleased", b.x, b.y, 0);
+    });
+  } catch (error) {
+    if (!session.dialog) throw error;
+  } finally {
+    await session.send("Input.setInterceptDrags", { enabled: false }).catch(() => undefined);
+  }
+  recordStep(one, { kind: "drag", from: start.described, to: end.described, fromSelector: from.selector ?? "", toSelector: to.selector ?? "" });
+  const dragged = `${start.described} onto ${end.described}${(intercepted as Record<string, unknown> | null)?.data ? " (a native drag and drop)" : ""}`;
+  if (session.dialog) return { dragged, dialog: dialogSentence(session.dialog), ...statusOf(one) };
+  await settleAfterInput(one, since);
+  announce(one);
+  return { dragged, ...statusOf(one) };
+}
+
+/** The most of a script's value an answer carries. */
+const MAX_VALUE_CHARS = 8_000;
+
+/**
+ * Run JavaScript in the page and answer with its value — the escape hatch every agent browser
+ * has (`browser_evaluate`, `evaluate_script`, `javascript_tool`), and the one Kith's models kept
+ * reaching for: 20 of 39 refused scripts were JavaScript.
+ *
+ * `code` is an expression or statements, top-level `await` allowed (REPL mode, as in DevTools'
+ * console, with `$`, `$$` and friends); with a `ref`, `code` is a function and is called with
+ * that element. It runs with a user gesture, so `play()`, `requestFullscreen()` and the like are
+ * allowed, and is stopped after ten seconds.
+ */
+export async function evaluate(
+  at: Target,
+  code: string,
+  ref = "",
+): Promise<{ value: string; dialog?: string } & ViewStatus> {
+  const one = required(at);
+  const session = await needSession(one);
+  const element = ref
+    ? `(() => { const held = window.__kithRefs; const known = held && held.refs.get(${JSON.stringify(ref)}); const el = known && known.el.deref(); if (!el) throw new Error(${JSON.stringify(`${ref} is not an element on this page any more — list the elements again`)}); return el; })()`
+    : "";
+  const since = Date.now();
+  type Remote = { type?: string; subtype?: string; value?: unknown; description?: string; unserializableValue?: string; objectId?: string };
+  type Ran = { result?: Remote; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+  const attempt = (expression: string) =>
+    session.orDialog(
+      session.send<Ran>(
+        "Runtime.evaluate",
+        { expression, awaitPromise: true, returnByValue: false, objectGroup: "kith-js", replMode: true, userGesture: true, includeCommandLineAPI: true, timeout: 10_000 },
+        15_000,
+      ),
+    );
+  let ran = await attempt(ref ? `(${code})(${element})` : code);
+  /* `return x` at the top is how a function body is written, and the console's REPL refuses it —
+   * the second-commonest way a model wrote `js` in its first real use. Run as one, then. */
+  if (ran !== "dialog" && !ref && /Illegal return statement/.test(ran.exceptionDetails?.exception?.description ?? ran.exceptionDetails?.text ?? "")) {
+    ran = await attempt(`(async () => {\n${code}\n})()`);
+  }
+  if (ran === "dialog") return { value: "", dialog: dialogSentence(session.dialog as DialogOpen), ...statusOf(one) };
+  /* An object comes back as a handle, then by value. A promise the code *returned* — an async
+   * IIFE, the usual shape — is awaited first: the REPL awaits only its own wrapper, so returning
+   * one used to answer `{}`. */
+  if (!ran.exceptionDetails && ran.result?.objectId) {
+    const handle = ran.result;
+    const settled =
+      handle.subtype === "promise"
+        ? await session.orDialog(session.send<Ran>("Runtime.awaitPromise", { promiseObjectId: handle.objectId, returnByValue: true }, 15_000))
+        : handle.subtype === "node"
+          ? ({ result: { type: "string", value: handle.description ?? "a node" } } as Ran)
+          : await session
+              .send<Ran>("Runtime.callFunctionOn", { objectId: handle.objectId, functionDeclaration: "function () { return this; }", returnByValue: true })
+              .catch((): Ran => ({ result: { type: "string", value: handle.description ?? "" } }));
+    if (settled === "dialog") return { value: "", dialog: dialogSentence(session.dialog as DialogOpen), ...statusOf(one) };
+    ran = settled;
+  }
+  void session.send("Runtime.releaseObjectGroup", { objectGroup: "kith-js" }).catch(() => undefined);
+  if (ran.exceptionDetails) {
+    const said = ran.exceptionDetails.exception?.description?.split("\n")[0] ?? ran.exceptionDetails.text ?? "it threw";
+    throw new Error(`The script threw: ${said}`);
+  }
+  const result = ran.result ?? {};
+  let value: string;
+  if (result.type === "undefined") value = "undefined";
+  else if (result.unserializableValue) value = result.unserializableValue;
+  else if (result.value !== undefined) value = typeof result.value === "string" ? JSON.stringify(result.value) : JSON.stringify(result.value, null, 1);
+  else value = result.description ?? String(result.type ?? "");
+  if (value.length > MAX_VALUE_CHARS) value = `${value.slice(0, MAX_VALUE_CHARS)}… (${value.length} chars; return less)`;
+  recordStep(one, { kind: "js", code: code.slice(0, 500) });
+  await settleAfterInput(one, since);
+  announce(one);
+  return { value, ...statusOf(one) };
+}
+
+/**
+ * How the next dialog the page opens is answered: OK or Cancel, and a prompt's text.
+ *
+ * Armed, not answered after the fact. A dialog Kith causes is answered inside the page the moment
+ * it opens (see `DIALOG_SHIM`), so the answer has to be there first — `dialog(accept: true)`, then
+ * the click that asks. One that already went by without an armed answer was answered Cancel, and
+ * the answer of the act that caused it said so.
+ *
+ * A dialog open on screen for the person — they clicked something in the pane — is theirs. It is
+ * not answered from here: the protocol could close the page's side of it, but the box on their
+ * screen would stay up, answering nothing.
+ */
+export async function answerDialog(at: Target, accept: boolean, text?: string): Promise<{ answered: string } & ViewStatus> {
+  const one = required(at);
+  const session = await liveSession(one);
+  if (!session) throw new Error("This page's DevTools session could not be opened, so its dialogs cannot be answered from here.");
+  const open = session.dialog;
+  if (open) {
+    throw new Error(
+      `A ${open.type} dialog ("${open.message}") is open on screen for the person — they answer it in the window. Ask them to, or wait.`,
+    );
+  }
+  await session.arm(accept, text);
+  recordStep(one, { kind: "dialog", accept, ...(typeof text === "string" ? { text } : {}) });
+  const how = accept ? (typeof text === "string" ? `OK, with "${text}"` : "OK") : "Cancel";
+  return { answered: `the next dialog the page opens will be answered ${how}`, ...statusOf(one) };
+}
+
+/** Dialogs answered in this conversation's front tab since the last answer said so, as sentences. */
+export function takeDialogs(at: Target): string[] {
+  const one = browsers.get(at.owner)?.active;
+  if (!one || one.contents.webContents.isDestroyed()) return [];
+  return cdpFor(one.contents.webContents).takeAnswered().map(dialogSaid);
+}
+
+function dialogSaid(dialog: DialogAnswered): string {
+  const asked = `${dialog.type}("${dialog.message}")`;
+  if (dialog.type === "alert") return `the page showed ${asked}, dismissed with OK`;
+  const how = dialog.accept ? (dialog.type === "prompt" ? `OK with "${dialog.text}"` : "OK") : "Cancel";
+  const next = dialog.armed ? " as you armed it" : ` — to answer ${dialog.accept ? "Cancel" : "OK"}, call dialog(accept: ${!dialog.accept}) before the act that opens it`;
+  return `the page asked ${asked}, answered ${how}${next}`;
+}
+
+/** Kith is acting on this conversation's front tab now (or has stopped): a dialog that opens while
+ *  he is is his, even on a tab the person can see. */
+export async function driving(at: Target, on: boolean): Promise<void> {
+  const one = browsers.get(at.owner)?.active;
+  if (!one || one.contents.webContents.isDestroyed()) return;
+  const session = cdpFor(one.contents.webContents);
+  if (session.attached) await session.setDriving(on);
+}
+
+/** Tell a tab's dialog wrapper whether the person can see it. */
+function syncShown(one: Held | null | undefined): void {
+  if (!one || one.contents.webContents.isDestroyed()) return;
+  cdpFor(one.contents.webContents).setShown(onScreen(one));
+}
+
+let watchingWindow = false;
+
+/** The window going away or coming back changes what every front tab is: seen or not. */
+function watchWindow(): void {
+  const window = getMainWindow();
+  if (watchingWindow || !window || window.isDestroyed()) return;
+  watchingWindow = true;
+  const all = () => {
+    for (const browser of browsers.values()) syncShown(browser.active);
+  };
+  for (const event of ["show", "hide", "minimize", "restore"] as const) window.on(event as "show", all);
+  window.once("closed", () => {
+    watchingWindow = false;
+  });
+}
+
+/** Find a file input — by ref, selector, its label, or the only one there is — or the button that
+ *  opens one. Evaluated for an object handle, not a value: the element itself is what is needed. */
+function fileTarget(where: Where & { into?: string | undefined }): string {
+  const ref = JSON.stringify(where.ref ?? "");
+  const selector = JSON.stringify(where.selector ?? "");
+  const named = JSON.stringify((where.into || where.text || "").trim().toLowerCase());
+  return `(() => {
+    const ref = ${ref}, selector = ${selector}, named = ${named};
+    if (ref) { const held = window.__kithRefs; const known = held && held.refs.get(ref); const el = known && known.el.deref(); if (el) return el; throw new Error(ref + " is not an element on this page any more"); }
+    if (selector) { const el = document.querySelector(selector); if (el) return el; throw new Error("nothing matches " + selector); }
+    const inputs = [...document.querySelectorAll("input[type=file]")];
+    const words = (el) => [el.getAttribute("aria-label"), el.name, el.id, ...(el.labels ? [...el.labels].map((l) => l.innerText) : [])].filter(Boolean).join(" ").toLowerCase();
+    if (named) {
+      const input = inputs.find((el) => words(el).includes(named));
+      if (input) return input;
+      const opener = [...document.querySelectorAll("button, label, [role=button], a")].find((el) => (el.innerText || el.getAttribute("aria-label") || "").toLowerCase().includes(named));
+      if (opener) return opener.control || opener;
+      throw new Error("nothing called " + JSON.stringify(named) + " takes a file here");
+    }
+    if (inputs.length === 1) return inputs[0];
+    throw new Error(inputs.length ? "there are " + inputs.length + " file inputs — name one" : "there is no file input on the page — name the button that opens a file picker");
+  })()`;
+}
+
+/**
+ * Put files into a file input — directly when the element is an `<input type=file>` (hidden ones
+ * included, which is most of them), or by clicking the button that opens the picker with the
+ * picker intercepted, so no system dialog ever opens. The paths are checked by the server, which
+ * knows what Kith may read; this only says whether each one exists.
+ */
+export async function upload(
+  at: Target,
+  where: Where & { into?: string | undefined },
+  files: string[],
+): Promise<{ uploaded: string; dialog?: string } & ViewStatus> {
+  const one = required(at);
+  if (!files.length) throw new Error("upload needs the files to put in.");
+  for (const file of files) if (!fs.existsSync(file)) throw new Error(`${file} does not exist.`);
+  const session = await needSession(one);
+  const found = await session.send<{ result?: { objectId?: string; description?: string }; exceptionDetails?: { exception?: { description?: string }; text?: string } }>(
+    "Runtime.evaluate",
+    { expression: fileTarget(where), returnByValue: false },
+  );
+  if (found.exceptionDetails || !found.result?.objectId) {
+    const said = found.exceptionDetails?.exception?.description?.split("\n")[0]?.replace(/^Error: /, "") ?? "no file input was found";
+    throw new Error(`Nothing was uploaded: ${said}.`);
+  }
+  const objectId = found.result.objectId;
+  const isInput = await session.send<{ result?: { value?: boolean } }>("Runtime.callFunctionOn", {
+    objectId,
+    functionDeclaration: "function () { return this instanceof HTMLInputElement && this.type === 'file'; }",
+    returnByValue: true,
+  });
+  const since = Date.now();
+  let into = "the file input";
+  if (isInput.result?.value) {
+    await session.send("DOM.setFileInputFiles", { files, objectId });
+  } else {
+    const box = await session.send<{ result?: { value?: { x: number; y: number; label: string } } }>("Runtime.callFunctionOn", {
+      objectId,
+      functionDeclaration:
+        "function () { this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); const r = this.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), label: (this.innerText || this.getAttribute('aria-label') || this.tagName).trim().slice(0, 60) }; }",
+      returnByValue: true,
+    });
+    const point = box.result?.value;
+    if (!point) throw new Error("Nothing was uploaded: the button could not be found on screen.");
+    into = point.label;
+    await session.send("Page.setInterceptFileChooserDialog", { enabled: true });
+    try {
+      const chooser = session.next("Page.fileChooserOpened", 3_000);
+      await withSurface(one, () => mouseClick(session, widgetPoint(one, point)));
+      const opened = await chooser;
+      if (!opened?.backendNodeId) throw new Error(`Nothing was uploaded: "${point.label}" did not open a file picker. Name the file input, or the button that opens one.`);
+      await session.send("DOM.setFileInputFiles", { files, backendNodeId: opened.backendNodeId });
+    } finally {
+      await session.send("Page.setInterceptFileChooserDialog", { enabled: false }).catch(() => undefined);
+    }
+  }
+  recordStep(one, { kind: "upload", files: files.map((file) => path.basename(file)), into });
+  await settleAfterInput(one, since);
+  announce(one);
+  return { uploaded: `${files.map((file) => path.basename(file)).join(", ")} into ${into}`, ...statusOf(one) };
+}
+
+/** Network conditions, as Chrome's DevTools presets give them. Bytes a second; latency in ms. */
+const NETWORKS: Record<string, { offline: boolean; latency: number; downloadThroughput: number; uploadThroughput: number }> = {
+  none: { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+  offline: { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 },
+  "slow-3g": { offline: false, latency: 2_000, downloadThroughput: 50_000, uploadThroughput: 50_000 },
+  "fast-3g": { offline: false, latency: 563, downloadThroughput: 180_000, uploadThroughput: 84_375 },
+};
+
+interface Emulating {
+  scheme: string;
+  motion: boolean;
+  network: string;
+  cpu: number;
+  /** "lat,lng" or "", and the language and time zone the page is told, or "". */
+  geo: string;
+  locale: string;
+  timezone: string;
+}
+
+const NOTHING: Emulating = { scheme: "", motion: false, network: "none", cpu: 1, geo: "", locale: "", timezone: "" };
+const emulating = new WeakMap<Held, Emulating>();
+/** Tabs whose location is emulated: the one case the session's permission handler says yes to
+ *  geolocation, because the position it would give away is the made-up one. */
+const placed = new Set<number>();
+
+/**
+ * Emulate what the person's machine might be like: dark or light mode, reduced motion, a slow or
+ * missing network, a slow CPU. Per tab, kept across navigations, until changed or reset.
+ */
+export async function emulate(
+  at: Target,
+  wanted: {
+    color_scheme?: string | undefined;
+    reduced_motion?: boolean | undefined;
+    network?: string | undefined;
+    cpu?: number | undefined;
+    reset?: boolean | undefined;
+    geolocation?: string | undefined;
+    locale?: string | undefined;
+    timezone?: string | undefined;
+  },
+): Promise<{ emulating: string } & ViewStatus> {
+  const one = required(at);
+  const session = await needSession(one);
+  const now: Emulating = wanted.reset ? { ...NOTHING } : { ...NOTHING, ...(emulating.get(one) ?? {}) };
+  if (wanted.geolocation !== undefined) {
+    const raw = wanted.geolocation.trim();
+    if (raw && raw !== "none") {
+      const parts = raw.split(/[,\s]+/).map(Number);
+      if (parts.length < 2 || parts.some((n) => Number.isNaN(n)) || Math.abs(parts[0] as number) > 90 || Math.abs(parts[1] as number) > 180) {
+        throw new Error('geolocation is "latitude,longitude" — "51.5072,-0.1276" — or "none".');
+      }
+    }
+    now.geo = raw === "none" ? "" : raw;
+  }
+  if (wanted.locale !== undefined) now.locale = wanted.locale === "none" ? "" : wanted.locale.trim();
+  if (wanted.timezone !== undefined) now.timezone = wanted.timezone === "none" ? "" : wanted.timezone.trim();
+  if (wanted.color_scheme !== undefined) {
+    if (!["dark", "light", "none", ""].includes(wanted.color_scheme)) throw new Error("color_scheme is dark, light or none.");
+    now.scheme = wanted.color_scheme === "none" ? "" : wanted.color_scheme;
+  }
+  if (wanted.reduced_motion !== undefined) now.motion = wanted.reduced_motion;
+  if (wanted.network !== undefined) {
+    if (!NETWORKS[wanted.network]) throw new Error(`network is one of ${Object.keys(NETWORKS).join(", ")}.`);
+    now.network = wanted.network;
+  }
+  if (wanted.cpu !== undefined) now.cpu = Math.max(1, Math.min(20, Math.round(wanted.cpu)));
+  await session.send("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-color-scheme", value: now.scheme },
+      { name: "prefers-reduced-motion", value: now.motion ? "reduce" : "" },
+    ],
+  });
+  await session.send("Network.emulateNetworkConditions", NETWORKS[now.network] as unknown as Record<string, unknown>);
+  await session.send("Emulation.setCPUThrottlingRate", { rate: now.cpu });
+  const id = one.contents.webContents.id;
+  if (now.geo) {
+    const [latitude, longitude, accuracy] = now.geo.split(/[,\s]+/).map(Number);
+    await session.send("Emulation.setGeolocationOverride", { latitude, longitude, accuracy: accuracy || 50 });
+    placed.add(id);
+  } else {
+    await session.send("Emulation.clearGeolocationOverride").catch(() => undefined);
+    placed.delete(id);
+  }
+  try {
+    await session.send("Emulation.setTimezoneOverride", { timezoneId: now.timezone });
+  } catch {
+    throw new Error(`${now.timezone} is not a time zone — use an IANA name like "Asia/Tokyo".`);
+  }
+  await session.send("Emulation.setLocaleOverride", now.locale ? { locale: now.locale } : {}).catch(() => {
+    throw new Error(`${now.locale} is not a locale — use one like "fr-FR".`);
+  });
+  // The language a site reads off the request, not only the one `Intl` formats with. Only while a
+  // locale is emulated: an override without metadata empties `navigator.userAgentData`, the client
+  // hints a site may read — so it is set for a language and cleared (an empty agent) without one.
+  const before = emulating.get(one)?.locale ?? "";
+  if (now.locale) {
+    await session.send("Emulation.setUserAgentOverride", { userAgent: one.contents.webContents.getUserAgent(), acceptLanguage: now.locale });
+  } else if (before) {
+    await session.send("Emulation.setUserAgentOverride", { userAgent: "" }).catch(() => undefined);
+  }
+  emulating.set(one, now);
+  const said = [
+    now.scheme ? `${now.scheme} color scheme` : "",
+    now.motion ? "reduced motion" : "",
+    now.network !== "none" ? `${now.network} network` : "",
+    now.cpu > 1 ? `a CPU ${now.cpu}x slower` : "",
+    now.geo ? `located at ${now.geo}` : "",
+    now.locale ? `language ${now.locale}` : "",
+    now.timezone ? `time zone ${now.timezone}` : "",
+  ].filter(Boolean);
+  await settle(one);
+  announce(one);
+  return { emulating: said.length ? said.join(", ") : "nothing — the page sees this machine as it is", ...statusOf(one) };
+}
+
+const consoleSaid = new WeakMap<Held, number>();
+
+/** The console: every level, newest last — what was logged since the last time this was asked,
+ *  or all that is kept with `all`. `errors` is the short version that rides on every answer. */
+export function consoleOf(at: Target, how: { all?: boolean | undefined; level?: string | undefined } = {}): { console: string } & ViewStatus {
+  const one = required(at);
+  const session = cdpFor(one.contents.webContents);
+  const since = how.all ? 0 : (consoleSaid.get(one) ?? 0);
+  const now = Date.now();
+  const wanted = (how.level ?? "").toLowerCase();
+  const lines = session.consoleLog
+    .filter((entry) => entry.at > since && (!wanted || entry.level === wanted || (wanted === "error" && entry.level === "exception")))
+    .slice(-80)
+    .map((entry) => `[${entry.level}] ${entry.text}${entry.where ? ` — ${entry.where}` : ""} (${Math.round((now - entry.at) / 1000)}s ago)`);
+  consoleSaid.set(one, now);
+  return { console: lines.length ? lines.join("\n") : how.all ? "nothing has been logged" : "nothing new has been logged since you last asked", ...statusOf(one) };
+}
+
+const QUIET_TYPES = new Set(["Image", "Font", "Stylesheet", "Media", "Manifest", "Other", "Ping", "CSPViolationReport", "Preflight", "Prefetch", "SignedExchange"]);
+
+/** Requests the page made, newest last: the API calls, documents and scripts by default, every
+ *  request with `all`, those whose address contains `filter`. Each has a ref (`r12`) to ask
+ *  `network` for its headers and body. */
+export function networkOf(at: Target, how: { all?: boolean | undefined; filter?: string | undefined } = {}): { requests: string } & ViewStatus {
+  const one = required(at);
+  const session = cdpFor(one.contents.webContents);
+  const filter = (how.filter ?? "").toLowerCase();
+  const lines = [...session.requests.values()]
+    .filter((entry) => (how.all || filter || entry.failed || entry.status >= 400 || !QUIET_TYPES.has(entry.type)) && (!filter || entry.url.toLowerCase().includes(filter)))
+    .slice(-60)
+    .map((entry) => {
+      const status = entry.failed ? `FAILED ${entry.failed}` : entry.status ? String(entry.status) : "pending";
+      const size = entry.bytes ? ` ${entry.bytes > 1024 ? `${(entry.bytes / 1024).toFixed(1)}kB` : `${entry.bytes}B`}` : "";
+      return `${entry.ref} ${entry.method} ${status} ${entry.type.toLowerCase()} ${shortUrl(entry.url)}${size}${entry.ms ? ` ${entry.ms}ms` : ""}`;
+    });
+  return { requests: lines.length ? lines.join("\n") : "no requests match", ...statusOf(one) };
+}
+
+const MAX_BODY_CHARS = 20_000;
+
+/** One request in full: headers (logins hidden), what was sent, and the response body. */
+export async function requestOf(at: Target, ref: string): Promise<{ request: string } & ViewStatus> {
+  const one = required(at);
+  // Not `needSession`: reading a body does not run in the page, so an open dialog is no reason not to.
+  const session = await liveSession(one);
+  if (!session) throw new Error("This page's DevTools session could not be opened, so its requests are not held.");
+  const entry = [...session.requests.values()].find((candidate) => candidate.ref === ref);
+  if (!entry) throw new Error(`${ref} is not a request this tab has kept — \`network\` lists the ones it has.`);
+  let body = "";
+  if (!entry.failed && entry.status) {
+    try {
+      const got = await session.send<{ body: string; base64Encoded: boolean }>("Network.getResponseBody", { requestId: entry.id });
+      body = got.base64Encoded ? `(binary, ${Math.round((got.body.length * 3) / 4)} bytes)` : got.body;
+    } catch {
+      body = "(the body is no longer held — the page has moved on, or it was a redirect)";
+    }
+  }
+  if (body.length > MAX_BODY_CHARS) body = `${body.slice(0, MAX_BODY_CHARS)}… (${body.length} chars)`;
+  const headers = (all: Record<string, string>) => Object.entries(all).map(([name, value]) => `  ${name}: ${value}`).join("\n");
+  const said = [
+    `${entry.method} ${entry.url}`,
+    `status: ${entry.failed ? `failed — ${entry.failed}` : entry.status} ${entry.mime}${entry.ms ? `, ${entry.ms}ms` : ""}`,
+    `request headers:\n${headers(entry.requestHeaders)}`,
+    entry.postData ? `sent:\n${entry.postData}` : "",
+    `response headers:\n${headers(entry.responseHeaders)}`,
+    body ? `body:\n${body}` : "",
+  ].filter(Boolean);
+  return { request: said.join("\n"), ...statusOf(one) };
+}
+
+/** The page as a PDF, the way printing it would come out. */
+export async function pdf(at: Target): Promise<{ pdf: string; bytes: number } & ViewStatus> {
+  const one = required(at);
+  const blocking = cdpFor(one.contents.webContents).dialog;
+  if (blocking) throw new Error(dialogSentence(blocking));
+  await settle(one);
+  const data = await one.contents.webContents.printToPDF({ printBackground: true });
+  return { pdf: data.toString("base64"), bytes: data.length, ...statusOf(one) };
+}
+
+/**
+ * The WebMCP tools the page in front offers — `list` (no `name`), or call one with its input.
+ * A tool answers the MCP way (`{ content: [{ type: "text", text }] }`) or with any value; either is
+ * said back as it came.
+ */
+export async function webmcp(at: Target, name = "", input: unknown = {}): Promise<{ tools: string } & ViewStatus> {
+  const one = required(at);
+  const session = await needSession(one);
+  if (!name) {
+    const listed = await session.send<{ result?: { value?: { name: string; description: string; schema: string }[] } }>("Runtime.evaluate", {
+      expression: `[...(window.__kithTools || new Map()).values()].map((t) => ({ name: t.name, description: String(t.description || "").slice(0, 300), schema: t.inputSchema ? JSON.stringify(t.inputSchema).slice(0, 400) : "" }))`,
+      returnByValue: true,
+    });
+    const tools = listed.result?.value ?? [];
+    return {
+      tools: tools.length
+        ? tools.map((t) => `${t.name} — ${t.description}${t.schema ? `\n  input: ${t.schema}` : ""}`).join("\n")
+        : "this page offers no WebMCP tools",
+      ...statusOf(one),
+    };
+  }
+  const since = Date.now();
+  const ran = await session.orDialog(
+    session.send<{ result?: { value?: unknown; type?: string }; exceptionDetails?: { exception?: { description?: string }; text?: string } }>(
+      "Runtime.evaluate",
+      {
+        expression: `(async () => { const tool = (window.__kithTools || new Map()).get(${JSON.stringify(name)}); if (!tool) throw new Error(${JSON.stringify(`the page offers no tool called ${name}`)}); const client = { requestUserInteraction: async (callback) => callback() }; return await tool.execute(${JSON.stringify(input ?? {})}, client); })()`,
+        awaitPromise: true,
+        returnByValue: true,
+        userGesture: true,
+        timeout: 30_000,
+      },
+      35_000,
+    ),
+  );
+  if (ran === "dialog") return { tools: "", ...statusOf(one) };
+  if (ran.exceptionDetails) throw new Error(`${name} failed: ${ran.exceptionDetails.exception?.description?.split("\n")[0] ?? ran.exceptionDetails.text}`);
+  const value = ran.result?.value;
+  const content = (value as { content?: { type?: string; text?: string }[] } | undefined)?.content;
+  const said = Array.isArray(content) ? content.map((part) => (part.type === "text" ? part.text : JSON.stringify(part))).join("\n") : JSON.stringify(value ?? null, null, 1);
+  await settleAfterInput(one, since);
+  announce(one);
+  return { tools: `${name} answered:\n${(said ?? "").slice(0, MAX_VALUE_CHARS)}`, ...statusOf(one) };
+}
+
+/** The most frames one recording keeps — a long flow, not a film. */
+const MAX_FRAMES = 150;
+
+/**
+ * Record what happens in the tab: `start`, then a frame after every act, each with a caption of
+ * what was done drawn along its bottom, until `stop` hands back the folder of frames — which the
+ * server turns into a GIF or an MP4 in his folder.
+ *
+ * Frames after each act rather than a screencast: a tab nobody is looking at paints nothing to
+ * stream, and most of his browsing happens in one. A frame per step is also what a reviewer wants
+ * from proof that a flow works — each step, said, in order — rather than seconds of waiting.
+ */
+export async function record(at: Target, action: string): Promise<{ recording: string; dir?: string; frames?: number } & ViewStatus> {
+  const one = required(at);
+  if (action === "start") {
+    const root = path.join(app.getPath("userData"), "browser-recordings");
+    prune(root);
+    const dir = path.join(root, `${safeFileName(one.owner || "browser")}-${randomUUID().slice(0, 8)}`);
+    fs.mkdirSync(dir, { recursive: true });
+    one.recording = { dir, frames: 0 };
+    await recordFrame(at, "start");
+    return { recording: "recording — a frame after every act until `record` stop", ...statusOf(one) };
+  }
+  if (action === "stop") {
+    const was = one.recording;
+    if (!was) throw new Error("Nothing is being recorded — `record` start first.");
+    await recordFrame(at, "end");
+    one.recording = null;
+    return { recording: `${was.frames} frames`, dir: was.dir, frames: was.frames, ...statusOf(one) };
+  }
+  throw new Error("record's action is start or stop.");
+}
+
+/** One frame of a recording in progress, with `caption` along its bottom. Never fails the act. */
+export async function recordFrame(at: Target, caption: string): Promise<void> {
+  const one = browsers.get(at.owner)?.active;
+  const recording = one?.recording;
+  if (!one || !recording || recording.frames >= MAX_FRAMES || one.contents.webContents.isDestroyed()) return;
+  if (cdpFor(one.contents.webContents).dialog) return;
+  const contents = one.contents.webContents;
+  try {
+    await contents.executeJavaScript(
+      `(() => { document.getElementById("__kith-caption")?.remove(); const bar = document.createElement("div"); bar.id = "__kith-caption"; bar.textContent = ${JSON.stringify(caption.slice(0, 140))}; bar.setAttribute("style", "position:fixed;left:0;right:0;bottom:0;z-index:2147483647;pointer-events:none;font:600 15px/1.4 -apple-system,system-ui,sans-serif;color:#fff;background:rgba(17,17,17,.82);padding:8px 14px;"); document.documentElement.append(bar); })()`,
+      false,
+    );
+    await delay(60);
+    const { image } = await grab(one, null);
+    recording.frames += 1;
+    fs.writeFileSync(path.join(recording.dir, `frame-${String(recording.frames).padStart(4, "0")}.png`), image.toPNG());
+  } catch {
+    /* a frame missed is a frame missed; the act it follows already happened */
+  } finally {
+    await contents.executeJavaScript(`document.getElementById("__kith-caption")?.remove()`, false).catch(() => undefined);
+  }
+}
+
+/** Google's thresholds: good up to the first, poor past the second. */
+const VITALS: Record<string, [number, number, string]> = {
+  lcp: [2500, 4000, "ms"],
+  fcp: [1800, 3000, "ms"],
+  cls: [0.1, 0.25, ""],
+  tbt: [200, 600, "ms"],
+  ttfb: [800, 1800, "ms"],
+};
+
+function rated(name: string, value: number): string {
+  const [good, poor, unit] = VITALS[name] ?? [0, 0, ""];
+  const said = unit === "ms" ? `${Math.round(value)}ms` : value.toFixed(3);
+  return `${name.toUpperCase()} ${said} ${value <= good ? "good" : value <= poor ? "needs work" : "poor"}`;
+}
+
+/**
+ * How fast the page in front loads and how much it does: a fresh load (`reload`, the default),
+ * then Web Vitals (LCP and what it was, FCP, CLS, TBT from long tasks, TTFB), navigation timing,
+ * the heaviest and slowest resources, and Chrome's own counters (script, layout and style time,
+ * heap, DOM nodes). Under whatever `emulate` set — a slow CPU and network are how most people
+ * meet the page. The summary Chrome DevTools for agents gives rather than a trace file: "LCP was
+ * 3.2s, the hero image" is what gets acted on.
+ */
+export async function perf(at: Target, how: { reload?: boolean | undefined } = {}): Promise<{ perf: string } & ViewStatus> {
+  const one = required(at);
+  const session = await needSession(one);
+  const contents = one.contents.webContents;
+  // Painted while it loads: a hidden tab paints nothing, so it would report no LCP or FCP at all.
+  await withSurface(one, async () => {
+    // Reloaded through the protocol, not `loadURL`: the browser's own navigation is not under the
+    // DevTools network emulation, so a "slow 3G" load measured an 8ms TTFB (his first real review).
+    if (how.reload !== false) {
+      const loaded = session.next("Page.loadEventFired", 60_000);
+      await session.send("Page.reload", { ignoreCache: true });
+      await loaded;
+    }
+    await settle(one);
+    // LCP is final once the page has been quiet a moment; long tasks after load still count.
+    await delay(1_500);
+  });
+  const page = (await contents.executeJavaScript(
+    `(() => {
+      const p = window.__kithPerf || { longTasks: [], cls: 0, lcp: 0, lcpWhat: "" };
+      const nav = performance.getEntriesByType("navigation")[0] || {};
+      const fcp = (performance.getEntriesByName("first-contentful-paint")[0] || {}).startTime || 0;
+      const res = performance.getEntriesByType("resource").map((r) => ({ name: r.name, type: r.initiatorType, bytes: r.transferSize || r.encodedBodySize || 0, ms: Math.round(r.duration) }));
+      return { p, fcp, ttfb: nav.responseStart || 0, dcl: nav.domContentLoadedEventEnd || 0, load: nav.loadEventEnd || 0, docBytes: nav.transferSize || 0, res, nodes: document.getElementsByTagName("*").length };
+    })()`,
+    true,
+  )) as {
+    p: { longTasks: [number, number][]; cls: number; lcp: number; lcpWhat: string };
+    fcp: number;
+    ttfb: number;
+    dcl: number;
+    load: number;
+    docBytes: number;
+    res: { name: string; type: string; bytes: number; ms: number }[];
+    nodes: number;
+  };
+  const metrics = await session.send<{ metrics: { name: string; value: number }[] }>("Performance.getMetrics").catch(() => ({ metrics: [] }));
+  const metric = (name: string) => metrics.metrics.find((one) => one.name === name)?.value ?? 0;
+  const tbt = page.p.longTasks.reduce((sum, [, ms]) => sum + Math.max(0, ms - 50), 0);
+  const totalBytes = page.docBytes + page.res.reduce((sum, r) => sum + r.bytes, 0);
+  const heaviest = [...page.res].sort((a, b) => b.bytes - a.bytes).slice(0, 5).filter((r) => r.bytes > 0);
+  const slowest = [...page.res].sort((a, b) => b.ms - a.ms).slice(0, 3).filter((r) => r.ms > 200);
+  const settings = emulating.get(one);
+  const under = settings && (settings.network !== "none" || settings.cpu > 1) ? ` (under ${[settings.network !== "none" ? settings.network : "", settings.cpu > 1 ? `CPU ${settings.cpu}x slower` : ""].filter(Boolean).join(", ")})` : "";
+  const lines = [
+    `Web Vitals${under}: ${[
+      page.p.lcp ? rated("lcp", page.p.lcp) + (page.p.lcpWhat ? ` (${page.p.lcpWhat})` : "") : "LCP not reported",
+      page.fcp ? rated("fcp", page.fcp) : "",
+      rated("cls", page.p.cls),
+      rated("tbt", tbt),
+      page.ttfb ? rated("ttfb", page.ttfb) + (settings && settings.network !== "none" ? " (the first byte is not slowed by the emulation; everything after it is)" : "") : "",
+    ].filter(Boolean).join(" · ")}`,
+    `load: DOMContentLoaded ${Math.round(page.dcl)}ms, load ${Math.round(page.load)}ms; ${page.res.length + 1} request${page.res.length ? "s" : ""}, ${sizeOf(totalBytes)} transferred`,
+    `main thread: ${page.p.longTasks.length} long task${page.p.longTasks.length === 1 ? "" : "s"}${page.p.longTasks.length ? `, longest ${Math.max(...page.p.longTasks.map(([, ms]) => ms))}ms` : ""}; script ${Math.round(metric("ScriptDuration") * 1000)}ms, layout ${Math.round(metric("LayoutDuration") * 1000)}ms, style ${Math.round(metric("RecalcStyleDuration") * 1000)}ms`,
+    `memory: JS heap ${sizeOf(metric("JSHeapUsedSize"))}, ${page.nodes} DOM elements`,
+    ...(heaviest.length ? [`heaviest: ${heaviest.map((r) => `${shortUrl(r.name)} ${sizeOf(r.bytes)}`).join(", ")}`] : []),
+    ...(slowest.length ? [`slowest: ${slowest.map((r) => `${shortUrl(r.name)} ${r.ms}ms`).join(", ")}`] : []),
+  ];
+  announce(one);
+  return { perf: lines.join("\n"), ...statusOf(one) };
+}
+
+/** The accessibility of the page in front — see `a11yAudit`. Grouped by rule, most first. */
+export async function audit(at: Target): Promise<{ audit: string } & ViewStatus> {
+  const one = required(at);
+  const blocking = cdpFor(one.contents.webContents).dialog;
+  if (blocking) throw new Error(dialogSentence(blocking));
+  await settle(one);
+  await listOf(one); // refs for what is found, so a fix can be clicked to
+  const got = (await one.contents.webContents.executeJavaScript(a11yAudit(), true)) as {
+    issues: { rule: string; what: string; said: string }[];
+    total: number;
+    checkedText: number;
+  };
+  if (!got.total) return { audit: `no problems found (${got.checkedText} pieces of text checked for contrast). Not checked here: keyboard traps, focus order, motion, captions — try Tab through it.`, ...statusOf(one) };
+  const counts = new Map<string, number>();
+  for (const issue of got.issues) counts.set(issue.rule, (counts.get(issue.rule) ?? 0) + 1);
+  const summary = [...counts].sort((a, b) => b[1] - a[1]).map(([rule, n]) => `${rule} ${n}`).join(", ");
+  const lines = got.issues.slice(0, 40).map((issue) => `[${issue.rule}] ${issue.what}: ${issue.said}`);
+  const more = got.total > lines.length ? `\n… ${got.total - lines.length} more` : "";
+  return { audit: `${got.total} problems — ${summary}\n${lines.join("\n")}${more}`, ...statusOf(one) };
+}
+
+/**
+ * Fake the answers to requests whose address matches — an error, an empty list, a slow server —
+ * or `list` the ones in force, or `clear` one (`id`) or all. Per tab, until cleared.
+ */
+export async function mockOf(
+  at: Target,
+  how: { action?: string | undefined; url?: string | undefined; status?: number | undefined; text?: string | undefined; delay?: number | undefined; id?: string | undefined },
+): Promise<{ mocks: string } & ViewStatus> {
+  const one = required(at);
+  const session = await needSession(one);
+  const action = how.action || (how.url ? "add" : "list");
+  const line = (m: { id: string; pattern: string; status: number; delay: number; hits: number; body: string }) =>
+    `${m.id} ${m.pattern} → ${m.status === 0 ? "fails" : m.status}${m.body ? ` (${m.body.length} chars)` : ""}${m.delay ? ` after ${m.delay}ms` : ""} — hit ${m.hits}×`;
+  if (action === "add") {
+    const pattern = (how.url ?? "").trim();
+    if (!pattern) throw new Error('mock needs url: the address, or a part of it — "/api/orders".');
+    const status = how.status ?? 200;
+    if (status !== 0 && (status < 100 || status > 599)) throw new Error("status is an HTTP status, 100–599, or 0 to fail the request.");
+    const made = await session.mock(pattern, status, how.text ?? "", how.delay ?? 0);
+    return { mocks: `${line(made)} — reload or act to see the page use it`, ...statusOf(one) };
+  }
+  if (action === "clear") {
+    const gone = await session.unmock(how.id ?? "");
+    return { mocks: `cleared ${gone} — requests go to the real server again`, ...statusOf(one) };
+  }
+  return { mocks: session.mocks.length ? session.mocks.map(line).join("\n") : "no requests are mocked", ...statusOf(one) };
+}
+
+/** Does a cookie for `domain` belong to a page on `host` — the host itself or a parent of it? */
+function belongsTo(host: string, domain: string): boolean {
+  const bare = domain.replace(/^\./, "").toLowerCase();
+  const name = host.toLowerCase();
+  return !!bare && (name === bare || name.endsWith(`.${bare}`));
+}
+
+/** A storage key or cookie name whose value is somebody's login — shown by size, never by value. */
+const SECRET_NAME = /sess|auth|token|jwt|sid\b|csrf|xsrf|key|secret|pass|login|credential|bearer/i;
+
+function shown(name: string, value: string, all: boolean): string {
+  if (!all && SECRET_NAME.test(name)) return `[hidden, ${value.length} chars]`;
+  return value.length > 120 ? `${JSON.stringify(value.slice(0, 120))}… (${value.length} chars)` : JSON.stringify(value);
+}
+
+interface StorageState {
+  cookies: { name: string; value: string; domain: string; path: string; expires: number; httpOnly: boolean; secure: boolean; sameSite: string }[];
+  origins: { origin: string; localStorage: { name: string; value: string }[] }[];
+}
+
+/**
+ * The page's cookies and storage — read, set, cleared, saved and restored.
+ *
+ * `list` says what is there: cookies for this address (with `httpOnly`, which a page's own
+ * script cannot see) and the origin's `localStorage` and `sessionStorage`, values that look like
+ * logins shown only by their size. `set` puts one value in, `clear` empties them all for this
+ * site — a clean signed-out state — and `save` / `load` are Playwright's `storageState`, so a
+ * signed-in state can be kept as a file and given back, or handed to a test.
+ */
+export async function storageOf(
+  at: Target,
+  how: { action: string; name?: string | undefined; text?: string | undefined; area?: string | undefined; all?: boolean | undefined; state?: string | undefined },
+): Promise<{ storage: string; state?: string } & ViewStatus> {
+  const one = required(at);
+  const contents = one.contents.webContents;
+  const blocking = cdpFor(contents).dialog;
+  if (blocking) throw new Error(dialogSentence(blocking));
+  const url = contents.getURL();
+  if (!/^https?:/.test(url)) throw new Error("Open a page first — storage belongs to a site.");
+  const origin = new URL(url).origin;
+  const jar = session.fromPartition(one.partition).cookies;
+  const local = async (code: string) => contents.executeJavaScript(code, true);
+
+  switch (how.action || "list") {
+    case "list": {
+      const cookies = await jar.get({ url });
+      const areas = (await local(`(() => { const read = (s) => { const out = []; for (let i = 0; i < s.length; i++) { const k = s.key(i); out.push([k, s.getItem(k) || ""]); } return out; }; return { local: read(localStorage), session: read(sessionStorage) }; })()`)) as { local: [string, string][]; session: [string, string][] };
+      const all = how.all === true;
+      const lines = [
+        `cookies for ${new URL(url).host}: ${cookies.length || "none"}`,
+        ...cookies.map((c) => `  ${c.name} = ${shown(c.name, c.value, all)}${c.httpOnly ? " httpOnly" : ""}${c.secure ? " secure" : ""}${c.session ? " (until the browser closes)" : c.expirationDate ? ` (expires ${new Date(c.expirationDate * 1000).toISOString().slice(0, 10)})` : ""}`),
+        `localStorage: ${areas.local.length || "empty"}`,
+        ...areas.local.map(([k, v]) => `  ${k} = ${shown(k, v, all)}`),
+        `sessionStorage: ${areas.session.length || "empty"}`,
+        ...areas.session.map(([k, v]) => `  ${k} = ${shown(k, v, all)}`),
+      ];
+      return { storage: lines.join("\n"), ...statusOf(one) };
+    }
+    case "set": {
+      const name = (how.name ?? "").trim();
+      if (!name) throw new Error("storage set needs a name, and text for its value.");
+      const area = how.area || "local";
+      if (area === "cookie") await jar.set({ url, name, value: how.text ?? "", path: "/" });
+      else if (area === "local" || area === "session") await local(`${area}Storage.setItem(${JSON.stringify(name)}, ${JSON.stringify(how.text ?? "")})`);
+      else throw new Error("area is local, session or cookie.");
+      return { storage: `set ${area} ${name}`, ...statusOf(one) };
+    }
+    case "clear": {
+      await session.fromPartition(one.partition).clearStorageData({ origin, storages: ["cookies", "localstorage", "indexdb", "cachestorage", "serviceworkers"] });
+      for (const cookie of await jar.get({ url })) await jar.remove(url, cookie.name);
+      await local("try { sessionStorage.clear(); localStorage.clear(); } catch (_) {}");
+      return { storage: `cleared the cookies and storage of ${origin} — reload to see the page signed out`, ...statusOf(one) };
+    }
+    case "save": {
+      const host = new URL(url).hostname;
+      // This site's cookies and its parent domains' — `.example.com` for `app.example.com` — and no
+      // other site's: a suffix match on the text gave `mybank.com` the cookies of `bank.com`.
+      const cookies = (await jar.get({})).filter((c) => belongsTo(host, c.domain ?? ""));
+      const items = (await local(`(() => { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); out.push({ name: k, value: localStorage.getItem(k) || "" }); } return out; })()`)) as { name: string; value: string }[];
+      const state: StorageState = {
+        cookies: cookies.map((c) => ({
+          name: c.name,
+          value: c.value,
+          domain: c.domain ?? host,
+          path: c.path ?? "/",
+          expires: c.expirationDate ?? -1,
+          httpOnly: !!c.httpOnly,
+          secure: !!c.secure,
+          sameSite: c.sameSite === "strict" ? "Strict" : c.sameSite === "no_restriction" ? "None" : "Lax",
+        })),
+        origins: [{ origin, localStorage: items }],
+      };
+      return { storage: `${state.cookies.length} cookies and ${items.length} localStorage items of ${origin}`, state: JSON.stringify(state, null, 1), ...statusOf(one) };
+    }
+    case "load": {
+      let state: StorageState;
+      try {
+        state = JSON.parse(how.state ?? "") as StorageState;
+      } catch {
+        throw new Error("That file is not a saved storage state.");
+      }
+      let cookies = 0;
+      const here = new URL(url).hostname;
+      const others = (state.cookies ?? []).filter((c) => !belongsTo(here, c.domain));
+      // Only this site's: a state file is restored onto the site the tab is on, which is the one the
+      // person was asked about — not every domain somebody put in the file.
+      for (const c of (state.cookies ?? []).filter((c) => belongsTo(here, c.domain))) {
+        const domain = c.domain.replace(/^\./, "");
+        await jar.set({
+          url: `${c.secure ? "https" : "http"}://${domain}${c.path || "/"}`,
+          name: c.name,
+          value: c.value,
+          domain: c.domain,
+          path: c.path || "/",
+          secure: c.secure,
+          httpOnly: c.httpOnly,
+          ...(c.expires > 0 ? { expirationDate: c.expires } : {}),
+          sameSite: c.sameSite === "Strict" ? "strict" : c.sameSite === "None" ? "no_restriction" : "lax",
+        });
+        cookies += 1;
+      }
+      const stored = (state.origins ?? []).find((entry) => entry.origin === origin);
+      if (stored) await local(`(${JSON.stringify(stored.localStorage)}).forEach((item) => localStorage.setItem(item.name, item.value))`);
+      const elsewhere = [...new Set([...(state.origins ?? []).filter((entry) => entry.origin !== origin).map((entry) => entry.origin), ...others.map((c) => c.domain)])];
+      return {
+        storage: `restored ${cookies} cookies${stored ? ` and ${stored.localStorage.length} localStorage items` : ""}${elsewhere.length ? `; not restored here: ${elsewhere.join(", ")} — open each and load again` : ""} — reload to use them`,
+        ...statusOf(one),
+      };
+    }
+    default:
+      throw new Error("storage's action is list, set, clear, save or load.");
+  }
+}
+
+/** The tallest whole-page picture taken; past it, the picture is cut and says so. */
+const MAX_FULL_HEIGHT = 8_000;
+
+/** A picture of the whole page, top to bottom, not just what fits the viewport. */
+export async function lookWhole(at: Target): Promise<{ pictures: Picture[] } & ViewStatus> {
+  const one = required(at);
+  await settle(one);
+  const session = await needSession(one);
+  const take = async () => {
+    const metrics = await session.send<{ cssContentSize?: { width: number; height: number }; contentSize?: { width: number; height: number } }>("Page.getLayoutMetrics");
+    const size = metrics.cssContentSize ?? metrics.contentSize ?? { width: 1280, height: 800 };
+    const width = Math.ceil(size.width);
+    const full = Math.ceil(size.height);
+    const height = Math.min(full, MAX_FULL_HEIGHT);
+    const shot = await session.send<{ data: string }>(
+      "Page.captureScreenshot",
+      { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 } },
+      20_000,
+    );
+    return { png: shot.data, width, height, full };
+  };
+  const got = onScreen(one) ? await take().catch(() => onStage(one, take)) : await onStage(one, take);
+  const picture: Picture = { png: got.png, width: got.width, height: got.height };
+  if (got.full > got.height) picture.note = `the page is ${got.full}px tall; this picture stops at ${got.height}px`;
+  return { pictures: [picture], ...statusOf(one) };
 }
 
 /** Scroll the page, or the panel inside it that actually scrolls. Answers with how far it really
@@ -1811,6 +2972,8 @@ export interface Picture {
   same?: string;
   /** Said with a picture of only part of the page: what changed, and where. */
   changed?: string;
+  /** Anything else the picture needs said about it — a whole page cut at its tallest. */
+  note?: string;
 }
 
 /** The most sizes one `look` takes. Each is a picture he reads; four is a phone, a tablet, a
@@ -1827,10 +2990,11 @@ const MAX_LOOK_SIZES = 4;
  */
 export async function lookAt(
   at: Target,
-  how: { sizes?: string[] | undefined; turn?: string | undefined; whole?: boolean | undefined } = {},
+  how: { sizes?: string[] | undefined; turn?: string | undefined; whole?: boolean | undefined; labels?: boolean | undefined } = {},
 ): Promise<{ pictures: Picture[] } & ViewStatus> {
   const one = required(at);
   await settle(one);
+  if (how.labels) return labelledLook(one);
   const sizes = (how.sizes ?? []).filter(Boolean);
   if (sizes.length > MAX_LOOK_SIZES) throw new Error(`A look takes up to ${MAX_LOOK_SIZES} sizes at once.`);
   if (!sizes.length) return { pictures: [await pictureOf(one, how)], ...statusOf(one) };
@@ -1848,6 +3012,27 @@ export async function lookAt(
     setViewport(one, was);
   }
   return { pictures, ...statusOf(one) };
+}
+
+/** A picture with every listed element's ref drawn on it — always whole, never "unchanged",
+ *  because the marks are the point of it. The list is refreshed first, so the marks are this
+ *  page's and match the `elements` the answer carries. */
+async function labelledLook(one: Held): Promise<{ pictures: Picture[] } & ViewStatus> {
+  const contents = one.contents.webContents;
+  await listOf(one);
+  const drawn = Number(await contents.executeJavaScript(labelRefs(), false)) || 0;
+  try {
+    // Not a frame wait: a hidden tab paints no frames until `grab` lends it to the stage, which
+    // waits for one itself. A tab on screen paints within a frame of this.
+    await delay(60);
+    const { image, width, height } = await grab(one, null);
+    return {
+      pictures: [{ png: image.toPNG().toString("base64"), width, height, note: `${drawn} elements marked with their refs` }],
+      ...statusOf(one),
+    };
+  } finally {
+    await contents.executeJavaScript(unlabelRefs(), false).catch(() => undefined);
+  }
 }
 
 /** After a change of viewport: two frames for the layout, and a moment for anything it fetched —
@@ -2027,8 +3212,10 @@ async function grab(
    */
   try {
     const take = () => (region ? contents.capturePage(region) : contents.capturePage());
-    // On screen, the pane's own surface is copied. Off it, the tab is lent to the stage first.
-    const image = onScreen(one) ? await take() : await onStage(one, take);
+    // On screen, the pane's own surface is copied. Off it, the tab is lent to the stage first —
+    // and a copy that fails on screen is tried once more there, because "on screen" is the app's
+    // belief about the pane and the window can be away in ways it is not told about.
+    const image = onScreen(one) ? await take().catch(() => onStage(one, take)) : await onStage(one, take);
     /* Resized to the **page's** own pixels, not the widget's.
      *
      * It used to target the widget's width, which was the same number until a viewport could be
@@ -2055,8 +3242,28 @@ async function grab(
   }
 }
 
-/** Is this tab painted in a pane right now — the front tab of a browser a pane is showing? */
+/**
+ * Is this tab painted in a pane right now — the front tab of a browser a pane is showing, in a
+ * window that is itself on screen?
+ *
+ * **The window half is what most failed pictures were.** Closing Kith's window hides it and
+ * leaves its layout as it was, so the pane still had a rectangle and this said yes. A view in a
+ * hidden or minimized window that has navigated since has no surface to copy, and `capturePage`
+ * fails with `UnknownVizError` (reproduced, Electron 43: navigate after `hide()` or `minimize()`
+ * → UnknownVizError, and `Page.captureScreenshot` hangs; the same view lent to the stage → fine).
+ * 61 of 65 failed `look`s from Oct 28 to Dec 7 had a good one within a minute in the same chat,
+ * and most were at four in the morning — Kith working with his window closed.
+ */
 function onScreen(one: Held): boolean {
+  const window = getMainWindow();
+  const showing = !!window && !window.isDestroyed() && window.isVisible() && !window.isMinimized();
+  return showing && paneShows(one);
+}
+
+/** Does a pane show this tab — whether or not the window that pane is in is on screen? What a
+ *  view lent to the stage goes back to: hidden behind a closed window, but shown in its pane, so
+ *  it is there when the window comes back without waiting for the pane to measure again. */
+function paneShows(one: Held): boolean {
   const pane = one.browser.rect;
   return one.browser.active === one && !!pane && pane.width >= 1 && pane.height >= 1;
 }
@@ -2102,7 +3309,7 @@ function onStage<T>(one: Held, work: () => Promise<T>): Promise<T> {
       }
       one.contents.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
       // A pane may have started showing this tab while it was away; put it where the pane wants it.
-      if (onScreen(one) && one.browser.rect) {
+      if (paneShows(one) && one.browser.rect) {
         one.bounds = null;
         applyBounds(one, fitted(one.browser.rect, one.viewport));
         showNow(one);
@@ -2387,6 +3594,8 @@ function makeTab(browser: Browser, partition: string): Held {
     scale: 1,
     popups: new Set(),
     downloaded: 0,
+    downloads: [],
+    recording: null,
     frame: null,
     pixels: null,
     stoppedAt: 0,
@@ -2417,6 +3626,13 @@ function makeTab(browser: Browser, partition: string): Held {
   applyBounds(one, { ...DEFAULT_BOUNDS, scale: 1 });
   hideNow(one);
   watch(one);
+  // Before the first page, so a dialog, a console line or a request from its very first moment
+  // is seen — a dialog the session was not watching for blocks the page with nothing to answer it.
+  // A tab has no target to turn the domains on in until something loads, so it loads a blank page
+  // first; `loadInto` waits for the session before the real page, which then starts with the
+  // dialog, perf and WebMCP wrappers already in it (without this a fast local page beat them).
+  void cdpFor(contents.webContents).start();
+  void contents.webContents.loadURL("about:blank").catch(() => undefined);
   return one;
 }
 
@@ -2484,22 +3700,62 @@ function harden(partition: string): void {
     callback({ cancel: refused });
   });
 
-  target.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  target.setPermissionCheckHandler(() => false);
+  // Nothing a page asks for is granted — except a location that `emulate` made up for that tab.
+  target.setPermissionRequestHandler((contents, permission, callback) =>
+    callback(permission === "geolocation" && !!contents && placed.has(contents.id)),
+  );
+  target.setPermissionCheckHandler((contents, permission) => permission === "geolocation" && !!contents && placed.has(contents.id));
   // Downloads go nowhere. Nothing in Kith serves files a page saved, and a save dialog opening
   // over the app from a page in a tab is not something anybody asked for.
   //
   // Said, though, rather than swallowed. A link that turns out to be a file used to do nothing
   // at all — to the person clicking it and to the model opening it — which reads as a broken
   // link rather than as a browser that declines to save files.
+  /* Downloads. A file the *person* asks for — the tab is on screen and Kith is not acting on it —
+   * gets the ordinary save dialog. One that comes of Kith's acting, or of a tab nobody can see,
+   * is saved without a dialog into a holding folder in the app's data, listed on his next answer,
+   * and put into his folder only when he keeps it (`downloads` with a path) — which the server
+   * gates like any write, and like any other act on a website you are signed into.
+   *
+   * Executables and installers are refused either way for him: the 2026 baseline every agent
+   * browser holds (Antigravity, Atlas), and the one download that is an action rather than a file. */
   target.on("will-download", (event, item, source) => {
-    event.preventDefault();
     const one = [...browsers.values()]
       .flatMap((browser) => browser.tabs)
       .find((view) => view.contents.webContents === source);
-    if (!one) return;
+    if (!one) {
+      event.preventDefault();
+      return;
+    }
     one.downloaded = Date.now();
-    one.failure = downloadRefused(item.getFilename() || item.getURL());
+    if (cdpFor(one.contents.webContents).personsTurn) return; // theirs: Electron's own save dialog
+    const name = safeFileName(item.getFilename() || "download");
+    if (EXECUTABLE.test(name)) {
+      event.preventDefault();
+      one.failure = `${name} is a program or an installer, and this browser does not download those for Kith.`;
+      announce(one);
+      return;
+    }
+    const held: Download = {
+      id: `d${(downloadSeq += 1)}`,
+      name,
+      url: item.getURL(),
+      page: one.contents.webContents.getURL(),
+      bytes: item.getTotalBytes(),
+      state: "downloading",
+      path: holdingPath(one.owner, name),
+      told: false,
+    };
+    item.setSavePath(held.path);
+    one.downloads.push(held);
+    item.on("updated", () => {
+      held.bytes = Math.max(held.bytes, item.getReceivedBytes());
+    });
+    item.once("done", (_done, state) => {
+      held.state = state === "completed" ? "done" : state;
+      held.bytes = item.getReceivedBytes();
+      announce(one);
+    });
     announce(one);
   });
 
@@ -2633,7 +3889,87 @@ function isLoopback(hostname: string): boolean {
 
 /** What the person and the model are told when an address is a file. */
 function downloadRefused(name: string): string {
-  return `${name} is a file download, and this browser does not save files.`;
+  return `${name} is a file download — see \`downloads\`.`;
+}
+
+/** A file the page gave Kith, held until he keeps it. */
+export interface Download {
+  id: string;
+  name: string;
+  url: string;
+  /** The page it came from: what a `blob:` or `data:` download — most "Export" buttons — is
+   *  judged by, having no host of its own. */
+  page: string;
+  bytes: number;
+  state: "downloading" | "done" | "cancelled" | "interrupted";
+  path: string;
+  /** Said on an answer already, so it is said once. */
+  told: boolean;
+}
+
+let downloadSeq = 0;
+
+/** Programs and installers: never downloaded for him. Archives and documents are. */
+const EXECUTABLE = /\.(dmg|pkg|mpkg|app|exe|msi|msix|com|scr|bat|cmd|command|tool|ps1|vbs|jar|apk|aab|ipa|deb|rpm|run|bin|workflow|scpt|terminal)$/i;
+
+function safeFileName(name: string): string {
+  return name.replace(/[/\\:\0]/g, "_").replace(/^\.+/, "").slice(0, 180) || "download";
+}
+
+/** Holding folders older than this are cleared when a new file arrives: kept, a download is in his
+ *  folder already; not kept in a week, it was not wanted. */
+const HOLD_DAYS = 7;
+
+function prune(root: string): void {
+  try {
+    const cutoff = Date.now() - HOLD_DAYS * 86_400_000;
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      const where = path.join(root, entry.name);
+      if (fs.statSync(where).mtimeMs < cutoff) fs.rmSync(where, { recursive: true, force: true });
+    }
+  } catch {
+    /* tidying; never in the way of the file that arrived */
+  }
+}
+
+/** Where a download waits: the app's data, one folder per conversation, never his folder. */
+function holdingPath(owner: string, name: string): string {
+  const root = path.join(app.getPath("userData"), "browser-downloads");
+  prune(root);
+  const dir = path.join(root, safeFileName(owner || "browser"));
+  fs.mkdirSync(dir, { recursive: true });
+  return path.join(dir, `${randomUUID().slice(0, 8)}-${name}`);
+}
+
+function sizeOf(bytes: number): string {
+  return bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)}MB` : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)}kB` : `${bytes}B`;
+}
+
+function downloadLine(held: Download): string {
+  const from = shortUrl(held.url);
+  return `${held.id} ${held.name} ${sizeOf(held.bytes)} ${held.state === "done" ? "" : `(${held.state}) `}from ${from}`.replace(/\s+/g, " ").trim();
+}
+
+/** Downloads in this conversation's tabs not yet said on an answer — said once each. */
+export function newDownloads(at: Target): string[] {
+  const browser = browsers.get(at.owner);
+  if (!browser) return [];
+  const fresh = browser.tabs.flatMap((one) => one.downloads).filter((held) => !held.told && held.state !== "downloading");
+  for (const held of fresh) held.told = true;
+  return fresh.map(downloadLine);
+}
+
+/** Every download this conversation's browser holds, or one of them in full. */
+export function downloadsOf(at: Target, id = ""): { downloads: string } | { download: Download } {
+  const browser = browsers.get(at.owner);
+  const all = browser ? browser.tabs.flatMap((one) => one.downloads) : [];
+  if (id) {
+    const found = all.find((held) => held.id === id);
+    if (!found) throw new Error(`${id} is not a download here — \`downloads\` lists them.`);
+    return { download: found };
+  }
+  for (const held of all) held.told = true;
+  return { downloads: all.length ? all.map(downloadLine).join("\n") : "nothing has been downloaded in this conversation's browser" };
 }
 
 /** A navigation something else cut short — a redirect, a newer navigation, a download. */
@@ -2675,6 +4011,29 @@ function watch(one: Held): void {
   contents.on("render-process-gone", () => {
     one.live = false;
     one.emulated = null;
+  });
+  /* "You have unsaved changes" — a page's beforeunload. Electron's default is to cancel the
+   * navigation *silently*, and real input gives a page the user activation it needs to arm one, so
+   * every `open` away from an editor Kith had typed in quietly went nowhere (reproduced in the
+   * harness). When Kith is the one leaving, he leaves, and the answer says what the page asked;
+   * when the person is, they get the question every browser asks. */
+  contents.on("will-prevent-unload", (event) => {
+    if (!cdpFor(contents).personsTurn) {
+      event.preventDefault();
+      recordProblem(one, "console", "the page warned about unsaved changes when it was left; it was left anyway");
+      return;
+    }
+    const window = getMainWindow();
+    const options = {
+      type: "question" as const,
+      buttons: ["Leave", "Stay"],
+      defaultId: 1,
+      cancelId: 1,
+      message: "Leave this page?",
+      detail: "Changes you made on it may not be saved.",
+    };
+    const choice = window && !window.isDestroyed() ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options);
+    if (choice === 0) event.preventDefault();
   });
   contents.on("did-start-navigation", (details) => {
     const said = details as unknown as { isMainFrame?: boolean; isSameDocument?: boolean };

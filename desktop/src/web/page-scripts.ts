@@ -514,7 +514,7 @@ export interface Stale {
  * never landed. And a loose match prefers the **shortest** label that contains the words, so
  * `click(text: "Sign in")` finds the button and not the card that happens to mention it.
  */
-export function locate(selector: string, text: string, ref = ""): string {
+export function locate(selector: string, text: string, ref = "", anything = false): string {
   const wanted = JSON.stringify(text.toLowerCase());
   const css = JSON.stringify(selector);
   const named = JSON.stringify(ref);
@@ -567,6 +567,17 @@ export function locate(selector: string, text: string, ref = ""): string {
         clickable
           .filter((one) => label(one).toLowerCase().includes(${wanted}))
           .sort((a, b) => label(a).length - label(b).length)[0] ||
+        null;
+    }
+    /* Hover and drag aim at things that are not controls — a card, a row, a tooltip's anchor — so
+     * they may take any visible element whose own words match, the innermost one. */
+    if (!el && ${wanted} && ${anything ? "true" : "false"}) {
+      const own = (one) => [...one.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ");
+      const all = [...document.body.querySelectorAll("*")].filter(visible);
+      el =
+        all.find((one) => squash(own(one)).toLowerCase() === ${wanted}) ||
+        all.filter((one) => squash(one.innerText).toLowerCase() === ${wanted}).pop() ||
+        all.filter((one) => squash(one.innerText).toLowerCase().includes(${wanted})).pop() ||
         null;
     }
     if (el) {
@@ -1039,6 +1050,213 @@ export function pressKey(named: { key: string; code: string; keyCode: number }):
     }
     el.dispatchEvent(new KeyboardEvent("keyup", shape));
     return { did, on: el === document.body ? "" : describe(el) };
+  })()`;
+}
+
+/**
+ * What is under a point, as a click's answer names it — or null when nothing is.
+ *
+ * The half of `dispatchClick` that does not click: with input going through the DevTools
+ * protocol as real, trusted events, the page is asked only what is there, so the answer can still
+ * say what the click actually hit rather than what was aimed at.
+ */
+export function pointLabel(x: number, y: number): string {
+  const at = `${Number(x) || 0}, ${Number(y) || 0}`;
+  return `(() => {
+    const el = document.elementFromPoint(${at});
+    if (!el) return null;
+    return (el.innerText || el.getAttribute("aria-label") || el.value || "").replace(/\\s+/g, " ").trim().slice(0, 60) || el.tagName.toLowerCase();
+  })()`;
+}
+
+/**
+ * The page's state as a key press can change it: what has focus, what is in it, where the caret
+ * is, the address and the scroll. Taken either side of a trusted key so the answer can say what
+ * the key did — the browser carries out a real key's default itself now, so there is nothing to
+ * report from doing it by hand.
+ */
+export function keyState(): string {
+  return `(() => {
+    const el = document.activeElement || document.body;
+    const describe = (one) =>
+      (one.labels && one.labels[0] && one.labels[0].innerText.trim()) ||
+      one.getAttribute("aria-label") ||
+      one.getAttribute("placeholder") ||
+      (one.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 40) ||
+      one.tagName.toLowerCase();
+    let value = "";
+    if ("value" in el && typeof el.value === "string") value = el.value;
+    else if (el.isContentEditable) value = el.innerText;
+    let caret = -1;
+    try { caret = typeof el.selectionStart === "number" ? el.selectionStart : -1; } catch {}
+    return {
+      focus: el === document.body ? "" : describe(el),
+      value: value.slice(0, 2000),
+      caret,
+      url: location.href,
+      scroll: Math.round(scrollY),
+      checked: "checked" in el ? !!el.checked : null,
+      selected: el instanceof HTMLSelectElement ? (el.options[el.selectedIndex] || {}).text || "" : null,
+    };
+  })()`;
+}
+
+/**
+ * Draw each listed element's ref on the page, for one picture: a box round it and its `e12` at
+ * its corner — the "set-of-marks" picture vision models are best at naming things in. Drawn in a
+ * layer of its own that takes no clicks, removed by `unlabelRefs` straight after the capture.
+ */
+export function labelRefs(): string {
+  return `(() => {
+    const held = window.__kithRefs;
+    if (!held) return 0;
+    document.getElementById("__kith-labels")?.remove();
+    const layer = document.createElement("div");
+    layer.id = "__kith-labels";
+    layer.setAttribute("style", "position:fixed;inset:0;z-index:2147483647;pointer-events:none;");
+    let drawn = 0;
+    for (const [ref, known] of held.refs) {
+      const el = known.el.deref();
+      if (!el || !el.isConnected) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) continue;
+      const box = document.createElement("div");
+      box.setAttribute("style", "position:fixed;box-sizing:border-box;border:2px solid #ff2d55;border-radius:3px;left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px;");
+      const tag = document.createElement("div");
+      tag.textContent = ref;
+      tag.setAttribute("style", "position:fixed;left:" + Math.max(0, r.left) + "px;top:" + Math.max(0, r.top - 14) + "px;font:bold 11px/14px -apple-system,system-ui,sans-serif;color:#fff;background:#ff2d55;padding:0 3px;border-radius:3px;");
+      layer.append(box, tag);
+      drawn += 1;
+    }
+    document.documentElement.append(layer);
+    return drawn;
+  })()`;
+}
+
+export function unlabelRefs(): string {
+  return `document.getElementById("__kith-labels")?.remove()`;
+}
+
+/**
+ * An accessibility check of the page as it stands: the WCAG 2.2 AA failures that matter most and
+ * can be decided from the page itself — names, contrast, structure, target size. Not axe (that is
+ * a download); the same rules for the cases they share, each issue naming the element by its ref
+ * when the element list gave it one, so the fix can be clicked to.
+ */
+export function a11yAudit(): string {
+  return `(() => {
+    const held = window.__kithRefs;
+    const refOf = (el) => (held && held.of.get(el)) || "";
+    const squash = (s) => String(s || "").replace(/\\s+/g, " ").trim();
+    const visible = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) return false;
+      const cs = getComputedStyle(el);
+      return cs.visibility !== "hidden" && cs.display !== "none" && Number(cs.opacity) > 0.01;
+    };
+    const nameOf = (el) => {
+      const by = el.getAttribute("aria-labelledby");
+      if (by) { const t = by.split(/\\s+/).map((id) => document.getElementById(id)).filter(Boolean).map((n) => n.innerText).join(" "); if (squash(t)) return squash(t); }
+      if (squash(el.getAttribute("aria-label"))) return squash(el.getAttribute("aria-label"));
+      if (el.labels && el.labels.length) { const t = [...el.labels].map((l) => l.innerText).join(" "); if (squash(t)) return squash(t); }
+      if (el.tagName === "IMG" || el.tagName === "AREA" || (el.tagName === "INPUT" && el.type === "image")) return squash(el.getAttribute("alt"));
+      if (el.tagName === "INPUT" && ["submit", "button", "reset"].includes(el.type)) return squash(el.value);
+      const inner = squash(el.innerText) || squash([...el.querySelectorAll("img[alt], svg title")].map((n) => n.getAttribute ? (n.getAttribute("alt") || n.textContent) : n.textContent).join(" "));
+      return inner || squash(el.getAttribute("title"));
+    };
+    const describe = (el) => {
+      const ref = refOf(el);
+      const tag = el.tagName.toLowerCase();
+      const text = squash(el.innerText || el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("placeholder") || el.getAttribute("name") || el.id || "").slice(0, 40);
+      return (ref ? ref + " " : "") + tag + (text ? ' "' + text + '"' : el.className && typeof el.className === "string" ? "." + el.className.split(/\\s+/)[0] : "");
+    };
+    const issues = [];
+    const add = (rule, el, said) => issues.push({ rule, what: el ? describe(el) : "the page", said });
+
+    // The page itself.
+    if (!squash(document.documentElement.getAttribute("lang"))) add("lang", null, "<html> has no lang, so screen readers guess the language");
+    if (!squash(document.title)) add("title", null, "the page has no <title>");
+    if (!document.querySelector("main, [role=main]")) add("landmark", null, "no <main> landmark to skip to");
+    let last = 0;
+    for (const h of document.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+      if (!visible(h)) continue;
+      const level = Number(h.tagName[1]);
+      if (last && level > last + 1) add("headings", h, "h" + last + " is followed by h" + level + " — a level skipped");
+      last = level;
+    }
+    const ids = new Map();
+    for (const el of document.querySelectorAll("[id]")) ids.set(el.id, (ids.get(el.id) || 0) + 1);
+    for (const [id, n] of ids) if (n > 1 && id) add("duplicate-id", null, 'id "' + id + '" is used ' + n + " times");
+
+    // Things with no name.
+    for (const img of document.querySelectorAll("img")) {
+      if (!visible(img) || img.getAttribute("role") === "presentation" || img.getAttribute("aria-hidden") === "true") continue;
+      if (!img.hasAttribute("alt")) add("image-alt", img, "an image with no alt text (alt=\\"\\" if it is decoration)");
+    }
+    const controls = document.querySelectorAll("button, a[href], [role=button], [role=link], input:not([type=hidden]), select, textarea, [role=checkbox], [role=switch], [role=tab], [role=menuitem]");
+    const small = [];
+    for (const el of controls) {
+      if (!visible(el)) continue;
+      const name = nameOf(el);
+      const field = /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) && !["submit", "button", "reset", "image"].includes(el.type);
+      if (!name) {
+        if (field && squash(el.getAttribute("placeholder"))) add("label", el, "a field labelled only by its placeholder, which disappears as you type");
+        else add(field ? "label" : "name", el, field ? "a field with no label" : "a control with no accessible name — a screen reader says only its role");
+      }
+      if (el.getAttribute("aria-hidden") === "true" || el.closest("[aria-hidden=true]")) add("aria-hidden", el, "focusable but hidden from screen readers");
+      if (el.tabIndex > 0) add("tabindex", el, "tabindex=" + el.tabIndex + " jumps the tab order");
+      const r = el.getBoundingClientRect();
+      if (!field && el.tagName !== "A" && (r.width < 24 || r.height < 24) && r.width > 0) small.push([el, r]);
+    }
+    // WCAG 2.5.8: under 24×24px fails only when a 24px circle centred on it reaches another target —
+    // a slim button with room around it passes.
+    const targets = [...controls].filter(visible).map((el) => [el, el.getBoundingClientRect()]);
+    for (const [el, r] of small) {
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const crowded = targets.some(([other, o]) => {
+        if (other === el || other.contains(el) || el.contains(other)) return false;
+        const dx = Math.max(o.left - cx, 0, cx - o.right), dy = Math.max(o.top - cy, 0, cy - o.bottom);
+        return Math.hypot(dx, dy) < 12;
+      });
+      if (crowded) add("target-size", el, Math.round(r.width) + "×" + Math.round(r.height) + "px and crowded — under 24×24px with another target within reach");
+    }
+
+    // Contrast of text against what is actually behind it.
+    const rgba = (c) => { const m = c.match(/rgba?\\(([^)]+)\\)/); if (!m) return null; const p = m[1].split(/[,\\s/]+/).filter(Boolean).map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
+    const lum = ({ r, g, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+    const behind = (el) => {
+      let layers = [];
+      for (let n = el; n; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.backgroundImage && cs.backgroundImage !== "none") return null; // a picture or gradient: cannot be judged here
+        const c = rgba(cs.backgroundColor);
+        if (c && c.a > 0) { layers.push(c); if (c.a >= 1) break; }
+      }
+      let base = { r: 255, g: 255, b: 255 };
+      for (const c of layers.reverse()) base = { r: c.r * c.a + base.r * (1 - c.a), g: c.g * c.a + base.g * (1 - c.a), b: c.b * c.a + base.b * (1 - c.a) };
+      return base;
+    };
+    const seenText = new Set();
+    let checked = 0;
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node && checked < 600; node = walker.nextNode()) {
+      const el = node.parentElement;
+      if (!el || seenText.has(el) || !squash(node.textContent) || !visible(el)) continue;
+      seenText.add(el);
+      checked += 1;
+      const cs = getComputedStyle(el);
+      const fg = rgba(cs.color);
+      const bg = behind(el);
+      if (!fg || !bg) continue;
+      const fore = { r: fg.r * fg.a + bg.r * (1 - fg.a), g: fg.g * fg.a + bg.g * (1 - fg.a), b: fg.b * fg.a + bg.b * (1 - fg.a) };
+      const [hi, lo] = [lum(fore), lum(bg)].sort((a, b) => b - a);
+      const ratio = (hi + 0.05) / (lo + 0.05);
+      const size = parseFloat(cs.fontSize);
+      const large = size >= 24 || (size >= 18.66 && Number(cs.fontWeight) >= 700);
+      const needs = large ? 3 : 4.5;
+      if (ratio < needs) add("contrast", el, ratio.toFixed(2) + ":1, needs " + needs + ":1");
+    }
+    return { issues: issues.slice(0, 200), total: issues.length, checkedText: checked };
   })()`;
 }
 

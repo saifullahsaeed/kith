@@ -85,6 +85,42 @@ def write(
             body.append(f"await {locator}.selectOption({{ label: {_js(step.get('option', ''))} }});")
         elif kind == "press":
             body.append(f"await page.keyboard.press({_js(step.get('key', ''))});")
+        elif kind == "hover":
+            role, label = str(step.get("role") or ""), str(step.get("name") or "")
+            if step.get("selector"):
+                body.append(f"await page.locator({_js(step['selector'])}).first().hover();")
+            elif role and label:
+                body.append(f"await page.getByRole({_js(role)}, {{ name: {_js(label)} }}).first().hover();")
+            elif label:
+                body.append(f"await page.getByText({_js(label)}).first().hover();")
+        elif kind == "drag":
+            def find(selector: str, label: str) -> str:
+                return f"page.locator({_js(selector)}).first()" if selector else f"page.getByText({_js(label)}).first()"
+
+            source = find(str(step.get("fromSelector") or ""), str(step.get("from") or ""))
+            target = find(str(step.get("toSelector") or ""), str(step.get("to") or ""))
+            if "," in str(step.get("to") or "") and not step.get("toSelector"):
+                body.append(f"// Dragged {step.get('from')} by an offset ({step.get('to')}) — use page.mouse to repeat it.")
+                notes.append("One drag was by an offset rather than onto an element; write it with page.mouse.")
+            else:
+                body.append(f"await {source}.dragTo({target});")
+        elif kind == "dialog":
+            # Armed before the act that opens it — the same order Playwright's handler wants.
+            if step.get("accept"):
+                text = f"{_js(step['text'])}" if "text" in step else ""
+                body.append(f"page.once('dialog', (dialog) => dialog.accept({text}));")
+            else:
+                body.append("page.once('dialog', (dialog) => dialog.dismiss());")
+        elif kind == "upload":
+            files = ", ".join(_js(one) for one in step.get("files") or [])
+            body.append(f"await page.locator('input[type=file]').first().setInputFiles([{files}]);")
+            notes.append("It uploads files by name; put them beside the test or give their paths.")
+        elif kind == "js":
+            body.append(f"// Ran in the page while checking: {str(step.get('code') or '')[:120]}")
+            notes.append(
+                "Some steps were JavaScript run in the page, not something a person did — the test "
+                "does not repeat them; check they were only reading."
+            )
         elif kind == "wait":
             checks += 1
             gone = bool(step.get("gone"))

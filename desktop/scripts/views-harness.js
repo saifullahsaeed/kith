@@ -96,9 +96,80 @@ const PAGES = {
     ${["Inbox", "Drafts", "Sent", "Archive", "Spam", "Trash", "Labels", "Settings", "Help", "Feedback"].map((name) => `<button>${name}</button>`).join("")}</body>`,
   // A white page with a blue box, which a button turns green — a change to one part of it.
   "/swatch": `<!doctype html><title>Swatch</title><body style="margin:0;background:#fff">
-    <button style="position:absolute;left:10px;top:10px" onclick="document.getElementById('box').style.background = '#0a0'; this.blur()">Mark</button>
+    <!-- Unstyled: a real click leaves the pointer over the button, and a native button's hover
+         shading would count as a change beside the one this page is about. -->
+    <button style="all:unset;position:absolute;left:10px;top:10px;cursor:pointer" onclick="document.getElementById('box').style.background = '#0a0'; this.blur()">Mark</button>
     <div id="box" style="position:absolute;left:600px;top:300px;width:60px;height:60px;background:#00f"></div></body>`,
+  // Everything the DevTools-driven acts touch: trusted clicks, a hover menu, keys, a confirm, a
+  // file input behind a button, a native drag and drop, a colour scheme, a console line, a fetch.
+  "/trusted": `<!doctype html><title>Trusted</title>
+    <style>#menu{display:none} #hov:hover + #menu{display:block}
+    @media (prefers-color-scheme: dark){#scheme::after{content:"dark"}}
+    @media (prefers-color-scheme: light){#scheme::after{content:"light"}}</style><body>
+    <button id="b" onclick="log('click:' + event.isTrusted + ':' + event.detail)" ondblclick="log('dbl')" oncontextmenu="event.preventDefault(); log('ctx')">Press me</button>
+    <div id="hov" onmouseenter="log('enter:' + event.isTrusted)">Hover me</div><div id="menu">Secret menu</div>
+    <input id="k" aria-label="Keys" onkeydown="log('key:' + event.key + ':' + event.ctrlKey + ':' + event.shiftKey + ':' + event.isTrusted)">
+    <input id="q" aria-label="Search" oninput="window.inputs = (window.inputs || 0) + 1">
+    <button onclick="window.answer = confirm('Delete it?'); log('confirmed:' + window.answer)">Delete</button>
+    <button onclick="window.named = prompt('Your name?', 'anon'); log('named:' + window.named)">Name me</button>
+    <p id="scheme"></p>
+    <input type="file" id="f" style="display:none" onchange="log('file:' + this.files[0].name)">
+    <button onclick="document.getElementById('f').click()">Attach</button>
+    <div id="src" draggable="true" ondragstart="event.dataTransfer.setData('text/plain', 'moved')" style="width:120px;height:30px">Drag source</div>
+    <div id="dst" ondragover="event.preventDefault()" ondrop="event.preventDefault(); log('drop:' + event.dataTransfer.getData('text/plain'))" style="width:200px;height:60px;border:1px solid">Drop here</div>
+    <p id="log"></p>
+    <script>
+      window.events = [];
+      function log(x) { events.push(x); document.getElementById("log").textContent = events.join(" "); }
+      console.log("page ready", 42);
+      fetch("/api/data").then((r) => r.json()).then((d) => log("data:" + d.n));
+    </script></body>`,
+  "/api/data": '{"n": 5}',
+  // A page that shows what its API said, or that it failed.
+  "/orders": `<!doctype html><title>Orders</title><body><p id="out">loading</p><script>
+    fetch("/api/orders-list").then((r) => r.ok ? r.json().then((d) => "orders: " + d.length) : "error " + r.status, () => "network failed")
+      .then((t) => { document.getElementById("out").textContent = t; });
+    </script></body>`,
+  "/api/orders-list": "[1,2,3]",
+  // An editor that guards unsaved changes.
+  "/editor": `<!doctype html><title>Editor</title><body><textarea aria-label="Draft"></textarea><script>
+    document.querySelector("textarea").addEventListener("input", () => { window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ""; }; });
+    </script></body>`,
+  // A page offering WebMCP tools: one the current way, one the deprecated way, one taken back.
+  "/tools": `<!doctype html><title>Tools</title><body><p id="cart">0 items</p><script>
+    document.modelContext.registerTool({
+      name: "add_to_cart", description: "Add an item to the cart",
+      inputSchema: { type: "object", properties: { item: { type: "string" } }, required: ["item"] },
+      execute: async ({ item }) => { const p = document.getElementById("cart"); p.textContent = "1 items: " + item; return { content: [{ type: "text", text: "added " + item }] }; },
+    });
+    navigator.modelContext.registerTool({ name: "cart_total", description: "The total", execute: () => 42 });
+    const gone = new AbortController();
+    document.modelContext.registerTool({ name: "old_tool", description: "taken back", execute: () => 0 }, { signal: gone.signal });
+    gone.abort();
+    </script></body>`,
+  // A page that does some work: a 150ms task on the main thread, and a heading that is its LCP.
+  "/busy": `<!doctype html><title>Busy</title><body><h1 id="hero" style="font-size:48px">Big hello</h1>
+    <script>const t = performance.now(); while (performance.now() - t < 150) {}</script></body>`,
+  // Accessibility problems, one of each kind the audit names.
+  "/a11y": `<!doctype html><html><head></head><body>
+    <h1>Shop</h1><h3>Deals</h3>
+    <img src="/red" width="40" height="40">
+    <button style="width:16px;height:16px;padding:0"><svg width="10" height="10"></svg></button>
+    <input placeholder="Search">
+    <p style="color:#bbb;background:#fff">Faint text</p>
+    <span id="x">a</span><span id="x">b</span>
+    <button>Fine button with a name</button>
+    <div><button style="width:16px;height:16px;padding:0" aria-label="Previous">‹</button><button style="width:16px;height:16px;padding:0" aria-label="Next">›</button></div>
+    </body></html>`,
+  // Files a page hands over: one to keep, one that is an installer.
+  "/files": `<!doctype html><title>Files</title><body><a href="/report.csv">Report</a> <a href="/setup.dmg">Installer</a></body>`,
+  "/report.csv": "name,total\nA,1\n",
+  "/setup.dmg": "not really a disk image",
+  "/tall": '<!doctype html><title>Tall</title><body style="margin:0"><div style="height:3000px;background:linear-gradient(#f00,#00f)"></div></body>',
 };
+const TYPES = { "/api/data": "application/json", "/api/orders-list": "application/json", "/report.csv": "text/csv", "/setup.dmg": "application/octet-stream" };
+/** Answers that are downloads rather than pages. */
+const ATTACHMENT = { "/report.csv": "report.csv", "/setup.dmg": "setup.dmg" };
 const STATUS = { "/api/orders": 500 };
 /** Answers that take their time, in milliseconds — a server a click has to wait for. */
 const DELAY = { "/api/slow": 600 };
@@ -111,7 +182,10 @@ app.whenReady().then(async () => {
     const where = (request.url || "/").split("?")[0];
     const body = PAGES[where];
     setTimeout(() => {
-      response.writeHead(STATUS[where] ?? (body ? 200 : 404), { "Content-Type": "text/html; charset=utf-8" });
+      response.writeHead(STATUS[where] ?? (body ? 200 : 404), {
+        "Content-Type": TYPES[where] ?? "text/html; charset=utf-8",
+        ...(ATTACHMENT[where] ? { "Content-Disposition": `attachment; filename="${ATTACHMENT[where]}"` } : {}),
+      });
       response.end(body || "not here");
     }, DELAY[where] ?? 0);
   });
