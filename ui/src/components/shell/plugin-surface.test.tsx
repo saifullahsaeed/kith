@@ -40,6 +40,21 @@ function frameSaysReady(protocol = 1) {
   );
 }
 
+/**
+ * The frame says it is ready, again on every look, until the host has pushed into it.
+ *
+ * Once was a race. A ticket swap after the first mount resets `ready` to "no", and a single
+ * `ready` that landed before the swap was then never heard again — 1 run in 3 here, and the
+ * 0.9.0 CI run. A real frame says `ready` each time its document loads, so repeating it is what
+ * the frame does, not a test convenience.
+ */
+async function frameIsReadyAndPushedTo() {
+  await waitFor(() => {
+    frameSaysReady();
+    expect(pushes().some((one) => one.type === "render")).toBe(true);
+  });
+}
+
 function answer(body: unknown, ok = true) {
   return Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
 }
@@ -118,7 +133,7 @@ describe("what the host pushes into a plugin's frame", () => {
     render(<PluginSurface plugin="sketchpad" view="board" conversationId="c-1" />);
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
 
-    frameSaysReady();
+    await frameIsReadyAndPushedTo();
 
     await waitFor(() => {
       const sent = pushes().filter((one) => one.type === "render");
@@ -131,7 +146,7 @@ describe("what the host pushes into a plugin's frame", () => {
     const client = testQueryClient();
     render(<PluginSurface plugin="sketchpad" view="board" conversationId="c-1" />, { client });
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
-    frameSaysReady();
+    await frameIsReadyAndPushedTo();
     await waitFor(() => expect(pushes().filter((one) => one.type === "render")).toHaveLength(1));
 
     // What a `plugin_state` change does: `STALE_ON` invalidates `["plugins", "state"]`, which is
@@ -152,7 +167,7 @@ describe("what the host pushes into a plugin's frame", () => {
     revisions = { a: 3, b: 4 };
     render(<PluginSurface plugin="sketchpad" view="board" conversationId="c-1" />);
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
-    frameSaysReady();
+    await frameIsReadyAndPushedTo();
 
     // So two pushes carrying identical state carry the same `rev`, which is what lets a surface
     // tell "something changed" from "the host repainted me". A clock would make every repaint
@@ -169,11 +184,12 @@ describe("what the host pushes into a plugin's frame", () => {
     );
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
 
-    frameSaysReady(99);
-
     // A dropped message and an inert tab is the worst way for a third party to find out their
-    // plugin cannot talk to this build.
-    await waitFor(() => expect(getByText(/different version of Kith/)).toBeTruthy());
+    // plugin cannot talk to this build. Said again on every look, as a reloaded frame would.
+    await waitFor(() => {
+      frameSaysReady(99);
+      expect(getByText(/different version of Kith/)).toBeTruthy();
+    });
   });
 
   it("renders a placeholder rather than a frame for a plugin that is not installed", async () => {
@@ -220,8 +236,10 @@ describe("what a new frame is told", () => {
       <PluginSurface plugin="sketchpad" view="board" conversationId="c-1" />,
     );
     await waitFor(() => expect(document.querySelector("iframe")).toBeTruthy());
-    frameSaysReady();
-    await waitFor(() => expect(pushes().filter((one) => one.type === "asset")).toHaveLength(1));
+    await waitFor(() => {
+      frameSaysReady();
+      expect(pushes().filter((one) => one.type === "asset")).toHaveLength(1);
+    });
 
     // A new conversation mounts a new ticket, so the frame navigates to a different document.
     rerender(<PluginSurface plugin="sketchpad" view="board" conversationId="c-2" />);
@@ -230,9 +248,8 @@ describe("what a new frame is told", () => {
     await waitFor(() =>
       expect(document.querySelector("iframe")?.getAttribute("src")).toBe("/api/plugins/frame/t-2"),
     );
-    frameSaysReady();
-
     await waitFor(() => {
+      frameSaysReady();
       expect(pushes().filter((one) => one.type === "asset").length).toBeGreaterThan(1);
     });
   });
