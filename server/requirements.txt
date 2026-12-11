@@ -20,7 +20,12 @@ openrouter>=1.1,<2
 # pack is 4.3MB for about a hundred languages, which is a fair price for the alternative being
 # regular expressions over source code.
 tree-sitter>=0.23
-tree-sitter-language-pack>=1.13
+#
+# Held below 2: 2.0 replaced the API (`get_parser` is gone), and with an open range every fresh
+# install — CI and the release build — took it, so the outliner silently found no grammar and
+# 0.9.0's release build failed. Note that 1.x is not self-contained either: grammars download on
+# first use into ~/Library/Caches/tree-sitter-language-pack/<version>.
+tree-sitter-language-pack>=1.13,<2
 
 # The production WSGI server. Werkzeug's own docs say not to serve an application with its
 # development server, and this one is the backend of a desktop app that stays open all day.
