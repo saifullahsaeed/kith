@@ -813,6 +813,24 @@ def test_a_recording_becomes_a_video_in_his_folder(
 _REAL_PLAYWRIGHT = Path(__import__("os").environ.get("KITH_PLAYWRIGHT_DIR") or browser_tool._KITH_PLAYWRIGHT)
 
 
+def _playwright_can_launch() -> bool:
+    """Whether Playwright's own Chromium is there, asked of Playwright itself.
+
+    The package being in `node_modules` is not enough: the browser is a separate download. The
+    0.9.0 release runner had `npm ci`'d the interface, so the package was there and the browser
+    was not, and this test failed the release on an install step rather than on Kith."""
+    import subprocess
+
+    script = (
+        f"require({json.dumps(str(_REAL_PLAYWRIGHT))}).chromium.launch()"
+        ".then(b => b.close()).then(() => process.exit(0), () => process.exit(1))"
+    )
+    try:
+        return subprocess.run(["node", "-e", script], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 @pytest.mark.skipif(
     not _REAL_PLAYWRIGHT.exists() or not __import__("shutil").which("node"),
     reason="needs node and Playwright",
@@ -820,6 +838,8 @@ _REAL_PLAYWRIGHT = Path(__import__("os").environ.get("KITH_PLAYWRIGHT_DIR") or b
 def test_playwright_code_runs_in_its_own_browser_and_answers(monkeypatch, db: Path, never_the_real_workspace):
     """Real Playwright, real Chromium: the code's value, what it logged, a picture of where it
     ended — and nothing of the job (which can hold a site's logins) left in his folder."""
+    if not _playwright_can_launch():
+        pytest.skip("Playwright is installed but its Chromium is not (`npx playwright install`)")
     monkeypatch.setattr(browser_tool, "_KITH_PLAYWRIGHT", _REAL_PLAYWRIGHT)
     monkeypatch.setattr(
         renderer, "browse", lambda act, owner="", args=None: {"url": "about:blank", "title": ""}

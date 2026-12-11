@@ -913,7 +913,10 @@ class TestThePersonTalksToAnAgent:
         assert got["answered"] is True
         assert got["answer"] == "postgres"
         assert got["from"] == "your person"
-        assert any(m["kind"] == "note" and "postgres" in m["body"] for m in repo.agent_mail.waiting(db, chat))
+        # Waiting or already taken: the question `ask_up` sent asks for a handler turn, and when
+        # that turn starts late (a loaded runner) it takes this note along with the question.
+        notes = repo.agent_mail.waiting(db, chat) + repo.agent_mail.delivered(db, chat, kind="note")
+        assert any(m["kind"] == "note" and "postgres" in m["body"] for m in notes)
 
     def test_a_closed_agent_still_refuses_you(self, db, started, client):
         _, agent = started
