@@ -17,11 +17,12 @@
 import type { FC } from "react";
 import ReactMarkdown from "react-markdown";
 import { useAuiState } from "@assistant-ui/react";
-import { MARKDOWN_PLUGINS, MARKDOWN_REHYPE } from "@/lib/markdown-plugins";
+import { MARKDOWN_PLUGINS, useMarkdownRehype } from "@/lib/markdown-plugins";
 import { commandChip } from "@/lib/slash";
 
 export const UserMarkdownText: FC = () => {
   const said = useAuiState((s) => (s.part.type === "text" ? s.part.text : ""));
+  const rehype = useMarkdownRehype(said);
   if (!said) return null;
   // A message that opened with a command says so as a chip, the way the box drew it — not as a
   // word that reads like a typo, nor as the paragraph `/design` and skills are spelled out into.
@@ -31,14 +32,14 @@ export const UserMarkdownText: FC = () => {
     <div className="kith-user-markdown">
       {chip ? (
         <span
-          className="bg-kith/15 text-kith mb-1.5 inline-flex h-5 items-center rounded-md px-2 font-mono text-[11px] font-semibold"
+          className="bg-kith/15 text-kith mb-1.5 inline-flex h-5 items-center rounded-md px-2 font-mono text-ui-xs font-semibold"
           title="Sent with a command"
         >
           {chip.label}
         </span>
       ) : null}
       <ReactMarkdown
-        remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={MARKDOWN_REHYPE}
+        remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={rehype}
         components={{
           // Links open outward; everything else is styled from `index.css`, where the rules can
           // sit next to the composer's own and be kept honest against them.

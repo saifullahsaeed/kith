@@ -486,7 +486,7 @@ export function BrowserPane({
                 onAuxClick={(event) => {
                   if (event.button === 1) void ask("tab-close", { tab: tab.id });
                 }}
-                className="flex h-full min-w-0 flex-1 items-center gap-1.5 truncate ps-2.5 pe-6 text-start text-[11px]"
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 truncate ps-2.5 pe-6 text-start text-ui-xs"
               >
                 {tab.loading ? (
                   <span aria-label="loading" className="border-muted-foreground/60 size-2.5 flex-none animate-spin rounded-full border border-t-transparent" />
@@ -596,7 +596,7 @@ export function BrowserPane({
             type="button"
             onClick={() => setPanel((now) => (now === "viewport" ? "" : "viewport"))}
             title="The size this page is laid out at"
-            className="border-kith/40 bg-kith-soft text-kith ml-1 flex flex-none items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
+            className="border-kith/40 bg-kith-soft text-kith ml-1 flex flex-none items-center gap-1 rounded-full border px-2 py-0.5 text-ui-xs"
           >
             {status.viewport.width} × {status.viewport.height}
             {/* The page is laid out at the full size and painted smaller when the pane cannot
@@ -675,13 +675,13 @@ export function BrowserPane({
       </div>
 
       {picked ? (
-        <p className="border-border/60 text-muted-foreground flex-none border-t px-2.5 py-1 text-[11px]">
+        <p className="border-border/60 text-muted-foreground flex-none border-t px-2.5 py-1 text-ui-xs">
           {picked}
         </p>
       ) : null}
 
       {status.failure ? (
-        <p className="border-border/60 text-muted-foreground flex-none border-t px-2.5 py-1 text-[11px]">
+        <p className="border-border/60 text-muted-foreground flex-none border-t px-2.5 py-1 text-ui-xs">
           {status.failure}
         </p>
       ) : null}

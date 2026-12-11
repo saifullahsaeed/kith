@@ -1,12 +1,13 @@
 /**
  * An agent's own conversation, opened in a pane.
  *
- * Two promises, both made by the server and both easy for the interface to break. The person
- * cannot type to an agent — `POST /api/chat` and `/steer` answer 409 — so the pane must not offer
- * a composer, an edit pencil or a retry, each of which would only ever be refused. And nothing in
- * an agent's thread was written by the person: its task and everything its handler says come in
- * as `user` turns, mail from its own agents as `system` ones, and every one of them carries who
- * sent it. A thread that drew those as yours would be the app putting words in your mouth.
+ * Two promises. The person can write to an agent directly — a message starts it again, a steer
+ * reaches it at its next step, and its handler is told — so the pane offers the same composer as a
+ * chat of their own, under a banner saying whose agent it is. Editing and retrying stay off: they
+ * rewind an agent's history under its handler. And nothing in an agent's thread was written by
+ * the person unless they wrote it: its task and everything its handler says come in as `user`
+ * turns, mail from its own agents as `system` ones, and every one of them carries who sent it. A
+ * thread that drew those as yours would be the app putting words in your mouth.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -54,6 +55,13 @@ function detail({ asChat = false, endsWithPlain = false } = {}) {
         at: "",
         from: { id: "d1", name: "db", kind: "report" },
       },
+      // What the person wrote to it directly, as the server records it: headed for the agent.
+      {
+        role: "user",
+        parts: [{ kind: "text", text: "[From your person]\n\nSkip the docs." }],
+        at: "",
+        from: { id: "", name: "you", kind: "person" },
+      },
       // A message with no sender at the very end, where the edit pencil is shown — so whether it
       // is offered is decided by whose conversation this is, and nothing else.
       ...(endsWithPlain ? [{ role: "user", parts: [{ kind: "text", text: "plain words" }], at: "" }] : []),
@@ -74,13 +82,25 @@ const TREE = {
 const json = (body: unknown) =>
   new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 
+/** The agent's turn as `/attach` hands it over while it runs: a stream that has not ended. */
+function running() {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        new TextEncoder().encode("\n" + JSON.stringify({ type: "delta", role: "text", text: "Working on it" }) + "\n"),
+      );
+    },
+  });
+  return new Response(stream, { status: 200, headers: { "X-Kith-Turn": "t1" } });
+}
+
 /** Everything the pane asks for. `live` says whether the agent has a turn running right now. */
 function server({ live = false, asChat = false, endsWithPlain = false } = {}) {
   const calls: { url: string; method: string }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, method: init?.method ?? "GET" });
-    if (url.includes("/attach")) return new Response(null, { status: 204 });
+    if (url.includes("/attach")) return live ? running() : new Response(null, { status: 204 });
     if (url.includes("/checkpoints")) return json({ checkpoints: [] });
     if (url.endsWith("/api/chat/live")) return json({ conversations: live ? ["a1"] : [] });
     if (url.endsWith("/api/chat/a1/stop")) return json({ stopping: true });
@@ -112,15 +132,17 @@ afterEach(() => {
 });
 
 describe("an agent's conversation", () => {
-  it("has no composer — a banner says whose it is instead", async () => {
+  it("has a composer, under a banner saying whose agent it is and who hears", async () => {
     server();
     open();
 
     const banner = await screen.findByRole("note", { name: "This conversation is an agent's" });
     await waitFor(() =>
-      expect(banner).toHaveTextContent("api is an agent of backend — you talk to the conductor."),
+      expect(banner).toHaveTextContent(
+        "api is an agent of backend. What you write here goes to api directly, and backend is told.",
+      ),
     );
-    expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Send message" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry this turn" })).toBeNull();
   });
@@ -166,6 +188,18 @@ describe("an agent's conversation", () => {
     expect(opened).toHaveBeenCalledWith("h1");
   });
 
+  it("labels what you wrote to it as yours, without the heading the agent reads", async () => {
+    server();
+    open();
+
+    await screen.findByText("Skip the docs.");
+    const yours = document.querySelector<HTMLElement>('[data-role="user"][data-from="person"]');
+    expect(yours).not.toBeNull();
+    expect(yours!).toHaveTextContent("You");
+    expect(yours!).not.toHaveTextContent("[From your person]");
+    expect(yours!).not.toHaveTextContent("From you");
+  });
+
   it("draws an agent's report as a card from that agent", async () => {
     server();
     open();
@@ -178,21 +212,13 @@ describe("an agent's conversation", () => {
     expect(report!).not.toHaveTextContent("Woken");
   });
 
-  it("offers Stop only while a turn is running, and stops that agent's turn", async () => {
+  it("stops that agent's turn from the composer while it runs", async () => {
     const calls = server({ live: true });
     open();
 
-    const stop = await screen.findByRole("button", { name: "Stop api" });
+    await screen.findByRole("note", { name: "This conversation is an agent's" });
+    const stop = await screen.findByRole("button", { name: "Stop generating" });
     fireEvent.click(stop);
     await waitFor(() => expect(calls).toContainEqual({ url: "/api/chat/a1/stop", method: "POST" }));
-  });
-
-  it("offers no Stop while it is idle", async () => {
-    server();
-    open();
-
-    await screen.findByRole("note", { name: "This conversation is an agent's" });
-    await screen.findByText("Build the API.");
-    expect(screen.queryByRole("button", { name: "Stop api" })).toBeNull();
   });
 });

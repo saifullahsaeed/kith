@@ -79,7 +79,7 @@ export class ErrorBoundary extends Component<
           <p className="text-sm font-medium">{this.props.where} stopped working.</p>
           {/* The actual message, not a euphemism. Someone who can read "undefined is not a
               function" can tell you what they were doing when it happened. */}
-          <p className="text-muted-foreground max-w-sm font-mono text-[11px] break-words">
+          <p className="text-muted-foreground max-w-sm font-mono text-ui-xs break-words">
             {error.message || "No message was given."}
           </p>
         </div>
@@ -103,7 +103,7 @@ export class ErrorBoundary extends Component<
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="text-muted-foreground/60 hover:text-foreground text-[11px] underline-offset-2 hover:underline"
+            className="text-muted-foreground/60 hover:text-foreground text-ui-xs underline-offset-2 hover:underline"
           >
             Reload the window
           </button>

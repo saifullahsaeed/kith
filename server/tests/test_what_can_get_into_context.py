@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import inspect
 import json
-import re
-from typing import ClassVar
+from pathlib import Path
 
 import pytest
 
@@ -23,7 +22,8 @@ import kith.tools  # noqa: F401  — importing registers every tool
 from kith import settings
 from kith.infra import workspace as sandbox
 from kith.services import skills
-from kith.tools.registry import all_tools
+from kith.tools import host, output, registry, run_tool
+from kith.tools.registry import Tool
 
 
 def _shipped_skills() -> list[str]:
@@ -44,103 +44,41 @@ def _shipped_skills() -> list[str]:
 
 
 class TestNothingReturnsWithoutABound:
-    """A handler that can return arbitrary bytes needs a cap, a pager, or a reason."""
+    """A handler that can return arbitrary bytes cannot fill a turn.
 
-    #: Tools whose output is bounded by the shape of the thing rather than by a number:
-    #: a fixed set of rows, a single record, a status. Listed so the sweep stays a question
-    #: about the rest.
-    #: `publish` is here for the reason this class already warns about twice: it is matched on
-    #: prose. Its delegates are `git.pull` and `git.push`, whose docstrings say "until somebody
-    #: fetches" — and both return a single sentence built from `_last_line`, which is the bound.
-    #: `check_remote` is the same shape and matches for the same reason — it delegates to
-    #: `git.fetch`, whose whole return value is one sentence from `standing` or `_last_line`.
-    SELF_LIMITING: ClassVar[set[str]] = {"create_project", "publish", "check_remote"}
+    This was a sweep: every handler's source scanned for a cap of its own, because each tool had
+    to bound itself and one that forgot could return a megabyte. Since 2026-12-04 the bound is one
+    rule at the door every result comes through — `run_tool`, via `tools.output` — so it is asked
+    once, of the door, and the per-tool caps the sweep looked for are gone. `read_file` is the one
+    tool the rule leaves to itself, because it pages and says where the next page starts.
+    """
 
-    # Prose is stripped before either pattern is applied — see `_without_prose`. It used to be
-    # scanned along with the code, and every one of these words is one a comment about bulk
-    # reading naturally uses: `glob` was word-bounded because it sits inside "global", and a
-    # comment saying "leaves it global" flagged a memory tool that reads nothing at all. Then a
-    # comment quoting `find_symbol`'s own description — "'no matches' from grep is not evidence
-    # that nothing calls something" — flagged `find_symbol` for the same reason, which is when
-    # patching the pattern list stopped being the fix. The words stay bare now, including
-    # `fetch`, which has to keep matching `fetch_url`.
-    # `glob\b` rather than `glob`: stripping prose removes comments and docstrings but not string
-    # literals, and a tool telling him a memory "is global" is not globbing anything. `rglob(` and
-    # `glob.glob(` still match.
-    BULK = re.compile(r"read_text|read_bytes|run_command|_capture|fetch|browse|glob\b|grep|requests\.")
-    # `MAX_` rather than `_MAX_`: a bound is a bound whether the constant naming it is private
-    # to its module or exported. `outline.MAX_BYTES` and `repomap.MAX_BUDGET_TOKENS` are as
-    # real as `sandbox.files._MAX_WRITE`, and only the underscore told them apart.
-    GUARD = re.compile(r"paging\.page|_clip|_bounded|\[:\s*\d|MAX_|_OUTPUT_LIMIT|\[:limit\]|hits\[:")
+    @pytest.fixture
+    def flood(self, monkeypatch):
+        monkeypatch.setitem(
+            registry._REGISTRY,
+            "flood",
+            Tool("flood", "returns two megabytes", {}, (), lambda path, args: "x" * 2_000_000),
+        )
 
-    @staticmethod
-    def _without_prose(source: str) -> str:
-        """The code, with docstrings and comments taken out.
+    def test_a_tool_that_returns_too_much_comes_back_bounded(self, flood):
+        answer = run_tool("flood", {}, Path("."))
 
-        The question this test asks is what a handler *calls*, and prose about what it calls
-        answers it wrongly in both directions: a comment naming a bulk reader flags a tool that
-        does not read, and a comment naming a cap clears one that has none. Both have happened.
-        """
-        without_strings = re.sub(r'("""|\'\'\')(?:.|\n)*?\1', "", source)
-        return re.sub(r"#[^\n]*", "", without_strings)
+        assert len(json.dumps(answer)) < output.INLINE_CHARS + 1_000
 
-    @staticmethod
-    def _reachable_source(handler) -> str:
-        """The handler plus the bodies of what it delegates to, one level down.
+    def test_the_loop_reaches_tools_through_that_door(self, flood):
+        """The tool host the loop is given — a host calling handlers directly would skip the rule."""
+        answer = host(Path(".")).run("flood", {})
 
-        Most handlers are a single line — `return sandbox.glob(...)` — so reading only the
-        handler asks the question of the wrong function. The first version of this test did
-        exactly that and flagged six tools that are all properly bounded, which would have
-        trained the next person to ignore it.
-        """
-        try:
-            source = inspect.getsource(handler)
-        except (OSError, TypeError):
-            return ""
-        # From `def` onwards — `getsource` on a decorated function includes the `@tool(...)`
-        # block, so the *description* was being scanned as if it were code. Three tools whose
-        # descriptions say "or grep it" were flagged for reading in bulk; none of them greps
-        # anything. A test that matches prose is a test that gets ignored.
-        body = re.search(r"^def \w+\(", source, re.M)
-        if body:
-            source = source[body.start() :]
+        assert len(json.dumps(answer)) < output.INLINE_CHARS + 1_000
 
-        from kith.engine.code import outline as outline_service
-        from kith.engine.code import repomap as repomap_service
-        from kith.infra import websearch
+    def test_a_huge_file_is_read_a_page_at_a_time(self, never_the_real_workspace):
+        (Path(never_the_real_workspace) / "huge.txt").write_text("\n".join("y" * 80 for _ in range(50_000)))
 
-        # `registry` is how kith/tools/skills.py spells the skills service — an alias, not a
-        # different module. Getting that wrong made this test fail on an ImportError rather
-        # than on a finding, which is its own kind of useless.
-        modules = {
-            "sandbox": sandbox,
-            "websearch": websearch,
-            "skills": skills,
-            "registry": skills,
-            "outline_service": outline_service,
-            "repomap_service": repomap_service,
-        }
-        for module_name, attribute in re.findall(
-            r"\b(sandbox|websearch|skills|registry|outline_service|repomap_service)\.(\w+)", source
-        ):
-            target = getattr(modules[module_name], attribute, None)
-            if callable(target):
-                try:
-                    source += "\n" + inspect.getsource(target)
-                except (OSError, TypeError):
-                    continue
-        return source
+        answer = run_tool("read_file", {"path": "huge.txt"}, Path("."))
 
-    def test_every_bulk_reader_is_capped_or_paged(self):
-        loose = []
-        for name, tool in sorted(all_tools().items()):
-            if name in self.SELF_LIMITING:
-                continue
-            source = self._without_prose(self._reachable_source(tool.run))
-            paged = "PAGE_PARAMS" in str(tool.properties)
-            if self.BULK.search(source) and not self.GUARD.search(source) and not paged:
-                loose.append(name)
-        assert not loose, f"these read bulk with no cap and no pager, so one call can fill a turn: {loose}"
+        assert len(answer["result"]) < output.INLINE_CHARS
+        assert "offset=" in answer["result"], "a page has to say where the next one starts"
 
 
 class TestFetchingAPage:
@@ -169,8 +107,9 @@ class TestFetchingAPage:
 
         text = sandbox.web._html_to_text(markup)
 
-        # The old behaviour returned a few dozen characters here. The clip is 8,000.
-        assert len(text) > 7_000
+        # The old behaviour returned a few dozen characters here; then 8,000, the clip that was
+        # under every command. Nothing here cuts now — the rule at `run_tool` decides.
+        assert len(text) > 100_000
         assert "sentence number 1 of the article." in text
 
     def test_a_page_smaller_than_the_budget_arrives_whole(self):
@@ -185,12 +124,13 @@ class TestFetchingAPage:
         assert "--max-filesize" in source
         assert sandbox.web._MAX_FETCH_BYTES > 0
 
-    def test_a_command_still_has_its_output_clipped(self):
-        """Splitting `_capture` out must not have taken the clip off `shell`, whose output
-        goes to the model exactly as it is."""
-        result = sandbox.run_command("printf 'x%.0s' $(seq 1 40000)")
-        assert len(result.output) < 9_000
-        assert "truncated" in result.output
+    def test_a_commands_output_reaches_the_model_bounded(self):
+        """Nothing under `shell` cuts any more — a cut down there was made before anything could
+        save the rest. The one rule at `run_tool` bounds it, and saves what it leaves out."""
+        answer = run_tool("shell", {"command": "printf 'x%.0s' $(seq 1 200000)"}, Path("."))
+
+        assert len(answer["result"]["output"]) <= output.INLINE_CHARS
+        assert answer["result"]["outputFile"]
 
     def test_a_command_is_still_permission_checked(self):
         """`_capture` holds the gate now. If the split had left it behind, every shell call

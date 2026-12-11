@@ -6,9 +6,11 @@ It sits at the bottom so the six modules above it can depend on it and not on ea
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
-#: How long one shell command may take before it is stopped.
+#: How long one shell command is waited for.
 #:
 #: This was 900 — fifteen minutes — from when the shell was the only way to run anything, so
 #: it had to cover a full build. The effect was that a command which stuck waiting for
@@ -17,11 +19,16 @@ from dataclasses import dataclass
 #: timeout, they see him frozen.
 #:
 #: Three minutes covers an npm install on a cold cache, which is the honest upper bound for
-#: something you wait for. Genuinely long-lived work has `start_process` now, and genuinely
-#: long test suites have `run_tests` with its own limit — so the shell no longer has to be
-#: the tool that can do everything, and can be the tool that comes back.
+#: something you wait for. What happens at the end of it depends on who is waiting. The `shell`
+#: tool hands a command still running to the background-process registry, where it carries on
+#: and `check_process` follows it (see `shell.may_keep_running`). Every other caller — `grep`,
+#: `list_files` — cannot follow a process, so for them the command is stopped here, as before.
 _EXEC_TIMEOUT = 180
-_OUTPUT_LIMIT = 8_000
+
+#: How much of a tool's output reaches the model is decided once, above this layer, in
+#: `tools.output` — up to 50 KiB whole, past that the start and the end with the whole saved to a
+#: file. Nothing here cuts first: a cut made down here is made before anything could save the
+#: rest, which is how `grep`, `git diff` and a fetched page lost everything past 8,000 characters.
 
 
 class WorkspaceError(RuntimeError):
@@ -48,12 +55,42 @@ SandboxError = WorkspaceError
 
 
 @dataclass
+class StillRunning:
+    """A command that outlived the wait and was left running, for its caller to adopt.
+
+    Only ever produced inside `shell.may_keep_running`, whose one caller is the `shell` tool,
+    and it hands this straight to the background-process registry. Everything that registry
+    needs is here because none of it can be recovered afterwards: the output already goes to
+    `log` rather than a pipe, and the process leads its own group.
+    """
+
+    process: subprocess.Popen
+    #: Every byte it has printed, and will print. Outside the workspace, beside the other
+    #: background logs, because the turn's scratch area is cleared while it may still be writing.
+    log: Path
+    #: When it was started, as `time.time()`, so its "running for" counts from the real start.
+    started: float
+    cwd: str
+    #: How many bytes of `log` the result has already shown, so `check_process` starts after them.
+    read_to: int
+
+
+@dataclass
 class ExecResult:
-    exit_code: int
+    #: None only when `running` is set: a command that has not ended has no exit code.
+    exit_code: int | None
     output: str
+    running: StillRunning | None = None
 
 
-def _clip(text: str) -> str:
-    if len(text) > _OUTPUT_LIMIT:
-        return text[:_OUTPUT_LIMIT] + f"\n… [truncated, {len(text)} chars total]"
-    return text
+def _head_and_tail(text: str, head: int, tail: int, gap: str) -> str:
+    """The first ``head`` and last ``tail`` characters of ``text``, with ``gap`` between them.
+
+    ``gap`` is a sentence about what is missing and where to find it; the count of characters
+    left out is put in front of it here, so every caller says it the same way. Text short enough
+    to show whole is returned as it is.
+    """
+    if len(text) <= head + tail:
+        return text
+    hidden = len(text) - head - tail
+    return f"{text[:head]}\n\n… [{hidden:,} characters not shown — {gap}] …\n\n{text[-tail:]}"

@@ -134,6 +134,32 @@ def memories_by_level(path: Path, level: str, limit: int = 50, project_id: int |
         return [_public(row) for row in db.scalars(query).all()]
 
 
+def core_with_vectors(
+    path: Path, limit: int = 120, project_id: int | None = None
+) -> list[tuple[dict, array]]:
+    """The scoped ``core`` memories in pin order, each paired with its raw embedding vector.
+
+    :func:`memories_by_level` for the one caller that has to compare pins with each other:
+    :func:`services.memory_context.context_block`, which lets a fact that was saved many times
+    ride once. Same scope and the same order — most important first, then newest — so the copy
+    that survives is the one that would have been first anyway. Handed out for the reason
+    :func:`recent_recall_with_vectors` gives, and dropped by the caller after scoring.
+
+    ``limit`` is a pool, not the number pinned: copies and other projects' pins are taken out
+    *after* this, so a cap here at the pin count let twenty-three copies of one checkpoint fill
+    every slot ahead of the pins worth having.
+    """
+    query = (
+        select(Memory)
+        .where(Memory.level == "core")
+        .where(_scope(project_id))
+        .order_by(Memory.importance.desc(), Memory.id.desc())
+        .limit(limit)
+    )
+    with session(path) as db:
+        return [(_public(row), unpack_vector(row.embedding)) for row in db.scalars(query).all()]
+
+
 def recent_memories(path: Path, limit: int = 8, project_id: int | None = None) -> list[dict]:
     """The latest non-core memories — the 'back of your mind' that surfaces on its own.
 

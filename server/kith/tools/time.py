@@ -20,7 +20,7 @@ from pathlib import Path
 from kith.infra.db import repositories as repo
 from kith.kernel import clock
 from kith.services import reminders as reminder_service
-from kith.tools import paging
+from kith.tools import actions, paging
 from kith.tools.paging import PAGE_PARAMS
 from kith.tools.params import INT, STR
 from kith.tools.registry import tool
@@ -50,25 +50,7 @@ def _soonest(rows: list[dict]) -> list[dict]:
     return sorted(rows, key=lambda row: str(row.get("at") or ""))
 
 
-@tool(
-    "schedule",
-    "Set something to come back to you at a time. `in_minutes` or `at` for a one-off; "
-    "`every_minutes` or `daily_at` ('HH:MM' local) for a standing job that repeats. When it "
-    "comes due it surfaces to you so you can act on it, and a standing one then rolls to next "
-    "time. Use it to pace yourself, follow something up later, or not lose a thread. "
-    "**Not for waiting on a background task.** A test run, a build, a CI check come back to "
-    "you by themselves when they end, so a reminder to go and look is a round spent on an "
-    "answer that was already coming — this is for things nothing else will tell you about.",
-    {
-        "note": {**STR, "description": "What to remind yourself of, or to do each time."},
-        "in_minutes": {"type": "number", "description": "Once, this many minutes from now."},
-        "at": {**STR, "description": "Once, at an absolute ISO 8601 time (local zone if no offset)."},
-        "every_minutes": {**INT, "description": "Repeating, every this many minutes."},
-        "daily_at": {**STR, "description": "Repeating, once a day at this local 'HH:MM'."},
-    },
-    required=("note",),
-)
-def schedule(path: Path, args: dict):
+def _set(path: Path, args: dict):
     """The cadence arguments decide which it is, so the caller never has to name the kind.
 
     Reading the arguments rather than a `kind` flag is what makes the merge free: there is no
@@ -81,14 +63,6 @@ def schedule(path: Path, args: dict):
     return {**reminder_service.set_reminder(path, args), "kind": ONCE}
 
 
-@tool(
-    "list_schedules",
-    "Everything you have set to come back to you — one-off reminders that haven't fired and "
-    "standing jobs, with when each one is next. Each row says its `kind`: 'once' or "
-    "'repeating'.",
-    {**PAGE_PARAMS},
-    required=(),
-)
 def list_schedules(path: Path, args: dict):
     """One list, because "what have I got waiting" is one question.
 
@@ -110,16 +84,6 @@ def list_schedules(path: Path, args: dict):
     return {**paged, "items": items, "standing": len(standing)}
 
 
-@tool(
-    "cancel_schedule",
-    "Cancel something you set, by its id — a one-off reminder or a standing job. Pass `kind` "
-    "('once' or 'repeating', as `list_schedules` reports it) if you have it.",
-    {
-        "id": INT,
-        "kind": {**STR, "enum": [ONCE, REPEATING], "description": "Which one, if you know."},
-    },
-    required=("id",),
-)
 def cancel_schedule(path: Path, args: dict):
     """Ids are per-table, so the same number can name two different things.
 
@@ -151,3 +115,34 @@ def cancel_schedule(path: Path, args: dict):
     if wanted in there:
         return {"cancelled": repo.schedules.delete_schedule(path, wanted), "kind": REPEATING}
     return {"cancelled": repo.reminders.delete_reminder(path, wanted), "kind": ONCE}
+
+
+_ACTIONS = {
+    "set": (_set, ("note",)),
+    "list": (list_schedules, ()),
+    "cancel": (cancel_schedule, ("id",)),
+}
+actions.MERGED.add("schedule")
+
+
+@tool(
+    "schedule",
+    "Have something come back to you later. `set` (default): `in_minutes` or `at` for once, "
+    "`every_minutes` or `daily_at` ('HH:MM' local) for a standing job; when it is due it "
+    "surfaces to you. `list` shows what is waiting, `cancel` removes one by id. Not for waiting "
+    "on a test run, build or process — those come back to you on their own.",
+    {
+        "action": actions.action(_ACTIONS, "What to do.", default="set"),
+        "note": {**STR, "description": "set: what to remind yourself of, or to do each time."},
+        "in_minutes": {"type": "number", "description": "set: once, this many minutes from now."},
+        "at": {**STR, "description": "set: once, at an ISO 8601 time (local zone if no offset)."},
+        "every_minutes": {**INT, "description": "set: repeating, every this many minutes."},
+        "daily_at": {**STR, "description": "set: repeating, daily at this local 'HH:MM'."},
+        "id": {**INT, "description": "cancel: which one."},
+        "kind": {**STR, "enum": [ONCE, REPEATING], "description": "cancel: once or repeating, if you know."},
+        **PAGE_PARAMS,
+    },
+    required=(),
+)
+def schedule(path: Path, args: dict):
+    return actions.dispatch("schedule", path, args, _ACTIONS, default="set")

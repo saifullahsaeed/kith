@@ -22,7 +22,7 @@ import { ArrowUpRight, Clock, FileCode2, GitBranch, Globe, Repeat } from "lucide
 
 import { CodeBlock } from "@/components/files";
 import { useMedia } from "@/components/files/media";
-import { useFileViewer } from "@/lib/files";
+import { useOpenFile } from "@/lib/file-panel";
 import { useOpenConversation } from "@/lib/open-conversation";
 import { useProjectRoot } from "@/lib/project-root";
 import { shortPath } from "@/lib/tool-language";
@@ -45,7 +45,7 @@ const Card: FC<{ children: ReactNode; className?: string }> = ({ children, class
 );
 
 const Caption: FC<{ children: ReactNode }> = ({ children }) => (
-  <span className="text-[11px] font-medium text-muted-foreground/60">{children}</span>
+  <span className="text-ui-xs font-medium text-muted-foreground/60">{children}</span>
 );
 
 const Chip: FC<{ children: ReactNode; tone?: "good" | "bad" | "warn" | "plain" }> = ({
@@ -54,7 +54,7 @@ const Chip: FC<{ children: ReactNode; tone?: "good" | "bad" | "warn" | "plain" }
 }) => (
   <span
     className={cn(
-      "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+      "shrink-0 rounded px-1.5 py-0.5 text-ui-2xs font-medium tabular-nums",
       tone === "good" && "bg-emerald-500/15 text-emerald-500",
       tone === "bad" && "bg-destructive/15 text-destructive",
       tone === "warn" && "bg-kith/15 text-kith",
@@ -71,7 +71,7 @@ const PathButton: FC<{ path: string; line?: number | string; className?: string 
   line,
   className,
 }) => {
-  const open = useFileViewer((state) => state.open);
+  const open = useOpenFile();
   const root = useProjectRoot();
   return (
     <button
@@ -79,7 +79,7 @@ const PathButton: FC<{ path: string; line?: number | string; className?: string 
       onClick={() => void open(path)}
       title={path}
       className={cn(
-        "min-w-0 truncate text-start font-mono text-[11px] text-sky-400 hover:underline",
+        "min-w-0 truncate text-start font-mono text-ui-xs text-sky-400 hover:underline",
         className,
       )}
     >
@@ -91,7 +91,7 @@ const PathButton: FC<{ path: string; line?: number | string; className?: string 
 
 /** Unified-diff lines, coloured — without the `---`/`+++` headers, which the section names. */
 const DiffLines: FC<{ lines: string[] }> = ({ lines }) => (
-  <pre className="max-h-96 overflow-auto bg-muted/20 p-2 font-mono text-[11.5px] leading-relaxed">
+  <pre className="max-h-96 overflow-auto bg-muted/20 p-2 font-mono text-ui-sm leading-relaxed">
     {lines.map((line, i) => {
       const kind = line.startsWith("@@")
         ? "hunk"
@@ -136,7 +136,7 @@ export const EditsCard: FC<{ value: Obj | string }> = ({ value }) => {
             <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-2.5 py-1.5">
               <FileCode2 className="size-3.5 shrink-0 text-amber-400/80" />
               <PathButton path={file.path} className="flex-1" />
-              <span className="shrink-0 font-mono text-[11px]">
+              <span className="shrink-0 font-mono text-ui-xs">
                 <span className="text-emerald-400">+{plus}</span>{" "}
                 <span className="text-destructive">−{minus}</span>
               </span>
@@ -145,7 +145,7 @@ export const EditsCard: FC<{ value: Obj | string }> = ({ value }) => {
           </div>
         );
       })}
-      {note ? <p className="text-[11px] leading-relaxed text-muted-foreground">{note}</p> : null}
+      {note ? <p className="text-ui-xs leading-relaxed text-muted-foreground">{note}</p> : null}
     </div>
   );
 };
@@ -170,7 +170,7 @@ export const WroteCard: FC<{ args: Args; value: unknown }> = ({ args, value }) =
         language={ext}
         label={`${lines.length.toLocaleString()} lines`}
       />
-      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+      <div className="flex items-center gap-2 text-ui-xs text-muted-foreground">
         <PathButton path={path} />
         {lines.length > PREVIEW_LINES ? <span>· first {PREVIEW_LINES} lines shown</span> : null}
         {removed ? <Chip tone="warn">removed {removed} definitions</Chip> : null}
@@ -247,17 +247,17 @@ export const TestsCard: FC<{ value: Obj }> = ({ value }) => {
         {typeof value.skipped === "number" && value.skipped ? <Chip>{value.skipped} skipped</Chip> : null}
       </div>
       {value.ran ? (
-        <code className="truncate font-mono text-[11px] text-muted-foreground" title={s(value.ran)}>
+        <code className="truncate font-mono text-ui-xs text-muted-foreground" title={s(value.ran)}>
           {s(value.ran)}
         </code>
       ) : null}
-      {running && value.note ? <p className="text-[11px] text-muted-foreground">{s(value.note)}</p> : null}
+      {running && value.note ? <p className="text-ui-xs text-muted-foreground">{s(value.note)}</p> : null}
       {failures.length ? (
         <ul className="flex flex-col gap-1">
           {failures.map((one, i) => (
             <li key={i} className="flex gap-2 text-xs">
               <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-destructive" />
-              <span className="min-w-0 font-mono text-[11px] whitespace-pre-wrap text-foreground/85 wrap-break-word">{one}</span>
+              <span className="min-w-0 font-mono text-ui-xs whitespace-pre-wrap text-foreground/85 wrap-break-word">{one}</span>
             </li>
           ))}
         </ul>
@@ -267,12 +267,12 @@ export const TestsCard: FC<{ value: Obj }> = ({ value }) => {
           <button
             type="button"
             onClick={() => setShowLog((was) => !was)}
-            className="w-fit text-[11px] text-muted-foreground hover:text-foreground"
+            className="w-fit text-ui-xs text-muted-foreground hover:text-foreground"
           >
             {showLog ? "Hide the log" : "Show the log"}
           </button>
           {showLog ? (
-            <pre className="max-h-80 overflow-auto rounded-md bg-muted/30 p-2 font-mono text-[11px] whitespace-pre-wrap">
+            <pre className="max-h-80 overflow-auto rounded-md bg-muted/30 p-2 font-mono text-ui-xs whitespace-pre-wrap">
               {s(value.log)}
             </pre>
           ) : null}
@@ -296,10 +296,10 @@ export const ProcessCard: FC<{ value: Obj }> = ({ value }) => {
           <div key={i} className="flex items-center gap-2 text-xs">
             <span className={cn("size-1.5 shrink-0 rounded-full", one.alive ? "bg-roam" : "bg-muted-foreground/50")} />
             <span className="shrink-0 text-foreground">{s(one.name)}</span>
-            <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+            <code className="min-w-0 flex-1 truncate font-mono text-ui-xs text-muted-foreground">
               {shellCommand(s(one.command))}
             </code>
-            <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+            <span className="shrink-0 text-ui-xs text-muted-foreground tabular-nums">
               {one.alive ? `up ${s(one.for)}` : "exited"}
             </span>
           </div>
@@ -316,7 +316,7 @@ export const ProcessCard: FC<{ value: Obj }> = ({ value }) => {
         <span className={cn("size-1.5 shrink-0 rounded-full", alive ? "bg-roam" : "bg-muted-foreground/50")} />
         <span className="shrink-0 font-medium text-foreground">{s(value.name ?? value.stopped)}</span>
         <span className="flex-1" />
-        <span className="text-[11px] text-muted-foreground tabular-nums">
+        <span className="text-ui-xs text-muted-foreground tabular-nums">
           {stopped
             ? `stopped after ${s(value.ranFor)}`
             : alive
@@ -327,16 +327,16 @@ export const ProcessCard: FC<{ value: Obj }> = ({ value }) => {
         </span>
       </div>
       {value.command ? (
-        <code className="truncate font-mono text-[11px] text-muted-foreground" title={s(value.command)}>
+        <code className="truncate font-mono text-ui-xs text-muted-foreground" title={s(value.command)}>
           $ {shellCommand(s(value.command))}
         </code>
       ) : null}
       {output.trim() ? (
-        <pre className="max-h-64 overflow-auto rounded-md bg-muted/30 p-2 font-mono text-[11px] whitespace-pre-wrap">
+        <pre className="max-h-64 overflow-auto rounded-md bg-muted/30 p-2 font-mono text-ui-xs whitespace-pre-wrap">
           {output}
         </pre>
       ) : value.note ? (
-        <p className="text-[11px] text-muted-foreground">{s(value.note)}</p>
+        <p className="text-ui-xs text-muted-foreground">{s(value.note)}</p>
       ) : null}
     </Card>
   );
@@ -357,14 +357,14 @@ export const RefusalCard: FC<{ value: Obj }> = ({ value }) => {
         <ul className="flex flex-col gap-0.5">
           {[...notMet, ...unchecked].map((one, i) => (
             <li key={i} className="flex items-baseline gap-1.5 text-xs text-foreground/80">
-              <span className="font-mono text-[10px] text-kith">✗</span>
+              <span className="font-mono text-ui-2xs text-kith">✗</span>
               {one}
             </li>
           ))}
         </ul>
       ) : null}
       {value.next ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-ui-xs text-muted-foreground">
           <span className="font-medium text-kith/90">Next · </span>
           {s(value.next)}
         </p>
@@ -381,7 +381,7 @@ export const RefusalCard: FC<{ value: Obj }> = ({ value }) => {
 /* ── the Browser plugin ─────────────────────────────────────────────────── */
 
 const Screenshot: FC<{ path: string; width?: unknown; height?: unknown }> = ({ path, width, height }) => {
-  const open = useFileViewer((state) => state.open);
+  const open = useOpenFile();
   const { url, error, loading } = useMedia(path);
   return (
     <button
@@ -391,9 +391,9 @@ const Screenshot: FC<{ path: string; width?: unknown; height?: unknown }> = ({ p
       className="border-border/60 bg-muted/20 hover:border-kith/40 max-w-full self-start overflow-hidden rounded-lg border p-1 transition-colors"
     >
       {loading ? (
-        <span className="block px-3 py-6 text-[11px] text-muted-foreground/60">loading…</span>
+        <span className="block px-3 py-6 text-ui-xs text-muted-foreground/60">loading…</span>
       ) : error || !url ? (
-        <span className="block px-3 py-6 text-[11px] text-muted-foreground/60">can't preview it here</span>
+        <span className="block px-3 py-6 text-ui-xs text-muted-foreground/60">can't preview it here</span>
       ) : (
         <img src={url} alt={`Screenshot, ${s(width)}×${s(height)}`} className="max-h-64 max-w-full rounded object-contain" />
       )}
@@ -420,7 +420,7 @@ export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ c
               href={url}
               target="_blank"
               rel="noreferrer"
-              className="min-w-0 truncate font-mono text-[11px] text-muted-foreground hover:underline"
+              className="min-w-0 truncate font-mono text-ui-xs text-muted-foreground hover:underline"
             >
               {url}
             </a>
@@ -440,7 +440,7 @@ export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ c
         </p>
       ) : null}
       {command === "read" && value.text ? (
-        <pre className="max-h-72 overflow-auto rounded-md bg-muted/30 p-2 text-[11.5px] leading-relaxed whitespace-pre-wrap text-foreground/80">
+        <pre className="max-h-72 overflow-auto rounded-md bg-muted/30 p-2 text-ui-sm leading-relaxed whitespace-pre-wrap text-foreground/80">
           {s(value.text)}
         </pre>
       ) : null}
@@ -450,12 +450,12 @@ export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ c
       {command === "look" && value.same ? <p className="text-xs text-muted-foreground">{s(value.same)}.</p> : null}
       {command === "look" && value.changed ? <p className="text-xs text-muted-foreground">{s(value.changed)}</p> : null}
       {command === "script" && value.acts ? (
-        <pre className="max-h-72 overflow-auto rounded-md bg-muted/30 p-2 text-[11.5px] leading-relaxed whitespace-pre-wrap text-foreground/80">
+        <pre className="max-h-72 overflow-auto rounded-md bg-muted/30 p-2 text-ui-sm leading-relaxed whitespace-pre-wrap text-foreground/80">
           {s(value.acts)}
         </pre>
       ) : null}
       {command === "script" && value.notes ? (
-        <pre className="max-h-48 overflow-auto rounded-md bg-muted/20 p-2 text-[11.5px] leading-relaxed whitespace-pre-wrap text-foreground/70">
+        <pre className="max-h-48 overflow-auto rounded-md bg-muted/20 p-2 text-ui-sm leading-relaxed whitespace-pre-wrap text-foreground/70">
           {s(value.notes)}
         </pre>
       ) : null}
@@ -492,9 +492,9 @@ export const SchedulesCard: FC<{ value: Obj }> = ({ value }) => {
           <div key={i} className="flex items-center gap-2 text-xs">
             <Icon className="size-3.5 shrink-0 text-orange-400/80" />
             <span className="min-w-0 flex-1 truncate text-foreground/90">{s(one.note)}</span>
-            <span className="shrink-0 text-[11px] text-muted-foreground">{s(one.fires ?? one.at)}</span>
+            <span className="shrink-0 text-ui-xs text-muted-foreground">{s(one.fires ?? one.at)}</span>
             {one.id !== undefined ? (
-              <span className="shrink-0 font-mono text-[10px] text-muted-foreground/60">#{s(one.id)}</span>
+              <span className="shrink-0 font-mono text-ui-2xs text-muted-foreground/60">#{s(one.id)}</span>
             ) : null}
           </div>
         );
@@ -539,14 +539,14 @@ export const IconsCard: FC<{ value: Obj }> = ({ value }) => {
                 className="size-5"
                 src={`data:image/svg+xml;utf8,${encodeURIComponent(one.svg.replaceAll("currentColor", "#9a9186"))}`}
               />
-              <span className="w-full truncate text-center font-mono text-[10px] text-muted-foreground">
+              <span className="w-full truncate text-center font-mono text-ui-2xs text-muted-foreground">
                 {s(one.icon)}
               </span>
             </span>
           ) : (
             <span
               key={i}
-              className="flex w-20 flex-col items-center justify-center gap-1 rounded-md px-1.5 py-2 text-center text-[10px] text-muted-foreground ring-1 ring-dashed ring-border/60"
+              className="flex w-20 flex-col items-center justify-center gap-1 rounded-md px-1.5 py-2 text-center text-ui-2xs text-muted-foreground ring-1 ring-dashed ring-border/60"
               title={s(one.note)}
             >
               no “{s(one.for)}”
@@ -554,7 +554,7 @@ export const IconsCard: FC<{ value: Obj }> = ({ value }) => {
           ),
         )}
       </div>
-      {value.note ? <p className="text-[11px] text-muted-foreground">{s(value.note)}</p> : null}
+      {value.note ? <p className="text-ui-xs text-muted-foreground">{s(value.note)}</p> : null}
     </div>
   );
 };
@@ -579,17 +579,17 @@ export const DesignSystemCard: FC<{ value: Obj }> = ({ value }) => {
           {colours.map(([name, hex]) => (
             <span key={name} className="flex items-center gap-1.5 rounded bg-muted/30 py-0.5 ps-0.5 pe-1.5" title={`${name} — ${s(hex)}`}>
               <span className="size-4 rounded-sm ring-1 ring-border/60" style={{ background: /^#[0-9a-f]{3,8}$/i.test(s(hex)) ? s(hex) : undefined }} />
-              <span className="font-mono text-[10px] text-muted-foreground">{name}</span>
+              <span className="font-mono text-ui-2xs text-muted-foreground">{name}</span>
             </span>
           ))}
         </div>
       ) : null}
       {listed.length ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-ui-xs text-muted-foreground">
           Colours: <span className="font-mono">{listed.join(", ")}</span>
         </p>
       ) : null}
-      {value.note ? <p className="text-[11px] leading-relaxed text-muted-foreground">{s(value.note)}</p> : null}
+      {value.note ? <p className="text-ui-xs leading-relaxed text-muted-foreground">{s(value.note)}</p> : null}
     </Card>
   );
 };
@@ -601,7 +601,7 @@ export const MemoriesCard: FC<{ items: Obj[] }> = ({ items }) => (
     {items.map((one, i) => (
       <div key={i} className="flex flex-col gap-0.5">
         <p className="line-clamp-3 text-xs leading-relaxed text-foreground/85">{s(one.content)}</p>
-        <div className="flex items-center gap-2 text-[10px] text-muted-foreground/70">
+        <div className="flex items-center gap-2 text-ui-2xs text-muted-foreground/70">
           {one.id !== undefined ? <span className="font-mono">#{s(one.id)}</span> : null}
           {one.level ? <span>{s(one.level)}</span> : null}
           {Array.isArray(one.tags) && one.tags.length ? <span>{one.tags.map(String).join(" · ")}</span> : null}
@@ -633,7 +633,7 @@ export const SymbolsCard: FC<{ value: Obj }> = ({ value }) => {
         {list.map((one, i) => (
           <div key={i} className="flex items-baseline gap-2 text-xs">
             <PathButton path={join(s(one.path))} line={s(one.line)} className="shrink-0" />
-            <code className="min-w-0 truncate font-mono text-[11px] text-foreground/80">{s(one.text)}</code>
+            <code className="min-w-0 truncate font-mono text-ui-xs text-foreground/80">{s(one.text)}</code>
           </div>
         ))}
       </div>
@@ -645,7 +645,7 @@ export const SymbolsCard: FC<{ value: Obj }> = ({ value }) => {
       <div className="flex items-center gap-2">
         {value.engine ? <Chip>{s(value.engine)}</Chip> : null}
         {typeof value.filesSearched === "number" ? (
-          <span className="text-[11px] text-muted-foreground">{value.filesSearched} files searched</span>
+          <span className="text-ui-xs text-muted-foreground">{value.filesSearched} files searched</span>
         ) : null}
       </div>
       {nothing ? (
@@ -664,10 +664,10 @@ export const PlanCard: FC<{ value: Obj }> = ({ value }) => {
     <Card className="gap-1.5">
       {tasks.map((one, i) => (
         <div key={i} className="flex items-baseline gap-2 text-xs">
-          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{s(one.id)}</span>
+          <span className="shrink-0 font-mono text-ui-xs text-muted-foreground">#{s(one.id)}</span>
           <span className="min-w-0 flex-1 text-foreground/90">{s(one.goal)}</span>
           {one.steps !== undefined ? (
-            <span className="shrink-0 text-[11px] text-muted-foreground">{s(one.steps)} steps</span>
+            <span className="shrink-0 text-ui-xs text-muted-foreground">{s(one.steps)} steps</span>
           ) : null}
         </div>
       ))}
@@ -680,7 +680,7 @@ export const PlanCard: FC<{ value: Obj }> = ({ value }) => {
           </span>
         </div>
       ))}
-      {value.note ? <p className="text-[11px] text-muted-foreground">{s(value.note)}</p> : null}
+      {value.note ? <p className="text-ui-xs text-muted-foreground">{s(value.note)}</p> : null}
     </Card>
   );
 };
@@ -698,7 +698,7 @@ export const ChecklistCard: FC<{ value: Obj }> = ({ value }) => {
     <ul className="flex flex-col gap-0.5">
       {rows.map(({ one, mark, tone }, i) => (
         <li key={i} className="flex items-baseline gap-2 text-xs text-foreground/85">
-          <span className={cn("w-3 shrink-0 font-mono text-[11px]", tone)}>{mark}</span>
+          <span className={cn("w-3 shrink-0 font-mono text-ui-xs", tone)}>{mark}</span>
           <span className="min-w-0">{s(one.text)}</span>
         </li>
       ))}
@@ -777,26 +777,26 @@ export const StartedAgentsCard: FC<{ args: Args; value: Obj }> = ({ args, value 
                 <span className="text-foreground truncate font-medium">{name}</span>
               )}
               {one.branch ? (
-                <span className="text-muted-foreground flex min-w-0 items-center gap-1 font-mono text-[11px]">
+                <span className="text-muted-foreground flex min-w-0 items-center gap-1 font-mono text-ui-xs">
                   <GitBranch className="size-3 shrink-0" aria-hidden />
                   <span className="truncate">{s(one.branch)}</span>
                 </span>
               ) : one.workspace === "read" ? (
-                <span className="text-muted-foreground text-[11px]">reading only</span>
+                <span className="text-muted-foreground text-ui-xs">reading only</span>
               ) : one.workspace === "shared" ? (
-                <span className="text-muted-foreground text-[11px]">in this folder</span>
+                <span className="text-muted-foreground text-ui-xs">in this folder</span>
               ) : null}
             </div>
             {error ? (
-              <p className="text-destructive/90 ps-3.5 text-[11px] leading-snug">{error}</p>
+              <p className="text-destructive/90 ps-3.5 text-ui-xs leading-snug">{error}</p>
             ) : task ? (
-              <p className="text-muted-foreground line-clamp-2 ps-3.5 text-[11px] leading-snug">{task}</p>
+              <p className="text-muted-foreground line-clamp-2 ps-3.5 text-ui-xs leading-snug">{task}</p>
             ) : null}
           </div>
         );
       })}
       {typeof value.note === "string" && value.note ? (
-        <p className="text-muted-foreground border-border/60 border-t pt-1.5 text-[11px] leading-snug">
+        <p className="text-muted-foreground border-border/60 border-t pt-1.5 text-ui-xs leading-snug">
           {value.note}
         </p>
       ) : null}

@@ -877,7 +877,7 @@ def check(path: Path) -> int:
         # Said with the fix, because the fix is one call: the reason these are here at all is
         # that there was nothing else to reach for.
         report("icons", glyphs)
-        print("         symbols standing in for icons — get real ones with find_icons")
+        print("         symbols standing in for icons — get real ones with `design` icons")
     else:
         print(f"{'icons':<9}ok")
     print(

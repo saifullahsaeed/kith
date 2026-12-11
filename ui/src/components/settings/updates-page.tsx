@@ -47,14 +47,14 @@ export function UpdatesPage() {
                   : undefined
               }
             >
-              <span className="font-mono text-[12.5px] tabular-nums">
+              <span className="font-mono text-ui tabular-nums">
                 {running || "from source"}
               </span>
             </SettingRow>
 
             <SettingRow label="Last checked" help={data?.error ? data.error : undefined}>
               {checked ? (
-                <span className="text-muted-foreground text-[11.5px]">{checked}</span>
+                <span className="text-muted-foreground text-ui-sm">{checked}</span>
               ) : null}
               <Button variant="outline" size="sm" onClick={() => void look()} disabled={isFetching}>
                 {isFetching ? (

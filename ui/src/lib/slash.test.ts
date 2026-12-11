@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DESIGN_PROMPT } from "@/lib/commands";
+import { DESIGN_PROMPT, LEGACY_DESIGN_PROMPTS } from "@/lib/commands";
 import {
   commandChip,
   completeWord,
@@ -124,6 +124,8 @@ describe("the chip on a sent message", () => {
       rest: "the adapter",
     });
     expect(commandChip(DESIGN_PROMPT + "a login")).toEqual({ label: "/design", rest: "a login" });
+    // The wording from before tasks were removed, as an older transcript holds it.
+    expect(commandChip(LEGACY_DESIGN_PROMPTS[0] + "a login")).toEqual({ label: "/design", rest: "a login" });
   });
 
   it("leaves ordinary text alone — and an old /workflow message reads as the words it was", () => {

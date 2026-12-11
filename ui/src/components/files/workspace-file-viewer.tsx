@@ -9,7 +9,7 @@ import { openWorkspaceFile, useFileProject, useFileViewer } from "@/lib/files";
  * The file viewer, mounted once and driven by the store.
  *
  * Mounted at the top level rather than beside each thing that can open a file: a path
- * in a chat message, a task deliverable and the file browser all open the same viewer,
+ * in a chat message, a design on the canvas and the file browser all open the same viewer,
  * and giving each its own copy would mean three of them could be open at once.
  *
  * `projectId` is this session's project, not the file's — because the store carries a bare
@@ -57,7 +57,7 @@ export function WorkspaceFileViewer({ projectId }: { projectId?: number | null }
     // viewer used to show, as "this one needs its own application".
     if (skipTextRead(path)) return;
     let cancelled = false;
-    // The same reader the file browser and task deliverables use. Writing a second one
+    // The same reader the file browser uses. Writing a second one
     // here is how I got a decoder that assumed base64 and then failed on the first
     // em-dash in one of his reports.
     fetchWorkspaceFile(path, projectId)

@@ -3,8 +3,8 @@
 Same bleed as memory, on the channel. `messages_block` injected the last eight messages every
 turn whatever the chat was about, so a brand-new chat about anything opened with a security
 engagement's reach-outs — "I need an answer: the June test accounts are dead", "Finished Wave
-3C". A message already knows where it came from: its `link` is `/chat/<id>` or `/tasks/<id>`,
-which resolve to a project. `add_message` stamps that, and the stamp is still what scoped reads
+3C". A message already knows where it came from: its `link` is `/chat/<id>`, which resolves to a
+project (`/tasks/<id>` did too, until the board went on 2026-12-06; it is global now). `add_message` stamps that, and the stamp is still what scoped reads
 of the inbox filter on.
 
 Scoping turned out to be the wrong layer. With a project bound it narrowed the eight rows; with
@@ -24,26 +24,28 @@ from kith.services.turn import prompt as turn_prompt
 
 @pytest.fixture
 def channel(db):
-    """A task under a project, a conversation under another, and a linkless note — so a
-    message can be stamped from each kind of link, and one stays global."""
+    """A conversation under each of two projects, and a linkless note — so a message can be
+    stamped from a link, and one stays global."""
     p_sec = repo.projects.add_project(db, "Security", "")
     p_erp = repo.projects.add_project(db, "ERP", "")
-    task = repo.tasks.add_task(db, goal="wave 3a", project_id=p_sec["id"], status="working")
+    sec_chat = conversations.start(db, "security chat")
+    repo.conversations.set_project(db, sec_chat["id"], p_sec["id"])
     convo = conversations.start(db, "erp chat")
     repo.conversations.set_project(db, convo["id"], p_erp["id"])
-    return db, p_sec["id"], p_erp["id"], task["id"], convo["id"]
+    return db, p_sec["id"], p_erp["id"], sec_chat["id"], convo["id"]
 
 
 class TestAMessageIsStampedFromItsLink:
-    def test_a_task_link_gives_the_task_s_project(self, channel):
-        db, sec, _erp, task_id, _ = channel
-        made = repo.messages.add_message(db, "Finished it", link=f"/tasks/{task_id}", kind="delivered")
-        assert made["project_id"] == sec
-
     def test_a_chat_link_gives_the_conversation_s_project(self, channel):
-        db, _sec, erp, _task, cid = channel
+        db, _sec, erp, _sec_chat, cid = channel
         made = repo.messages.add_message(db, "I need an answer", link=f"/chat/{cid}", kind="asked")
         assert made["project_id"] == erp
+
+    def test_a_task_link_is_global_now_that_the_board_is_gone(self, channel):
+        """An old `/tasks/<id>` link names a row nothing reads any more."""
+        db, *_ = channel
+        made = repo.messages.add_message(db, "Finished it", link="/tasks/12", kind="note")
+        assert made["project_id"] is None
 
     def test_a_linkless_note_is_global(self, channel):
         db, *_ = channel
@@ -52,7 +54,7 @@ class TestAMessageIsStampedFromItsLink:
 
     def test_a_dangling_link_does_not_raise_and_stays_global(self, channel):
         db, *_ = channel
-        made = repo.messages.add_message(db, "orphan", link="/tasks/999999", kind="delivered")
+        made = repo.messages.add_message(db, "orphan", link="/chat/no-such-conversation", kind="asked")
         assert made["project_id"] is None
 
 
@@ -62,9 +64,9 @@ class TestNoneOfItReachesThePrompt:
     "You: …", and a new chat that said "hey" was answered with eight of them."""
 
     def _msgs(self, channel, monkeypatch):
-        db, sec, _erp, task_id, cid = channel
+        db, sec, _erp, sec_chat, cid = channel
         monkeypatch.setattr(turn_prompt, "AGENT_DB_PATH", db)
-        repo.messages.add_message(db, "SEC: found an IDOR", link=f"/tasks/{task_id}", kind="delivered")
+        repo.messages.add_message(db, "SEC: found an IDOR", link=f"/chat/{sec_chat}", kind="asked")
         repo.messages.add_message(db, "I need an answer: odoo is slow", link=f"/chat/{cid}", kind="asked")
         repo.messages.add_message(db, "I stopped this session at $10.04", link="/messages", kind="stuck")
         repo.messages.add_message(db, "GLOBAL: two github accounts", kind="reachout")
@@ -89,8 +91,8 @@ class TestTheInboxStillSeesEverything:
     the inbox panel show the whole channel exactly as before — nothing is hidden, only un-dumped."""
 
     def test_the_default_list_is_not_scoped(self, channel):
-        db, _sec, _erp, task_id, cid = channel
-        repo.messages.add_message(db, "SEC msg", link=f"/tasks/{task_id}", kind="delivered")
+        db, _sec, _erp, sec_chat, cid = channel
+        repo.messages.add_message(db, "SEC msg", link=f"/chat/{sec_chat}", kind="asked")
         repo.messages.add_message(db, "ERP msg", link=f"/chat/{cid}", kind="asked")
         bodies = [m["body"] for m in repo.messages.list_messages(db)]
         assert "SEC msg" in bodies and "ERP msg" in bodies

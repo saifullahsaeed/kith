@@ -1,0 +1,293 @@
+"""A conversation's own task list: tasks, each with a checklist, some handed to agents.
+
+This replaced the project board on 2026-12-06. The board was a second home for work: tasks filed
+across conversations, a planning gate a person had to pass before anything was pickable, briefs
+mirrored into the repository, a sync for a second person's Kith. Measured on the day it went:
+67 tasks stuck in planning, 44 "working" untouched for weeks, 6 ever approved — and every one of
+the live ones in every prompt. The list now belongs to the conversation that is doing the work,
+the way other agent harnesses keep theirs, and it goes when the conversation goes.
+
+**No table.** The list is the result of the conversation's latest successful `tasks` call, read
+back from its transcript. The transcript is append-only and already survives a fold, a crash and
+a restart, so nothing here can disagree with what the conversation shows. A small cache sits in
+front of it so a turn does not re-read its file on every call.
+
+**Ids are positions.** `"2"` is the second task, `"2.3"` its third step. Replacing the list
+renumbers it, which is what a person reading it expects.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from typing import Any
+
+from kith.kernel import changes, session_context
+
+TODO, DOING, DONE = "todo", "doing", "done"
+
+#: The tool's name, which is also how its results are found in a transcript.
+TOOL = "tasks"
+#: Tools whose result can carry the list: `tasks` itself, and `start_agents`, which links the
+#: agents it starts to their steps and hands the list back so the link is in the transcript.
+_CARRIERS = (TOOL, "agents", "start_agents")
+
+#: Longest title or step text kept. A step is a line on a card, not a brief.
+_TEXT = 300
+#: Most tasks, and most steps under one task. Past this the list stops being a list.
+_TASKS = 30
+_STEPS = 40
+
+_lock = threading.Lock()
+#: conversation id -> its current list. Filled on first read, kept current by every write.
+_cache: dict[str, list[dict]] = {}
+
+
+# --------------------------------------------------------------------------- #
+# Reading
+# --------------------------------------------------------------------------- #
+
+
+def current(conversation_id: str) -> list[dict]:
+    """The conversation's list as the tool last left it, or [] when it has none."""
+    if not conversation_id:
+        return []
+    with _lock:
+        if conversation_id in _cache:
+            return _copy(_cache[conversation_id])
+    found = _from_transcript(conversation_id)
+    with _lock:
+        _cache.setdefault(conversation_id, found)
+        return _copy(_cache[conversation_id])
+
+
+def _from_transcript(conversation_id: str) -> list[dict]:
+    """The list in the newest successful result that carries one (see `_CARRIERS`)."""
+    from kith.services import conversations
+
+    path = conversations.transcript_path(conversation_id)
+    if not path.exists():
+        return []
+    latest: list[dict] = []
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                # Cheap filter first: a long transcript is mostly lines this is not about.
+                if '"tool_result"' not in line or '"tasks"' not in line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get("type") != "tool_result" or event.get("name") not in _CARRIERS:
+                    continue
+                envelope = event.get("result") or {}
+                body = envelope.get("result") if isinstance(envelope, dict) else None
+                if envelope.get("ok") and isinstance(body, dict) and isinstance(body.get("tasks"), list):
+                    latest = body["tasks"]
+    except OSError:
+        return []
+    return latest
+
+
+def forget(conversation_id: str) -> None:
+    """Drop the cached copy — for a deleted conversation, and for tests."""
+    with _lock:
+        _cache.pop(conversation_id, None)
+
+
+# --------------------------------------------------------------------------- #
+# Writing
+# --------------------------------------------------------------------------- #
+
+
+def apply(conversation_id: str, args: dict) -> list[dict]:
+    """Apply one `tasks` call and return the whole list after it.
+
+    All or nothing: an unknown id, or an empty title, raises before anything changes, so a call
+    that half-applied can never be what the next call builds on.
+    """
+    if not conversation_id:
+        raise ValueError("there is no conversation to keep a task list for")
+    tasks = current(conversation_id)
+    if args.get("tasks") is not None:
+        tasks = _fresh(args["tasks"])
+    for wanted, status in ((args.get("start"), DOING), (args.get("done"), DONE)):
+        for key in _ids(wanted):
+            _set_status(tasks, key, status)
+    # `assign`, so the argument cannot be read as the `agents` tool; `agents` was its first name.
+    links = args.get("assign") or args.get("agents") or {}
+    if not isinstance(links, dict):
+        raise ValueError('`assign` maps an id to an agent\'s name, e.g. {"1.2": "api"}')
+    for key, name in links.items():
+        _find(tasks, str(key))["agent"] = str(name or "").strip()[:40] or None
+    tasks = _settle(tasks)
+    with _lock:
+        _cache[conversation_id] = _copy(tasks)
+    # The card under the chat listens for this rather than waiting for its next poll.
+    changes.publish("task", conversation_id)
+    return tasks
+
+
+def _fresh(given: Any) -> list[dict]:
+    if not isinstance(given, list):
+        raise ValueError("`tasks` is a list of {title, steps}")
+    if len(given) > _TASKS:
+        raise ValueError(f"{len(given)} tasks is more than a list can hold ({_TASKS}); group them")
+    out = []
+    for at, one in enumerate(given, start=1):
+        one = one if isinstance(one, dict) else {"title": one}
+        title = str(one.get("title") or "").strip()[:_TEXT]
+        if not title:
+            raise ValueError(f"task {at} has no title")
+        steps = one.get("steps") or []
+        if not isinstance(steps, list) or len(steps) > _STEPS:
+            raise ValueError(f"task {at}: `steps` is a list of at most {_STEPS} steps")
+        made_steps = []
+        for number, step in enumerate(steps, start=1):
+            step = step if isinstance(step, dict) else {"text": step}
+            text = str(step.get("text") or "").strip()[:_TEXT]
+            if not text:
+                raise ValueError(f"step {at}.{number} has no text")
+            made_steps.append(
+                {
+                    "id": f"{at}.{number}",
+                    "text": text,
+                    "status": TODO,
+                    "agent": str(step.get("agent") or "").strip()[:40] or None,
+                }
+            )
+        out.append(
+            {
+                "id": str(at),
+                "title": title,
+                "status": TODO,
+                "agent": str(one.get("agent") or "").strip()[:40] or None,
+                "steps": made_steps,
+            }
+        )
+    return out
+
+
+def _ids(wanted: Any) -> list[str]:
+    if wanted is None:
+        return []
+    if isinstance(wanted, (str, int, float)):
+        wanted = [wanted]
+    if not isinstance(wanted, list):
+        raise ValueError('ids are a list, e.g. ["1.2", "2"]')
+    return [_normal(key) for key in wanted]
+
+
+def _normal(key: Any) -> str:
+    """`1.20` written as a number arrives as 1.2; say ids as strings, but take 2 for "2"."""
+    if isinstance(key, float) and key.is_integer():
+        key = int(key)
+    return str(key).strip()
+
+
+def _find(tasks: list[dict], key: str) -> dict:
+    key = _normal(key)
+    for task in tasks:
+        if task["id"] == key:
+            return task
+        for step in task["steps"]:
+            if step["id"] == key:
+                return step
+    known = [t["id"] for t in tasks] + [s["id"] for t in tasks for s in t["steps"]]
+    if not known:
+        raise ValueError(f"no task {key!r}: the list is empty — set it up with `tasks` first")
+    raise ValueError(f"no task or step {key!r}. The ids are: {', '.join(known)}")
+
+
+def _set_status(tasks: list[dict], key: str, status: str) -> None:
+    found = _find(tasks, key)
+    if found.get("steps"):
+        if status == DONE:
+            for step in found["steps"]:
+                step["status"] = DONE
+        else:
+            # Starting a task with steps starts its first unfinished one: the task's own status
+            # is read off its steps, so setting it alone would be undone a line later.
+            first = next((s for s in found["steps"] if s["status"] != DONE), None)
+            if first is not None:
+                first["status"] = DOING
+    else:
+        found["status"] = status
+
+
+def _settle(tasks: list[dict]) -> list[dict]:
+    """A task with steps takes its status from them."""
+    for task in tasks:
+        steps = task["steps"]
+        if not steps:
+            continue
+        if all(s["status"] == DONE for s in steps):
+            task["status"] = DONE
+        elif any(s["status"] in (DOING, DONE) for s in steps):
+            task["status"] = DOING
+        else:
+            task["status"] = TODO
+    return tasks
+
+
+def _copy(tasks: list[dict]) -> list[dict]:
+    return json.loads(json.dumps(tasks))
+
+
+# --------------------------------------------------------------------------- #
+# Showing it
+# --------------------------------------------------------------------------- #
+
+_MARK = {TODO: "[ ]", DOING: "[~]", DONE: "[x]"}
+
+
+def block(conversation_id: str) -> str:
+    """The `[Your tasks]` block of the present state, or "" when there is no list.
+
+    In the per-turn block rather than only in history, so a fold that summarises the call that
+    set it up does not take the list with it.
+    """
+    tasks = current(conversation_id)
+    if not tasks:
+        return ""
+    lines = ["[Your tasks — `tasks` to tick or change them]"]
+    for task in tasks:
+        lines.append(f"{_MARK.get(task['status'], '[ ]')} {task['id']}. {task['title']}{_who(task)}")
+        lines += [
+            f"    {_MARK.get(step['status'], '[ ]')} {step['id']} {step['text']}{_who(step)}"
+            for step in task["steps"]
+        ]
+    return "\n".join(lines)
+
+
+def _who(item: dict) -> str:
+    return f" — agent {item['agent']}" if item.get("agent") else ""
+
+
+def for_screen(conversation_id: str) -> dict:
+    """The list with each linked agent's live state, for the card under the chat."""
+    from kith.services import agents
+
+    tasks = current(conversation_id)
+    if not tasks:
+        return {"tasks": []}
+
+    def agent(name: str | None) -> dict | None:
+        if not name:
+            return None
+        found = agents.find_child(conversation_id, name, closed=True)
+        if found is None:
+            return {"name": name, "id": None, "state": "not_started"}
+        return {"name": name, "id": str(found["id"]), "state": agents.state_of(found)}
+
+    for task in tasks:
+        task["agent"] = agent(task.get("agent"))
+        for step in task["steps"]:
+            step["agent"] = agent(step.get("agent"))
+    return {"tasks": tasks}
+
+
+def in_this_turn() -> str:
+    """The conversation a `tasks` call is about: the one whose turn is running."""
+    return session_context.current()

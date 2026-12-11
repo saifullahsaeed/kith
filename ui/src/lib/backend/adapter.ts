@@ -10,6 +10,7 @@ import type { Usage } from "@/lib/tokens";
 import { foldNow, stopTurn } from "@/lib/commands";
 import { servedBy } from "@/lib/served-by";
 import { readEvents, toWireMessages } from "./stream";
+import { streamFetch } from "./transport";
 import type { ContextLedger, JsonObject, JsonValue } from "./types";
 
 interface ToolPart {
@@ -17,7 +18,13 @@ interface ToolPart {
   name: string;
   args: JsonObject;
   result?: JsonValue;
+  /** What it has printed so far, while it runs — the tail only. Dropped once the result lands. */
+  output?: string;
 }
+
+/** The most of a running call's output kept for the live view. The row shows a few lines; this
+ *  is enough that a line rewritten with `\r` or a burst of output still leaves those lines whole. */
+const LIVE_OUTPUT_KEPT = 16_000;
 
 /** One piece of the reply, in the order it arrived. */
 type Piece =
@@ -128,7 +135,7 @@ async function attachAgain(
   turnId: string,
   signal?: AbortSignal,
 ): Promise<Response | "over" | null> {
-  const response = await fetch(`/api/chat/${conversationId}/attach`, signal ? { signal } : undefined).catch(
+  const response = await streamFetch(`/api/chat/${conversationId}/attach`, signal ? { signal } : {}).catch(
     () => null,
   );
   if (!response) return null;
@@ -284,7 +291,7 @@ export function createBackendAdapter(conversation?: {
         if (abortSignal?.aborted) return;
         if (attempt > 0 && !(await pause(backoff(attempt), abortSignal))) return;
         try {
-          const tried = await fetch("/api/chat", {
+          const tried = await streamFetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body,
@@ -422,6 +429,8 @@ let retried = 0;
               args: tool.args,
               argsText: JSON.stringify(tool.args),
               result: tool.result,
+              // UI-only, and only while it runs: the row draws the tail of what it is printing.
+              ...(tool.output ? { artifact: { output: tool.output } } : {}),
             },
           ];
         }
@@ -508,9 +517,17 @@ let retried = 0;
               const tool: ToolPart = { id: event.id, name: event.name, args: event.arguments };
               toolById.set(event.id, tool);
               pieces.push({ kind: "tool", tool });
+            } else if (event.type === "tool_output") {
+              const tool = toolById.get(event.id);
+              if (!tool || tool.result !== undefined) continue;
+              const joined = (tool.output ?? "") + event.text;
+              tool.output = joined.length > LIVE_OUTPUT_KEPT ? joined.slice(-LIVE_OUTPUT_KEPT) : joined;
             } else if (event.type === "tool_result") {
               const tool = toolById.get(event.id);
-              if (tool) tool.result = event.result;
+              if (tool) {
+                tool.result = event.result;
+                tool.output = undefined;
+              }
             } else if (event.type === "stats") {
               // One of these lands per model request, so the total grows a round at a
               // time and the footer counts up while he works.
@@ -608,7 +625,7 @@ export async function resumeTurn(
   discard: () => void;
 } | null> {
   if (!conversationId) return null;
-  const response = await fetch(`/api/chat/${conversationId}/attach`).catch(() => null);
+  const response = await streamFetch(`/api/chat/${conversationId}/attach`).catch(() => null);
   // 204 is "nothing is running"; a body is the backlog followed by the rest as it happens.
   if (!response || response.status === 204 || !response.ok || !response.body) return null;
   /* Handed back with a way to throw it away, because every caller has a path where it decides not

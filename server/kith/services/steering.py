@@ -30,9 +30,12 @@ that had forgotten what it was about.
 from __future__ import annotations
 
 import threading
+from typing import Any
 
-#: Conversation id to the text waiting to go into its running turn.
-_PENDING: dict[str, list[str]] = {}
+#: Conversation id to what is waiting to go into its running turn: each steer's words, and
+#: whatever was attached to them — `[{kind, name, mediaType, data}]`, the shape a chat message
+#: carries them in, so delivery can turn them into the model's message the same way.
+_PENDING: dict[str, list[dict[str, Any]]] = {}
 
 #: One lock over the dict. Written from Flask request threads (someone typing) and read from
 #: turn threads (the loop, between rounds), which is two thread pools on one piece of state —
@@ -44,8 +47,13 @@ _LOCK = threading.RLock()
 MAX_WAITING = 5
 
 
-def steer(conversation_id: str, text: str) -> bool:
+def steer(conversation_id: str, text: str, attachments: list[dict] | None = None) -> bool:
     """Leave text for the turn running in this conversation. False if there was nothing to say.
+
+    A picture is something to say. Steers were words only, so a screenshot taken *because* of
+    what he was doing — the page he just broke, the error he cannot see — had no way to reach the
+    turn it was about: the words went and the picture stayed behind in the box, or with no words
+    the send fell through to starting a second turn beside the first.
 
     Does not check whether a turn is running. The caller knows — it has just asked
     `live_turns.current` — and a race between that check and this call resolves the right way
@@ -53,13 +61,14 @@ def steer(conversation_id: str, text: str) -> bool:
     next one, or dropped by `forget` when the conversation moves on.
     """
     said = (text or "").strip()
-    if not said:
+    attached = [a for a in attachments or [] if isinstance(a, dict) and a.get("data")]
+    if not said and not attached:
         return False
     with _LOCK:
         waiting = _PENDING.setdefault(conversation_id, [])
         if len(waiting) >= MAX_WAITING:
             return False
-        waiting.append(said)
+        waiting.append({"text": said, "attachments": attached})
     return True
 
 
@@ -78,7 +87,16 @@ def pending(conversation_id: str) -> list[str]:
     at and no way to tell a steer that had landed from one that had not been sent at all.
     """
     with _LOCK:
-        return list(_PENDING.get(conversation_id) or [])
+        return [one["text"] for one in _PENDING.get(conversation_id) or []]
+
+
+def attached(conversation_id: str) -> list[list[str]]:
+    """The names of what each waiting steer carries, beside `pending` and in its order."""
+    with _LOCK:
+        return [
+            [str(a.get("name") or "attachment") for a in one["attachments"]]
+            for one in _PENDING.get(conversation_id) or []
+        ]
 
 
 def withdraw(conversation_id: str) -> bool:
@@ -99,9 +117,17 @@ def take(conversation_id: str) -> str:
     Joined rather than delivered one per round: two sentences typed three seconds apart are one
     thought, and splitting them across rounds means the model acts on half of it first.
     """
+    return take_message(conversation_id)["content"]
+
+
+def take_message(conversation_id: str) -> dict[str, Any]:
+    """`take`, with what was attached: `{content, attachments}`, both empty when nothing waits."""
     with _LOCK:
         said = _PENDING.pop(conversation_id, [])
-    return "\n\n".join(said)
+    return {
+        "content": "\n\n".join(one["text"] for one in said if one["text"]),
+        "attachments": [a for one in said for a in one["attachments"]],
+    }
 
 
 def forget(conversation_id: str) -> None:

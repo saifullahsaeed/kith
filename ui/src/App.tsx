@@ -1,6 +1,5 @@
 import { ConnectionSplash } from "@/components/shell/connection-splash";
 import { ContextMenu } from "@/components/shell/context-menu";
-import { Onboarding } from "@/components/onboarding/onboarding";
 import { Workspace } from "@/components/shell/workspace";
 import { ConfirmProvider } from "@/components/ui/confirm";
 import { PromptProvider } from "@/components/ui/prompt";
@@ -8,6 +7,11 @@ import { useBackendConfig } from "@/hooks/use-backend-config";
 import { useLiveUpdates } from "@/hooks/use-live";
 import { useSetup } from "@/hooks/use-setup";
 import { ServerConfigProvider } from "@/lib/server-config";
+import { lazyScreen } from "@/lib/lazy-screen";
+import { Suspense } from "react";
+
+/** First run only, so not in the bundle every later launch parses. */
+const Onboarding = lazyScreen(() => import("@/components/onboarding/onboarding").then((m) => m.Onboarding));
 
 /**
  * The states, in the order they can be answered: is the server there, is Kith set up,
@@ -37,12 +41,14 @@ export default function App() {
     return (
       <>
         <ContextMenu />
-        <Onboarding
-          providers={setup.snapshot.providers}
-          searchOptions={setup.snapshot.search.options}
-          connection={setup.snapshot.connection}
-          onEnter={setup.enter}
-        />
+        <Suspense fallback={<ConnectionSplash state="loading" />}>
+          <Onboarding
+            providers={setup.snapshot.providers}
+            searchOptions={setup.snapshot.search.options}
+            connection={setup.snapshot.connection}
+            onEnter={setup.enter}
+          />
+        </Suspense>
       </>
     );
   }

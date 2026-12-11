@@ -131,6 +131,12 @@ describe("the one fact on each row", () => {
     expect(digestOf("grep", {}, ok(text))).toBe("2 matches");
   });
 
+  it("counts a task list as it stands after the call", () => {
+    const list = { tasks: [{ id: "1", status: "done" }, { id: "2", status: "doing" }, { id: "3", status: "todo" }] };
+    expect(digestOf("tasks", { done: ["1"] }, ok(list))).toBe("3 tasks, 1 done");
+    expect(digestOf("tasks", { tasks: [] }, ok({ tasks: [] }))).toBe("list cleared");
+  });
+
   it("reads a glob that found nothing", () => {
     expect(digestOf("glob", {}, ok("Nothing under ~/Kith/trials matches **/*.{md,txt}"))).toBe("nothing matches");
   });
@@ -240,5 +246,16 @@ describe("the browser's tabs", () => {
     expect(describeCall("browser", { act: "switch", tab: "t2" })).toMatchObject({ verb: "switched to tab", subject: "t2" });
     expect(describeCall("browser", { act: "close" }).doing).toBe("closing a tab");
     expect(digestOf("browser", { act: "tabs" }, ok({ tabs: ["t1: One — u", "t2 (in front): Two — v"] }))).toBe("2 tabs");
+  });
+});
+
+describe("a tool that no longer exists", () => {
+  // `journal` and `read_journal` were removed, but old transcripts replay their calls forever.
+  it("reads as its own name, summarised like any unknown tool, rather than breaking the row", () => {
+    expect(describeCall("read_journal", { limit: 10 })).toMatchObject({ verb: "read journal", subject: "" });
+    expect(describeCall("journal", { entry: "Shipped the sign-in." })).toMatchObject({ verb: "journal", subject: "" });
+    expect(digestOf("read_journal", { limit: 10 }, ok({ items: [], total: 12 }))).toBe("12 items");
+    expect(digestOf("journal", { entry: "Shipped the sign-in." }, ok({ id: 709 }))).toBe("");
+    expect(outcomeOf("journal", ok({ id: 709 })).state).toBe("done");
   });
 });

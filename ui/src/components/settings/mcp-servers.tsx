@@ -219,7 +219,7 @@ function ServerRow({
         <div className="min-w-0 flex-1">
           <p className="flex items-baseline gap-2 text-sm font-medium">
             {server.label}
-            <span className="text-muted-foreground/60 text-[11px] font-normal">
+            <span className="text-muted-foreground/60 text-ui-xs font-normal">
               {server.connected
                 ? `${server.tools.length} tool${server.tools.length === 1 ? "" : "s"}`
                 : server.enabled
@@ -227,16 +227,16 @@ function ServerRow({
                   : "off"}
             </span>
           </p>
-          <p className="text-muted-foreground/80 mt-0.5 truncate font-mono text-[11px]">
+          <p className="text-muted-foreground/80 mt-0.5 truncate font-mono text-ui-xs">
             {[server.command, ...server.args].join(" ")}
           </p>
           {server.envKeys.length ? (
-            <p className="text-muted-foreground/60 mt-1 text-[11px]">
+            <p className="text-muted-foreground/60 mt-1 text-ui-xs">
               env: {server.envKeys.join(", ")}
             </p>
           ) : null}
           {server.problems.map((problem) => (
-            <p key={problem} className="text-destructive mt-1 flex gap-1.5 text-[11px]">
+            <p key={problem} className="text-destructive mt-1 flex gap-1.5 text-ui-xs">
               <TriangleAlert className="mt-px size-3 shrink-0" />
               {problem}
             </p>
@@ -245,7 +245,7 @@ function ServerRow({
             <button
               type="button"
               onClick={() => setOpen((o) => !o)}
-              className="text-muted-foreground/70 hover:text-foreground mt-1.5 text-[11px] underline-offset-2 hover:underline"
+              className="text-muted-foreground/70 hover:text-foreground mt-1.5 text-ui-xs underline-offset-2 hover:underline"
             >
               {open ? "Hide its tools" : "What it can do"}
             </button>
@@ -253,7 +253,7 @@ function ServerRow({
           {open ? (
             <ul className="mt-2 space-y-1">
               {server.tools.map((tool) => (
-                <li key={tool.name} className="text-[11px] leading-relaxed">
+                <li key={tool.name} className="text-ui-xs leading-relaxed">
                   <span className="font-mono">{tool.name}</span>
                   {tool.description ? (
                     <span className="text-muted-foreground"> — {tool.description}</span>
@@ -431,7 +431,7 @@ function Field({
           className={shared}
         />
       )}
-      <span className="text-muted-foreground/70 mt-1 block text-[11px]">{hint}</span>
+      <span className="text-muted-foreground/70 mt-1 block text-ui-xs">{hint}</span>
     </label>
   );
 }

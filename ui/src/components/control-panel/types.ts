@@ -3,17 +3,15 @@ export type Tab =
   | "overview"
   | "lifetime"
   | "memory"
-  | "journal"
   | "projects"
   | "reminders"
   | "schedules"
-  | "sources"
   | "workspace";
 
-/** Work lives in one place: Projects → a project → its tasks. Tasks with no
- * project sit in the "No project" tray, addressed by this sentinel. */
-export const LOOSE = "none" as const;
-export type ProjectRef = number | typeof LOOSE;
+/** Which project a page is open on. A project is a workspace — its folder, its chats, its
+ * memory, its design system. (There was a "No project" tray for loose tasks, addressed by a
+ * sentinel here; it went with the project board.) */
+export type ProjectRef = number;
 
 /** A borderless field that lives inside a <Composer> pill. */
 export const FIELD = "min-w-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground/55";
@@ -59,40 +57,29 @@ export const CHIP: Record<string, string> = {
   kith: "bg-muted/70 text-kith",
 };
 
-// Mirrors TASK_STATUSES on the server — see the note in task-detail.tsx.
-export const TASK_STATUSES = ["planning", "approved", "working", "done", "dropped"];
 export const PROJECT_STATUSES = ["active", "done", "paused", "archived"];
 /** How each kind reads in a "Delete this …?" question. */
 export const KIND_LABEL: Record<string, string> = {
   memory: "memory",
   note: "note",
-  journal: "journal entry",
-  task: "task",
   project: "project",
   reminder: "reminder",
   schedule: "schedule",
   message: "message",
   person: "person",
-  source: "source",
-  deliverable: "deliverable",
-  checklist_item: "step",
 };
 
-/** Maps each overview stat / nav entry to the tab it opens. Tasks land on
- * Projects, since that's where work lives now. */
+/** Maps each overview stat / nav entry to the tab it opens. */
 export const TAB_FOR: Record<string, Tab> = {
   Memories: "memory",
-  Journal: "journal",
   Projects: "projects",
-  Tasks: "projects",
   Reminders: "reminders",
   Schedules: "schedules",
-  Sources: "sources",
 };
 
 export type Handlers = {
-  /** Re-read the snapshot — after taking in tasks from a shared folder, say, which arrive by a
-   *  route the board's own invalidation does not see. */
+  /** Re-read the snapshot, for a change that arrives by a route the panel's own invalidation
+   *  does not see. */
   refresh: () => void;
   /** True when the thing was actually deleted. Callers that navigate on delete have to wait
    *  for this: firing `onBack()` on the same tick opened the confirm over a page you had

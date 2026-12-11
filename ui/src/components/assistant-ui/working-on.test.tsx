@@ -1,148 +1,159 @@
 /**
- * What he is working on, in a panel that has to hold four other things under it.
+ * The conversation's task list, pinned above the composer.
  *
- * This rendered every checklist item, always, at generous spacing — and the column it sits in is
- * `h-full` with no scroll anywhere, so whatever did not fit was not merely below the fold, it was
- * unreachable. One nine-step task was enough to hide the errands, the context and the background
- * work completely.
- *
- * Nine steps used to be unusual. `plan_work` writes several tasks with their whole
- * checklists in one call, so it is now ordinary — the feature landing is what turned a latent
- * layout bug into the thing you look at every day.
- *
- * What survives the fold is the part worth glancing at: how far through, and what is next.
+ * It replaced a card about the one board task a chat was working. The list is the conversation's
+ * own now — tasks, each with steps, any of them handed to an agent — so these check the parts a
+ * glance depends on: how far through it is, what he is on, that a long list folds instead of
+ * pushing the composer down, that an agent's chip opens its conversation, and that no list draws
+ * nothing at all.
  */
 import { render, screen, waitFor } from "@/test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
 
-import { WorkingOn } from "./working-on";
+import { OpenConversation } from "@/lib/open-conversation";
+import { fetchTaskList, TaskList } from "./working-on";
 
-function working(steps: { text: string; done: boolean }[]) {
+function serve(tasks: unknown[], live: string[] = []) {
   vi.stubGlobal(
     "fetch",
-    vi.fn(() =>
+    vi.fn((url: string) =>
       Promise.resolve({
         ok: true,
-        json: () =>
-          Promise.resolve({
-            id: 155,
-            goal: "The 152 public definitions in connections are documented",
-            checklist: steps.map((one, i) => ({ id: i + 1, text: one.text, done: one.done })),
-          }),
+        json: () => Promise.resolve(String(url).includes("/api/chat/live") ? { conversations: live } : { tasks }),
       } as Response),
     ),
   );
 }
 
-const nine = [
-  { text: "audit the package", done: true },
-  { text: "read the style reference", done: true },
-  { text: "write the convention down", done: true },
-  { text: "send a builder at exporter", done: true },
-  { text: "apply the patch", done: false },
-  { text: "run the tests", done: false },
-  { text: "send a builder at importer", done: false },
-  { text: "apply that patch", done: false },
-  { text: "re-audit and record what is left", done: false },
+const step = (id: string, text: string, status = "todo", agent?: unknown) => ({ id, text, status, agent });
+
+const short = [
+  {
+    id: "1",
+    title: "Read the importer",
+    status: "done",
+    steps: [step("1.1", "open the module", "done")],
+  },
+  {
+    id: "2",
+    title: "Fix the date parser",
+    status: "doing",
+    steps: [
+      step("2.1", "write the failing test", "done"),
+      step("2.2", "patch the parser", "doing", { name: "api", id: "agent-api", state: "working" }),
+    ],
+  },
+];
+
+const long = [
+  {
+    id: "1",
+    title: "Audit the package",
+    status: "doing",
+    steps: ["one", "two", "three", "four", "five", "six"].map((text, i) =>
+      step(`1.${i + 1}`, `step ${text}`, i === 0 ? "doing" : "todo"),
+    ),
+  },
 ];
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a long checklist folds", () => {
-  it("does not render every step by default", async () => {
-    working(nine);
-    render(<WorkingOn conversationId="c-1" />);
-
-    await screen.findByText(/152 public definitions/);
-    expect(screen.queryByText("re-audit and record what is left")).not.toBeInTheDocument();
-    expect(screen.queryByText("audit the package")).not.toBeInTheDocument();
+describe("reading the list", () => {
+  it("reads tasks, steps and linked agents in the new shape", async () => {
+    serve(short);
+    const tasks = await fetchTaskList("c-1");
+    expect(tasks).toHaveLength(2);
+    expect(tasks[1]!.steps[1]).toEqual({
+      id: "2.2",
+      text: "patch the parser",
+      status: "doing",
+      agent: { name: "api", id: "agent-api", state: "working" },
+    });
   });
 
-  it("still shows how far through it is", async () => {
-    // The count and the bar are the part you actually glance at, so folding must not cost them.
-    working(nine);
-    render(<WorkingOn conversationId="c-1" />);
+  it("is empty for a conversation with no list, and for a server that says something else", async () => {
+    serve([]);
+    expect(await fetchTaskList("c-1")).toEqual([]);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: () => Promise.resolve(null) } as Response)));
+    expect(await fetchTaskList("c-1")).toEqual([]);
+  });
+});
 
-    expect(await screen.findByText("4 / 9")).toBeInTheDocument();
+describe("the card", () => {
+  it("draws nothing when there is no list", async () => {
+    serve([]);
+    const { container } = render(<TaskList conversationId="c-1" />);
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    expect(container.querySelector("section")).toBeNull();
   });
 
-  it("shows what is next, which is the only other line worth a glance", async () => {
-    working(nine);
-    render(<WorkingOn conversationId="c-1" />);
+  it("shows every task and its steps, and how far through it is", async () => {
+    serve(short);
+    render(<TaskList conversationId="c-1" />);
 
-    expect(await screen.findByText(/next · apply the patch/)).toBeInTheDocument();
+    expect(await screen.findByText("1 of 2 done")).toBeInTheDocument();
+    expect(screen.getByText("Fix the date parser")).toBeInTheDocument();
+    expect(screen.getByText("patch the parser")).toBeInTheDocument();
+    // A finished task keeps its line and folds its steps away.
+    expect(screen.getByText("Read the importer")).toBeInTheDocument();
+    expect(screen.queryByText("open the module")).not.toBeInTheDocument();
   });
 
-  it("opens on click and closes again", async () => {
-    working(nine);
-    render(<WorkingOn conversationId="c-1" />);
+  it("marks each row todo, in progress or done", async () => {
+    serve(short);
+    render(<TaskList conversationId="c-1" />);
 
-    const toggle = await screen.findByRole("button", { name: "Show the checklist" });
-    fireEvent.click(toggle);
-    expect(await screen.findByText("re-audit and record what is left")).toBeInTheDocument();
+    await screen.findByText("1 of 2 done");
+    expect(screen.getAllByRole("img", { name: "done" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("img", { name: "in progress" }).length).toBeGreaterThan(0);
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Hide the checklist" }));
-    await waitFor(() =>
-      expect(screen.queryByText("re-audit and record what is left")).not.toBeInTheDocument(),
+  it("folds a long list to the line that says what he is on, and opens again", async () => {
+    serve(long);
+    render(<TaskList conversationId="c-1" />);
+
+    expect(await screen.findByText(/now · step one/)).toBeInTheDocument();
+    expect(screen.queryByText("step six")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show the task list" }));
+    expect(await screen.findByText("step six")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hide the task list" }));
+    await waitFor(() => expect(screen.queryByText("step six")).not.toBeInTheDocument());
+  });
+});
+
+describe("an agent beside a task", () => {
+  it("shows its name and state, and opens its conversation", async () => {
+    serve(short);
+    const open = vi.fn();
+    render(
+      <OpenConversation.Provider value={open}>
+        <TaskList conversationId="c-1" />
+      </OpenConversation.Provider>,
     );
-  });
-});
 
-describe("a short checklist does not", () => {
-  it("shows all of it, because folding three costs more than it saves", async () => {
-    working([
-      { text: "read the file", done: true },
-      { text: "make the edit", done: false },
-      { text: "run the tests", done: false },
+    const chip = await screen.findByRole("button", { name: "Open agent api, working" });
+    fireEvent.click(chip);
+    expect(open).toHaveBeenCalledWith("agent-api");
+  });
+
+  it("is a label, not a button, before the agent exists", async () => {
+    serve([
+      {
+        id: "1",
+        title: "Ship the release notes",
+        status: "todo",
+        agent: { name: "writer", id: null, state: "not_started" },
+        steps: [],
+      },
     ]);
-    render(<WorkingOn conversationId="c-1" />);
+    render(<TaskList conversationId="c-1" />);
 
-    expect(await screen.findByText("make the edit")).toBeInTheDocument();
-    expect(screen.getByText("read the file")).toBeInTheDocument();
-  });
-
-  it("offers no toggle to press", async () => {
-    working([{ text: "the only step", done: false }]);
-    render(<WorkingOn conversationId="c-1" />);
-
-    await screen.findByText("the only step");
-    expect(screen.getByRole("button")).toBeDisabled();
-  });
-});
-
-describe("a task with no checklist", () => {
-  it("shows the task and nothing else", async () => {
-    working([]);
-    render(<WorkingOn conversationId="c-1" />);
-
-    await screen.findByText(/152 public definitions/);
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.queryByText(/next ·/)).not.toBeInTheDocument();
-  });
-});
-
-describe("the way in is obvious", () => {
-  it("opens from the next line as well as the count", async () => {
-    // The next line is what you are reading when you decide you want the rest, so it is the
-    // more natural target of the two — and it was not a target at all.
-    working(nine);
-    render(<WorkingOn conversationId="c-1" />);
-
-    fireEvent.click(await screen.findByText(/next · apply the patch/));
-    expect(await screen.findByText("re-audit and record what is left")).toBeInTheDocument();
-  });
-
-  it("offers two ways in when folded and none when there is nothing to open", async () => {
-    working([{ text: "the only step", done: false }]);
-    render(<WorkingOn conversationId="c-1" />);
-
-    await screen.findByText("the only step");
-    // The count is still there, still disabled, and the next line is not a control because
-    // there is nothing folded behind it.
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.getByRole("button")).toBeDisabled();
+    expect(await screen.findByText("writer")).toBeInTheDocument();
+    expect(screen.getByText("not started")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Open agent/ })).not.toBeInTheDocument();
   });
 });

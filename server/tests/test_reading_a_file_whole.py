@@ -41,6 +41,21 @@ class TestFinishingRatherThanComingBack:
         assert "read with offset=" not in out, "still asking for a second call"
         assert "const value270" in out, "the last line never arrived"
 
+    def test_fifteen_hundred_lines_arrive_in_one_call(self, workspace_root):
+        """Claude Code and OpenCode read 2,000 lines a call; this read 400, so a long file took
+        five rounds — the physics agent on 2026-12-04 read its solver in 76 `sed -n` slices."""
+        a_file(workspace_root, "table.ts", 1_500, width=5)
+        out = workspace.read_file("table.ts")
+        assert "read with offset=" not in out
+        assert "const value1499" in out
+
+    def test_a_page_fits_the_one_size_rule(self):
+        """`read_file` is the one tool `tools.output` leaves to page itself, so one file's page
+        must never be bigger than the rule every other result is held to."""
+        from kith.tools import output
+
+        assert workspace.files._READ_LIMIT + workspace.files._READ_OVERSHOOT < output.INLINE_CHARS
+
     def test_a_file_just_over_the_limit_is_finished_not_cut(self, workspace_root):
         """Stopping fourteen lines short costs a whole round to recover."""
         a_file(workspace_root, "StatusPage.tsx", 172)
@@ -80,16 +95,14 @@ class TestFinishingRatherThanComingBack:
 
 
 class TestTheLimitsAreSeparate:
-    def test_reading_is_allowed_more_than_a_command_prints(self):
-        assert workspace.files._READ_LIMIT > workspace.base._OUTPUT_LIMIT
-
     def test_an_explicit_window_is_still_honoured(self, workspace_root):
         a_file(workspace_root, "f.ts", 500)
         out = workspace.read_file("f.ts", offset=10, limit=5)
         assert "const value9 " in out and "const value13 " in out
         assert "const value14 " not in out
 
-    def test_shell_output_is_still_clipped_at_its_own_limit(self, workspace_root):
-        """Raising the read budget must not raise what a command may dump."""
+    def test_a_command_is_not_cut_under_the_tool(self, workspace_root):
+        """Commands used to be clipped at 8,000 characters below every tool, which a read did not
+        share. Now nothing cuts down here: what reaches the model is `tools.output`'s one rule."""
         result = workspace.run_command("for i in $(seq 1 4000); do echo 'a line of output'; done")
-        assert len(result.output) <= workspace.base._OUTPUT_LIMIT + 200
+        assert result.output.count("a line of output") == 4000

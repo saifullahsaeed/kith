@@ -117,7 +117,7 @@ export function StandingGrants() {
       )}
 
       {sessionGrants.length > 0 ? (
-        <p className="text-muted-foreground/70 mt-2 text-[11px]">
+        <p className="text-muted-foreground/70 mt-2 text-ui-xs">
           Plus {sessionGrants.length} you allowed just for this session, which{" "}
           {sessionGrants.length === 1 ? "is" : "are"} forgotten when Kith restarts.
         </p>
@@ -171,7 +171,7 @@ function Grant({
       label={
         <span className="flex min-w-0 items-center gap-2">
           <Icon className="text-muted-foreground/60 size-3.5 shrink-0" />
-          <code className="min-w-0 truncate font-mono text-[11.5px]">{body}</code>
+          <code className="min-w-0 truncate font-mono text-ui-sm">{body}</code>
         </span>
       }
       help={

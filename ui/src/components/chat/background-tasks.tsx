@@ -75,10 +75,10 @@ export function BackgroundTasks({ conversationId }: { conversationId?: string })
             )}
           />
           <span className="flex min-w-0 flex-1 flex-col gap-px">
-            <span className="truncate text-[13px]">{task.name}</span>
+            <span className="truncate text-ui">{task.name}</span>
             {/* The command, because a name you chose an hour ago is not always enough to say
                 what is actually running. */}
-            <code className="truncate font-mono text-[11px] text-muted-foreground/80">
+            <code className="truncate font-mono text-ui-xs text-muted-foreground/80">
               <span>{task.command}</span>
               {" · "}
               {task.alive ? (

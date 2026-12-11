@@ -13,14 +13,13 @@ answering the only question the context actually asked.
 
 So the fix is a region, not a nudge:
 
-* **Scoped.** Tasks, memory and references for one project, named at the top.
-* **Complete.** What is done, what is in flight, what is waiting — the three questions a person
-  opening a project asks, answerable without a tool call. A task list he has to *fetch* is a
-  task list he answers from memory instead, which is the failure mode this codebase has a
-  comment about in six other places.
-* **Sole owner of the subject.** When this block is present, `memory_context.work_block` goes
-  silent and `projects_block` shrinks to one line naming the others. Two blocks describing the
-  same tasks differently is worse than either alone.
+* **Scoped.** Memory, standing rules and references for one project, named at the top.
+* **Sole owner of the subject.** When this block is present the other projects are only named.
+  Two blocks describing the same thing differently is worse than either alone.
+
+It also carried the project's board — done, in flight, waiting — until the board went on
+2026-12-06. A project is a workspace now; the work in hand is the conversation's own task list,
+which the present state carries separately (`services/task_list.py`).
 
 **Cost.** It sits in the region rewritten every turn, after the cached prefix, so adding to it
 never invalidates the persona — but it is paid on every round, so every list here is capped and
@@ -31,22 +30,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kith.infra import project_files
 from kith.infra import workspace as sandbox
 from kith.infra.db import repositories as repo
-from kith.services import board_sync, project_memory
-
-#: How many of each kind of task reach the prompt.
-#:
-#: In-flight is uncapped in spirit and capped in fact: more than a handful of things genuinely
-#: being worked at once is a planning problem, and truncating the list is not the place to solve
-#: it — but an unbounded loop over a column nobody is tidying is how a system prompt grows to ten
-#: thousand tokens without anyone deciding to.
-#:
-#: Finished is the shortest of the three on purpose. "What is done" is a question about shape,
-#: not inventory: the last few say what kind of work this is and how recently it moved, and the
-#: count carries the rest. The full history is one `list_tasks` call away.
-LIMITS = {"working": 8, "pending": 10, "done": 6}
+from kith.services import project_memory
 
 #: How much of a project's own description reaches the prompt.
 DESCRIPTION_CHARS = 600
@@ -130,19 +116,7 @@ def sections(agent_db: Path, project: dict | None) -> list[tuple[str, str]]:
     name = str(project.get("name") or f"project #{project_id}")
     directory = str(project.get("directory") or "").strip()
 
-    found = [
-        (
-            "project",
-            "\n\n".join(
-                p
-                for p in (
-                    _head(project_id, name, project, directory),
-                    _tasks(agent_db, project_id, directory),
-                )
-                if p
-            ),
-        )
-    ]
+    found = [("project", _head(project_id, name, project, directory))]
     if directory:
         # `project_memory.block` is the only one of these three that speaks when the folder is
         # missing, and it should be: it names the path and the fix. The other two stay quiet in
@@ -157,7 +131,6 @@ def sections(agent_db: Path, project: dict | None) -> list[tuple[str, str]]:
         found.append(("project_standing", project_memory.standing(directory)))
         found.append(("project_memory", project_memory.block(directory)))
         found.append(("project_references", project_memory.references_block(directory)))
-        found.append(("project_folder", _from_the_folder(agent_db, project_id, directory)))
     return [(key, text.strip()) for key, text in found if text and text.strip()]
 
 
@@ -176,7 +149,7 @@ def _head(project_id: int, name: str, project: dict, directory: str) -> str:
         lines.append(
             "It has no folder linked, so nothing you write has a home that travels with it and "
             "there is no `.kith/` to read. If this project has code somewhere, point the project at "
-            "it with `update_project` and a `directory` before you start."
+            "it with `project` update and a `directory` before you start."
         )
         return "\n".join(lines)
 
@@ -191,103 +164,6 @@ def _head(project_id: int, name: str, project: dict, directory: str) -> str:
     if said:
         lines.append(said)
     return "\n".join(lines)
-
-
-def _tasks(agent_db: Path, project_id: int, directory: str) -> str:
-    """What is done, what is in flight, and what is waiting — on this project only.
-
-    The three columns a person opening a project wants, and the reason this module exists.
-    `memory_context.work_block` answered the middle one across every project at once with no
-    project named on any row, which is not an answer to "what am I doing here" at all.
-    """
-    try:
-        rows = [t for t in repo.tasks.list_tasks(agent_db) if t.get("project_id") == project_id]
-    except Exception:
-        return ""
-    if not rows:
-        return (
-            "## The work\nNo tasks on this project yet. If what you are being asked is more than "
-            "one sitting, file it before you start — work with no task is work that vanishes when "
-            "this conversation ends."
-        )
-
-    working = [t for t in rows if t["status"] == "working"]
-    pending = [t for t in rows if t["status"] in ("approved", "planning")]
-    finished = sorted(
-        (t for t in rows if t["status"] == "done"), key=lambda t: str(t.get("updated_at") or ""), reverse=True
-    )
-    try:
-        progress = repo.tasks.checklist_progress(agent_db, [int(t["id"]) for t in working + pending])
-    except Exception:
-        progress = {}
-
-    lines = [f"## The work — {len(finished)} done, {len(working)} in flight, {len(pending)} waiting to start"]
-    if working:
-        lines.append("")
-        lines.append("**In flight — you are on these now:**")
-        lines += [_task_line(t, progress, directory) for t in working[: LIMITS["working"]]]
-        lines += _more(len(working), LIMITS["working"])
-    if pending:
-        lines.append("")
-        lines.append("**Waiting to start:**")
-        lines += [_task_line(t, progress, directory) for t in pending[: LIMITS["pending"]]]
-        lines += _more(len(pending), LIMITS["pending"])
-    if finished:
-        lines.append("")
-        lines.append("**Finished, most recent first:**")
-        lines += [f"- #{t['id']} {t['goal']}" for t in finished[: LIMITS["done"]]]
-        lines += _more(len(finished), LIMITS["done"])
-    if finished and not working and not pending:
-        # Said here because nothing else will. With milestones gone there is no roll-up that
-        # notices a project running out of work, and closing one is their call, not his.
-        lines.append("")
-        lines.append(
-            "Every task here is finished. If what the project set out to deliver is too, tell them "
-            "it looks done and let them close it; if not, file what is left."
-        )
-    return "\n".join(lines)
-
-
-def _more(total: int, shown: int) -> list[str]:
-    """The line that admits a list was cut, or nothing. A truncated list with no such line reads
-    as the whole set, which is how a task nobody has looked at in a month stays invisible."""
-    return [f"- (+{total - shown} more — `list_tasks`)"] if total > shown else []
-
-
-def _task_line(task: dict, progress: dict[int, tuple[int, int]], directory: str) -> str:
-    """One task, with the two things that decide what to do about it: how far in it is, and
-    where its plan is. The plan path is given rather than described — he has to open it, and a
-    path he has to derive is a path he gets wrong."""
-    task_id = int(task["id"])
-    bits = [f"- #{task_id} [{task['status']}] ({task.get('priority', 'normal')}) {task['goal']}"]
-    ticked = progress.get(task_id)
-    if ticked:
-        bits.append(f" — {ticked[0]}/{ticked[1]} checked off")
-    if directory:
-        try:
-            plan = project_files.plan_path(directory, task_id)
-            if plan.exists():
-                bits.append(f", plan at `{project_files.KITH_DIR}/{project_files.WORK}/{plan.name}`")
-        except Exception:
-            pass
-    return "".join(bits)
-
-
-def _from_the_folder(agent_db: Path, project_id: int, directory: str) -> str:
-    """Whatever somebody else has left in `.kith/` that this board has not taken in.
-
-    Hoisted out of `list_tasks` and into the prompt, which is the whole of the second bug. It
-    was attached to a tool, so the only way to learn that a colleague's work was sitting unread
-    in the folder was to happen to call that tool — and the turns that most need to know are the
-    ones that start by doing something else. `board_sync.note_for` is the cached form, because
-    this is now on a per-turn path and the uncached one walks every brief in the folder.
-    """
-    try:
-        return board_sync.note_for(agent_db, project_id, directory)
-    except Exception:
-        # Reading somebody else's folder is a courtesy, and `waiting_here` says the same at more
-        # length: a turn that fails because of one would be the worse outcome by far.
-        return ""
 
 
 def named(agent_db: Path) -> str:

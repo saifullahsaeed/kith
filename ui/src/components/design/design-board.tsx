@@ -1,5 +1,5 @@
 /**
- * The board — every design on a task, side by side, at whatever zoom the comparison needs.
+ * The board — every design he showed you, side by side, at whatever zoom the comparison needs.
  *
  * This is the surface the editor was missing. An editor answers "is this screen right"; the
  * question design work actually asks is "is this one better than that one", and that question is
@@ -57,7 +57,7 @@ import { cn } from "@/lib/utils";
  */
 
 export interface BoardDesign {
-  /** The deliverable's path — the board's key for this frame. */
+  /** The design's path — the board's key for this frame. */
   file: string;
   title: string;
   /** The file's contents, or "" while it is still being read. */
@@ -238,7 +238,9 @@ export function DesignBoard({ designs, board, onChange, onOpen, projectId, onBac
      * drag. Once nothing is loose, nothing can be re-gridded. */
     if (kind === "frame") {
       const loose = Object.keys(frames).some((file) => !board.frames[file]);
-      if (loose) onChange({ ...board, frames: { ...frames } });
+      // Merged over what is stored, not swapped for it: one board's file is shared by every
+      // showing of it, and the designs not on screen this time keep the places you gave them.
+      if (loose) onChange({ ...board, frames: { ...board.frames, ...frames } });
     }
   };
 
@@ -409,7 +411,7 @@ export function DesignBoard({ designs, board, onChange, onOpen, projectId, onBac
 
         {!designs.length ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
-            Nothing on this board yet. Attach an HTML file to the task and it appears here.
+            Nothing on this board yet. When he shows you HTML designs, they appear here.
           </div>
         ) : null}
       </div>
@@ -581,7 +583,7 @@ function Frame({
         style={{ transform: `scale(${label})`, width: frame.w / label }}
         onPointerDown={onPointerDown}
       >
-        <span className="truncate text-[11px] font-medium text-muted-foreground">
+        <span className="truncate text-ui-xs font-medium text-muted-foreground">
           {design?.title ?? frame.w}
         </span>
         {/* Every one of these stops its own pointerdown.
@@ -666,7 +668,7 @@ function FrameAction({
       title={title}
       onClick={onClick}
       onPointerDown={onPointerDown}
-      className="rounded-md px-1.5 py-0.5 text-[10px] whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      className="rounded-md px-1.5 py-0.5 text-ui-2xs whitespace-nowrap text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
       {children}
     </button>
@@ -692,7 +694,7 @@ function Note({
 }) {
   return (
     <div
-      className="absolute rounded-md bg-amber-200/90 p-2 text-[11px] leading-snug text-amber-950 shadow-sm dark:bg-amber-300/80"
+      className="absolute rounded-md bg-amber-200/90 p-2 text-ui-xs leading-snug text-amber-950 shadow-sm dark:bg-amber-300/80"
       style={{ left: note.x, top: note.y, width: note.w }}
       onPointerDown={onPointerDown}
       onDoubleClick={onEdit}

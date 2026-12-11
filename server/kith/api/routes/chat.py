@@ -26,12 +26,21 @@ from kith.schemas import (
     AnswerSchema,
     ChatRequestSchema,
 )
-from kith.services import agents, conversations, history, host_costs, questions, steering
+from kith.services import (
+    agents,
+    conversations,
+    history,
+    host_costs,
+    questions,
+    scheduler,
+    steering,
+    task_list,
+)
 from kith.services.activity import describe_call, feed, short_args
 from kith.services.agent_loop import _images_from, stream_agent, without_image
 from kith.services.turn import report
 from kith.services.turn import stop as turn_stop
-from kith.services.turn.prompt import _build_messages, _conversation_chars, framing
+from kith.services.turn.prompt import _build_messages, _conversation_chars, _with_attachments, framing
 from kith.settings import AGENT_DB_PATH
 
 #: Turns in flight, by conversation, so Stop has something to set.
@@ -91,11 +100,11 @@ def answer_question(question_id: str, payload: dict):
 
 @api.get("/chat/<conversation_id>/working-on")
 @api.doc(
-    summary="The task this conversation is working, with its checklist",
-    description="`{}` when it is not on one. Polled, so the checklist ticks as he goes.",
+    summary="This conversation's task list, with each linked agent's state",
+    description='`{"tasks": []}` when it has none. Polled, so the checklist ticks as he goes.',
 )
 def working_on(conversation_id: str):
-    return jsonify(repo.tasks.working_in(AGENT_DB_PATH, conversation_id) or {})
+    return jsonify(task_list.for_screen(conversation_id))
 
 
 @api.post("/chat/<conversation_id>/fold")
@@ -317,16 +326,23 @@ def steer_turn(conversation_id: str):
     """
     body = request.get_json(silent=True) or {}
     said = str(body.get("message") or body.get("content") or "").strip()
-    if not said:
+    # The shape a chat message carries them in — see `ChatMessageSchema.attachments`.
+    attached = [a for a in body.get("attachments") or [] if isinstance(a, dict)]
+    if not said and not attached:
         return jsonify({"error": "nothing to say"}), 400
-    if agents.is_agent(conversation_id):
-        return jsonify({"error": "This conversation is an agent. Talk to the chat that started it."}), 409
+    agent = agents.is_agent(conversation_id)
+    if agent:
+        # The person may write to any agent in the tree, not only through its conductor.
+        refused = agents.refuses_person(conversation_id)
+        if refused:
+            return jsonify({"error": refused}), 409
     if live_turns.current(conversation_id) is None:
         # Not an error. The window asks, finds nothing running, and posts it as a new message —
         # which is the same thing the person meant, one round later.
         return jsonify({"steering": False, "reason": "no turn is running"})
-    steering.steer(conversation_id, said)
-    changes.publish("steer", conversation=conversation_id)
+    if not _steer_or_answer(conversation_id, said, attached, agent):
+        # Five already waiting. Said, so the window can put the words back rather than lose them.
+        return jsonify({"steering": False, "reason": "too many steers are already waiting"})
     return jsonify({"steering": True, "waiting": steering.waiting(conversation_id)})
 
 
@@ -336,7 +352,10 @@ def steer_turn(conversation_id: str):
     description="Steers queued for the next round boundary, in the order they were said.",
 )
 def pending_steers(conversation_id: str):
-    return jsonify({"pending": steering.pending(conversation_id)})
+    # `attached` beside `pending`, not inside it: `pending` is the words, and stays a list of them.
+    return jsonify(
+        {"pending": steering.pending(conversation_id), "attached": steering.attached(conversation_id)}
+    )
 
 
 @api.delete("/chat/<conversation_id>/steer")
@@ -631,11 +650,25 @@ def begin_turn(
             # is there, so starting the next turn before this one has released its readers is the
             # race that leaves a run nobody can watch — see `continue_conversation`.
             try:
-                unread = steering.take(conversation_id)
+                unread = steering.take_message(conversation_id)
                 live_turns.finish(live)  # releases every reader, now and later
-                if unread:
-                    _send_unread_steer(conversation_id, unread)
+                if unread["content"] or unread["attachments"]:
+                    _send_unread_steer(conversation_id, unread["content"], unread["attachments"])
                 else:
+                    # A turn something else started — a reminder, a finished job — is one nobody
+                    # was watching, so what it ended by saying goes to their inbox. Not when they
+                    # stopped it or typed into it: then they were there. Not in an agent, whose
+                    # last words are a report to its handler, below.
+                    if (
+                        supervised is not None
+                        and supervised.kind == "wake"
+                        and not stop_switch.is_set()
+                        and not agents.is_agent(conversation_id)
+                    ):
+                        try:
+                            scheduler.report_back(conversation_id, failed)
+                        except Exception:
+                            traceback.print_exc()
                     # Mail that arrived after the last round took it, and — in an agent — the
                     # report to its handler. After `finish`, so a delivery here sees no turn
                     # running.
@@ -748,7 +781,7 @@ def _record_present(conversation_id: str, messages: list[dict]) -> None:
         conversations.record_event(conversation_id, "present", {"text": str(live.get("content") or "")})
 
 
-def _deliver_steer(conversation_id: str) -> str:
+def _deliver_steer(conversation_id: str) -> str | dict:
     """Hand the running turn what is waiting, and write it down as it goes.
 
     The record is written here rather than when the person pressed Enter, because until a round
@@ -759,19 +792,47 @@ def _deliver_steer(conversation_id: str) -> str:
     The `steer` change is what takes the pending line off the screen: the interface shows what is
     queued, so the queue emptying is a change to something being displayed.
     """
-    said = steering.take(conversation_id)
+    steered = steering.take_message(conversation_id)
+    said, attached = steered["content"], steered["attachments"]
     parts = []
-    if said:
-        conversations.record(AGENT_DB_PATH, conversation_id, "user", said)
+    #: The words as the window shows them, when they reached an agent — which reads them headed.
+    shown = ""
+    if said or attached:
+        recorded, extra = agents.from_person(conversation_id, _as_recorded(said, attached))
+        conversations.record(AGENT_DB_PATH, conversation_id, "user", recorded, extra=extra)
         changes.publish("steer", conversation=conversation_id)
-        parts.append(said)
+        if extra is not None:
+            # The person wrote to an agent directly, and its handler should know.
+            shown = _as_recorded(said, attached)
+            agents.person_said(conversation_id, shown)
+        if said:
+            parts.append(agents.from_person(conversation_id, said)[0] if shown else said)
     # And mail from the agent tree — a handler's instruction, an agent's report or question — on
     # the same boundary, recorded by `agents.take` as it is taken.
     parts.extend(str(mail["content"]) for mail in agents.take(conversation_id))
-    return "\n\n".join(parts)
+    words = "\n\n".join(parts)
+    if not attached:
+        return {"content": words, "said": shown} if shown else words
+    # A picture goes in the way one sent with a message does: saved to his inbox, then shown to
+    # him if the model can see and pointed at if it cannot. The same step, so the two cannot drift.
+    return {
+        "content": _with_attachments({"role": "user", "content": words, "attachments": attached})["content"],
+        "said": _as_recorded(said, attached),
+    }
 
 
-def _send_unread_steer(conversation_id: str, said: str) -> None:
+def _as_recorded(said: str, attached: list[dict]) -> str:
+    """A steer's words as the transcript keeps them, naming what came with them.
+
+    The transcript keeps text and drops bytes, so a steer that was only a picture would be
+    recorded as an empty message — a blank bubble on reload, and a turn boundary with nothing in
+    it that some providers refuse outright. Named the way the composer names a file it sent.
+    """
+    names = "\n".join(f"[attached {a.get('name') or 'attachment'}]" for a in attached)
+    return f"{said}\n\n{names}".strip()
+
+
+def _send_unread_steer(conversation_id: str, said: str, attached: list[dict] | None = None) -> None:
     """Send what the turn never reached, as an ordinary message in a turn of its own.
 
     Not carried into the old prompt — that was the right objection to keeping it, and a new turn
@@ -789,13 +850,23 @@ def _send_unread_steer(conversation_id: str, said: str) -> None:
     finishing turn's thread, and a background turn's slot with it, for the whole of the next turn.
     """
     try:
-        conversations.record(AGENT_DB_PATH, conversation_id, "user", said)
+        shown = _as_recorded(said, attached or [])
+        recorded, extra = agents.from_person(conversation_id, shown)
+        conversations.record(AGENT_DB_PATH, conversation_id, "user", recorded, extra=extra)
         changes.publish("steer", conversation=conversation_id)
+        if extra is not None:
+            # Said to an agent its handler may have stopped meanwhile: this starts it again.
+            agents.reopen(conversation_id)
+            agents.person_said(conversation_id, shown)
+        # The attachments ride on the request's copy and are merged onto the recorded one, the
+        # path a typed message with a picture takes — see `_history_for_turn`.
+        latest = {"role": "user", "content": recorded, **({"attachments": attached} if attached else {})}
         begin_turn(
             conversation_id,
-            default_config(),
-            lambda: _history_for_turn(conversation_id, {"role": "user", "content": said}),
-            said,
+            # An agent's own model, not the install's: the steer may have been said to an agent.
+            _config_for(conversation_id),
+            lambda: _history_for_turn(conversation_id, latest),
+            recorded,
         )
     except Exception:
         traceback.print_exc()
@@ -933,6 +1004,14 @@ class _Recorder:
         if kind in ("tool_call", "tool_result", "stats"):
             # Already scrubbed by `_turn` before it got here — see the note at the call site.
             conversations.record_event(self.conversation_id, kind, event)
+            return
+        if kind == "kept_reasoning":
+            # The thinking behind the closing answer; `full_messages` puts it back on that answer.
+            conversations.record_event(
+                self.conversation_id,
+                "kept_reasoning",
+                {"reasoning": event.get("reasoning"), "reasoning_model": event.get("reasoning_model", "")},
+            )
 
     def finish(self, error: str | None = None, stopped: bool = False) -> None:
         self._flush()
@@ -975,6 +1054,11 @@ class _Recorder:
         self.channel = ""
 
 
+#: What a tool-call event carries for the model's next request and the transcript, and never for
+#: the window: Gemini's signature, the round's reasoning, and which model produced it.
+_FOR_THE_MODEL = ("thought_signature", "reasoning", "reasoning_model")
+
+
 def _readable(event: dict) -> dict:
     """One transcript line, with a picture's bytes left out of it.
 
@@ -992,6 +1076,10 @@ def _readable(event: dict) -> dict:
     interface only ever tested this field for truthiness to say "looked at it" — it never
     rendered the data URI. So the trail still says which image, when, and that he saw it.
     """
+    if event.get("type") == "tool_call" and ("thought_signature" in event or "reasoning" in event):
+        # Both are for the model, not the window — and the reasoning is already on the stream
+        # as it happened, so repeating it on the call card would only send it twice.
+        return {k: v for k, v in event.items() if k not in _FOR_THE_MODEL}
     if event.get("type") != "tool_result":
         return event
     out = {**event, "result": without_image(event.get("result"))}
@@ -1031,6 +1119,12 @@ class _MindFeed:
         #: way a person stops one. The cap used to `rest` the session instead — tell it to
         #: stop keeping going — and there is no keeping going to stop.
         self.stop_switch = stop_switch
+        # One of these per turn, so this is where the turn's spending meter starts from zero.
+        # Guarded like every other feed call here: bookkeeping must never take a turn down.
+        try:
+            feed.new_turn(conversation_id)
+        except Exception:
+            pass
         self.tools: list[str] = []
         #: Names of the calls that came back a failure, one entry per failed call. Counted
         #: against `tools` this is the per-tool failure rate — the number that was missing when
@@ -1193,7 +1287,7 @@ class _MindFeed:
 @api.doc(
     summary="Stream an agent turn",
     description=(
-        "Runs the agentic loop (the model may call its memory/notes/journal/task "
+        "Runs the agentic loop (the model may call its memory/notes/task "
         "tools) and streams `application/x-ndjson`: one JSON object per line.\n"
         "\n"
         "**This list is the contract.** It was for a long time a partial one — it described "
@@ -1212,6 +1306,8 @@ class _MindFeed:
         "written, throttled; live only, never recorded\n"
         '- `{"type":"tool_call","id":"...","name":"...","arguments":{...}}`\n'
         '- `{"type":"tool_result","id":"...","name":"...","result":{...}}`\n'
+        '- `{"type":"tool_output","id":"...","text":"..."}` — what a running call has printed '
+        "since the last one (a shell command's output as it happens); live only, never recorded\n"
         '- `{"type":"stats","stats":{...}}` (one per model request, so several per turn — '
         "`uncachedTokens` is the prompt with cache hits removed)\n"
         '- `{"type":"error","message":"..."}`\n'
@@ -1224,18 +1320,25 @@ class _MindFeed:
         "tried again\n"
         '- `{"type":"steered","text":"..."}` — something you sent mid-turn was delivered at a '
         "round boundary\n"
-        '- `{"type":"directive","text":"..."}` — the loop told itself something (a budget '
-        "reached, a reserve entered)"
+        '- `{"type":"directive","text":"..."}` — the loop told itself something (a round that '
+        "died, a round that came back empty)\n"
+        '- `{"type":"kept_reasoning"}` — never sent: the reasoning behind the closing answer, '
+        "which the route records for the next turn and does not stream"
     ),
     responses={200: "NDJSON stream of agent events"},
 )
 def chat(payload):
     config = merge_overrides(default_config(), payload.get("config") or {})
     client_history = payload.get("messages") or []
-    if agents.is_agent(str(payload.get("conversationId") or "").strip()):
-        # An agent's only voice in is its handler. The interface does not offer a box here; this is
-        # what a client that tried anyway is told.
-        return jsonify({"error": "This conversation is an agent. Talk to the chat that started it."}), 409
+    agent = agents.is_agent(str(payload.get("conversationId") or "").strip())
+    if agent:
+        # The person may write to any agent in the tree, not only through its conductor.
+        refused = agents.refuses_person(str(payload["conversationId"]).strip())
+        if refused:
+            return jsonify({"error": refused}), 409
+        # On the model it was started with. What the window picked is for the person's own chats,
+        # and switching an agent's model part-way through would also throw away its cache.
+        config = _config_for(str(payload["conversationId"]).strip())
 
     # Which conversation this belongs to. Opened on the first message rather than when the
     # window opens, so idly launching the app does not litter the history with empties.
@@ -1263,8 +1366,12 @@ def chat(payload):
     # thought nothing was running needs to be shown.
     running = live_turns.current(conversation_id) if resumed else None
     said = latest.strip() if isinstance(latest, str) else ""
-    if running is not None and said and steering.steer(conversation_id, said):
-        changes.publish("steer", conversation=conversation_id)
+    attached = [a for a in (latest_message or {}).get("attachments") or [] if isinstance(a, dict)]
+    if (
+        running is not None
+        and (said or attached)
+        and _steer_or_answer(conversation_id, said, attached, agent)
+    ):
         joined = live_turns.read(running)
 
         def follow():
@@ -1275,8 +1382,18 @@ def chat(payload):
 
     if not conversation_id:
         conversation_id = conversations.start(AGENT_DB_PATH, latest)["id"]
-    _bind_to_project(conversation_id, payload.get("projectId"))
-    conversations.record(AGENT_DB_PATH, conversation_id, "user", latest)
+    extra = None
+    if agent:
+        # Idle, finished or stopped: this starts it again, the way its handler's message would,
+        # and the handler is told what the person said. The agent reads it headed as theirs.
+        agents.reopen(conversation_id)
+        agents.person_said(conversation_id, said)
+        latest, extra = agents.from_person(conversation_id, said)
+        latest_message = {**(latest_message or {}), "role": "user", "content": latest}
+    else:
+        # An agent works where its handler put it; the project the window is showing is not its.
+        _bind_to_project(conversation_id, payload.get("projectId"))
+    conversations.record(AGENT_DB_PATH, conversation_id, "user", latest, extra=extra)
 
     # What this turn is being asked, resolved on the turn's own thread rather than here — see
     # `begin_turn`. The branch is the request's business: only a chat has a client copy of the
@@ -1318,6 +1435,21 @@ def chat(payload):
         yield from live_turns.drain(live, reader)
 
     return _ndjson(generate(), turn=live.id)
+
+
+def _steer_or_answer(conversation_id: str, said: str, attached: list[dict], agent: bool) -> bool:
+    """Put a message for a running turn where it will be read. False if it could not be.
+
+    An agent parked on a question to its handler reaches no round boundary until it is answered,
+    so in an agent the person's words answer that question first. Otherwise they are a steer.
+    """
+    if agent and said and agents.answer(conversation_id, said, by=agents.PERSON):
+        agents.person_said(conversation_id, said, answered=True)
+        return True
+    if not steering.steer(conversation_id, said, attached):
+        return False
+    changes.publish("steer", conversation=conversation_id)
+    return True
 
 
 def _bind_to_project(conversation_id: str, project_id: int | str | None) -> None:
@@ -1399,8 +1531,8 @@ def _turn(
             # business, and a loop that imported the queue would be the loop deciding where
             # messages come from.
             steer=lambda: _deliver_steer(conversation_id),
-            # Rounds stay on the declared knob (max_rounds, 40). A conversation wants real
-            # room: you are here, so a long turn is one you can watch and stop.
+            # No round cap: a turn runs until it answers, is stopped, passes its spending
+            # limit, or stalls — see `agent_loop._STALLED_ROUNDS_BEFORE_STOPPING`.
             #
             # `expect_durable` stays off, and that was learned the hard way an hour after
             # turning it on. Work that leaves nothing behind really is a failure — the
@@ -1420,8 +1552,15 @@ def _turn(
             # be applied twice to every event — once inside `_Recorder.saw` on its way to the
             # transcript and once again at the `yield` — which meant two walks of every tool
             # result and two answers to "what did this tool return" that had to agree.
+            # What the model needs back on later turns, kept for the transcript only.
+            if event.get("type") == "kept_reasoning":
+                # The reasoning behind his answer, for the transcript and the next turn's replay.
+                # The window already saw it stream; it is not a thing to show twice.
+                recorder.saw(event)
+                continue
+            kept = {key: event[key] for key in _FOR_THE_MODEL if event.get(key)}
             event = _readable(event)
-            recorder.saw(event)
+            recorder.saw({**event, **kept} if kept else event)
             watcher.saw(event)
             # Scrubbed on the way out too, not only on the way into the transcript. The model
             # has not been sent base64 since the image leak was fixed and the transcript

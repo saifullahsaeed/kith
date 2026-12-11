@@ -18,6 +18,7 @@ from kith.engine.code import repomap as repomap_service
 from kith.engine.code import search as search_service
 from kith.engine.run import processes as process_service
 from kith.engine.run import testing as testing_service
+from kith.tools import actions
 from kith.tools.browser import preview_server
 from kith.tools.params import INT, LIST_STR, STR
 from kith.tools.registry import tool
@@ -66,23 +67,27 @@ def _outline_one(wanted: str) -> dict:
 
 @tool(
     "repo_map",
-    "The shape of code, without reading it. With no arguments: what a whole codebase contains, "
-    "its files and the definitions in each — the orientation you would want on your first day, "
-    "for about the cost of opening two files, so use it when you land in a project you do not "
-    "know instead of listing directories and guessing at greps. Pass `focus` with a word from "
-    "what you are after ('auth', 'invoice') to rank the relevant files first, and believe the "
-    "count of what it left out rather than assuming you got everything. "
-    "Pass `paths` instead for the shape of particular files — every class, function and method "
-    "with the line it starts on. Do that BEFORE read_file on anything you do not know: a "
-    "2,000-line module costs you the whole module for the rest of the turn, and its shape "
-    "costs a paragraph. Then read_file the part you want with offset and limit. "
-    "Needs nothing installed either way.",
+    (
+        "The shape of code, without reading it. With no arguments: what a whole codebase "
+        "contains, its files and the definitions in each — the orientation you would want on your "
+        "first day, for about the cost of opening two files, so use it when you land in a project "
+        "you do not know instead of listing directories and guessing at greps. Pass `focus` with "
+        "a word from what you are after ('auth', 'invoice') to rank the relevant files first, and "
+        "believe the count of what it left out rather than assuming you got everything. Pass "
+        "`paths` instead for the shape of particular files — every class, function and method "
+        "with the line it starts on. Do that BEFORE read_file on anything you do not know: a "
+        "2,000-line module costs you the whole module for the rest of the turn, and its shape "
+        "costs a paragraph. Then read_file the part you want with offset and limit. Needs nothing "
+        "installed either way."
+    ),
     {
         "path": {**STR, "description": "The project folder (default: your whole folder)."},
         "paths": {
             **LIST_STR,
-            "description": "Particular source files to outline instead of mapping a folder. "
-            "A LIST — ask for the whole set you care about in one call.",
+            "description": (
+                "Particular source files to outline instead of mapping a folder. A LIST — ask for "
+                "the whole set you care about in one call."
+            ),
         },
         "focus": {
             **STR,
@@ -95,9 +100,9 @@ def _outline_one(wanted: str) -> dict:
         "changed_since": {
             **STR,
             "description": (
-                "A git ref — 'main', 'HEAD~3'. Narrows the map to what differs from it, "
-                "including files not yet committed. Use this to review a change instead of "
-                "mapping the whole repository."
+                "A git ref — 'main', 'HEAD~3'. Narrows the map to what differs from it, including "
+                "files not yet committed. Use this to review a change instead of mapping the "
+                "whole repository."
             ),
         },
     },
@@ -150,32 +155,6 @@ def repo_map(path: Path, args: dict):
     }
 
 
-@tool(
-    "find_symbol",
-    "Where a name is defined and where it is used — by what the code means, not by matching "
-    "characters. Use this instead of grep for any function, class or method name: grep also "
-    "returns the word in comments, in strings, inside longer names, and in every unrelated "
-    "local variable that happens to share it, so 'no matches' from grep is not evidence that "
-    "nothing calls something. Use it before you change or delete anything shared. "
-    "Give `path` as the FILE the name appears in when you know it — that gets the language "
-    "server's answer, which follows imports, re-exports and aliases exactly — or as a folder "
-    "to search when you do not. Either way it says which engine answered; the parser works "
-    "in 19 languages and needs nothing installed.",
-    {
-        "name": {**STR, "description": "The exact function, class or method name."},
-        "path": {
-            **STR,
-            "description": "The file the name appears in, or a folder to search "
-            "(default: your whole folder).",
-        },
-        "near_line": {
-            **INT,
-            "description": "With a file: the line to disambiguate by, if the name appears "
-            "more than once in it (optional).",
-        },
-    },
-    required=("name",),
-)
 def find_symbol(path: Path, args: dict):
     """One question, two engines, and the caller does not have to know which it is getting.
 
@@ -274,29 +253,6 @@ def _project_root(file: Path) -> Path:
         probe = probe.parent
 
 
-@tool(
-    "run_tests",
-    "Run this project's tests and get back what failed. Do this before you say a change "
-    "works: a build passing and a typechecker passing both mean the code is well-formed, "
-    "which is not the same thing and is exactly the evidence that looks strongest while "
-    "proving least. It works out the runner from the project itself, and reports counts plus "
-    "the failing test names rather than the whole log. Pass `filter` with a file path or a "
-    "test name to run just that one while you are fixing it — much faster, and the noise of "
-    "the other two hundred is not what you need. A slow suite does not block you: if it is "
-    'not done after a wait you get back `status: "running"` instead of the usual counts. '
-    "When that happens, say so and finish the turn. **Do not set a reminder to check back, and "
-    "do not keep calling this to see if it is done yet** — when the run finishes it comes back "
-    "to you on its own, in this conversation, with the exit code and the output. Checking costs "
-    "a whole round; waiting costs nothing.",
-    {
-        "path": {**STR, "description": "The project folder (default: your whole folder)."},
-        "filter": {
-            **STR,
-            "description": "A file path or test name to run only that (optional).",
-        },
-    },
-    required=(),
-)
 def run_tests(path: Path, args: dict):
     from kith.infra import permissions
     from kith.infra import workspace as sandbox
@@ -309,25 +265,6 @@ def run_tests(path: Path, args: dict):
         return {"error": str(exc)}
 
 
-@tool(
-    "start_process",
-    "Start something long-running and keep a handle on it — a dev server, a watcher, a build "
-    "that takes minutes. Unlike `shell`, this returns straight away instead of waiting, and "
-    "unlike `nohup … &` you can still see it: use check_process to read what it has printed "
-    "since you last looked, and stop_process when you are done. Give it a short name you will "
-    "recognise ('dev-server', 'tests-watch'). "
-    "**A task that finishes comes back to you here, on its own** — the exit code and its last "
-    "output arrive in this conversation whenever it ends, however long that takes. So start it, "
-    "say what you started, and get on with something else or finish the turn. Do not set a "
-    "reminder to check on it and do not poll it: both spend a whole round asking a question that "
-    "answers itself. A long-lived thing you never expect to end — a dev server, a watcher — is "
-    "the one case to stop yourself, and to stop before you finish.",
-    {
-        "command": {**STR, "description": "The command to run, e.g. 'npm run dev'."},
-        "name": {**STR, "description": "A short name to refer to it by, e.g. 'dev-server'."},
-    },
-    required=("command", "name"),
-)
 def start_process(path: Path, args: dict):
     try:
         started = process_service.processes.start(str(args["command"]), str(args["name"]))
@@ -346,23 +283,6 @@ def start_process(path: Path, args: dict):
 _MOST_WAIT = 300
 
 
-@tool(
-    "check_process",
-    "See what a background process has printed since you last looked, and whether it is still "
-    "alive. Only the new output, so you can check a watcher repeatedly without re-reading its "
-    "startup banner every time. Call it with no name to list everything you have running. "
-    "For a *watcher* — something with no end, printing as it goes — this is how you read it. "
-    "To wait for something to *finish* in this turn, pass `wait`: the call returns when it ends "
-    "(or when the wait runs out) with everything it printed — one call, not one per look.",
-    {
-        "name": {**STR, "description": "Which one (optional — omit to list them all)."},
-        "wait": {
-            **INT,
-            "description": f"Seconds to wait for it to finish first, up to {_MOST_WAIT}. Omit to look now.",
-        },
-    },
-    required=(),
-)
 def check_process(path: Path, args: dict):
     """What a background process has printed, after waiting for it to end if asked.
 
@@ -383,16 +303,70 @@ def check_process(path: Path, args: dict):
         return {"error": str(exc)}
 
 
-@tool(
-    "stop_process",
-    "Stop a background process you started, and everything it started in turn. Do this when "
-    "you are finished with it — a dev server left running holds its port, and the next thing "
-    "that needs that port fails with an error that looks nothing like the real cause.",
-    {"name": {**STR, "description": "Which one to stop."}},
-    required=("name",),
-)
 def stop_process(path: Path, args: dict):
     try:
         return process_service.processes.stop(str(args["name"]))
     except process_service.ProcessError as exc:
         return {"error": str(exc)}
+
+
+_PROCESS_ACTIONS = {
+    "start": (start_process, ("command", "name")),
+    "check": (check_process, ()),
+    "stop": (stop_process, ("name",)),
+}
+
+
+def process(path: Path, args: dict):
+    return actions.dispatch("process", path, args, _PROCESS_ACTIONS)
+
+
+def _check_code(path: Path, args: dict):
+    from kith.tools.computer import check_code
+
+    return check_code(path, args)
+
+
+_CHECK_ACTIONS = {
+    "tests": (run_tests, ()),
+    "code": (_check_code, ()),
+}
+actions.MERGED.add("check")
+
+
+@tool(
+    "check",
+    (
+        "Whether the code is right. `tests`: run this project's tests and get back what failed. "
+        "Do this before you say a change works: a build passing and a typechecker passing both "
+        "mean the code is well-formed, which is not the same thing and is exactly the evidence "
+        "that looks strongest while proving least. It works out the runner from the project "
+        "itself, and reports counts plus the failing test names rather than the whole log. Pass "
+        "`filter` with a file path or a test name to run just that one while you are fixing it. "
+        "A slow suite does not block you: if it is not done after a wait you get back "
+        '`status: "running"`. When that happens, say so and finish the turn. **Do not set a '
+        "reminder to check back, and do not keep calling this to see if it is done yet** — when "
+        "the run finishes it comes back to you on its own, with the exit code and the output.\n\n"
+        "`code`: what is wrong with the code, right now. Give a FILE and you get the language "
+        "server's answer in milliseconds — type errors, undefined names, unused imports — which "
+        "is what to do straight after editing something, while you still remember making the "
+        "mistake. Give a folder (or nothing) and it runs whatever the project is actually checked "
+        "with: TypeScript, ruff, its build. If you changed something a person uses, use it too: "
+        '`browser` open it, do the thing, `wait` for the result and read the `errors` — "the '
+        'build passed" is not "it works".'
+    ),
+    {
+        "action": actions.action(_CHECK_ACTIONS, "Which check."),
+        "path": {
+            **STR,
+            "description": (
+                "tests: the project folder. code: a file for the immediate per-file check, or a "
+                "project folder for the full one. Default: your whole folder."
+            ),
+        },
+        "filter": {**STR, "description": "tests: a file path or test name to run only that."},
+    },
+    required=("action",),
+)
+def check(path: Path, args: dict):
+    return actions.dispatch("check", path, args, _CHECK_ACTIONS)

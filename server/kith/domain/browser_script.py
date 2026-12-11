@@ -92,7 +92,16 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
     "press": ("key", "hold"),
     "js": ("code", "target"),
     "dialog": ("accept", "text"),
-    "emulate": ("color_scheme", "reduced_motion", "network", "cpu", "reset", "geolocation", "locale", "timezone"),
+    "emulate": (
+        "color_scheme",
+        "reduced_motion",
+        "network",
+        "cpu",
+        "reset",
+        "geolocation",
+        "locale",
+        "timezone",
+    ),
     "console": ("level",),
     "mock": ("url", "status", "text", "delay"),
     "audit": (),
@@ -169,12 +178,12 @@ _WHY_NOT = {
     ast.Import: "a script cannot import anything",
     ast.ImportFrom: "a script cannot import anything",
     ast.Attribute: (
-        "`.` is not allowed — the page's own objects are read with `js(\"DS.sim.frames\")`, and text "
+        '`.` is not allowed — the page\'s own objects are read with `js("DS.sim.frames")`, and text '
         "with the functions by name: `lower(x)`, not `x.lower()`"
     ),
     ast.Try: "`try` is not allowed — check first with `visible(...)` or `wait(...)`, which answer True or False",
     ast.With: "`with` is not allowed",
-    ast.Return: "`return` is not something a script does — to run JavaScript in the page, use js(\"…\") inside it or the `js` act",
+    ast.Return: '`return` is not something a script does — to run JavaScript in the page, use js("…") inside it or the `js` act',
     ast.Lambda: "a script cannot define functions",
     ast.ListComp: "comprehensions are not allowed — use a `for` loop",
     ast.GeneratorExp: "comprehensions are not allowed — use a `for` loop",
@@ -192,8 +201,8 @@ def check(source: str) -> ast.Module:
     except SyntaxError as exc:
         # Half of the refused scripts on record were JavaScript, written where a script goes.
         hint = (
-            " — a script is Python-shaped calls like click(\"Save\"); to run JavaScript in the page, "
-            "use js(\"…\") inside it or the `js` act"
+            ' — a script is Python-shaped calls like click("Save"); to run JavaScript in the page, '
+            'use js("…") inside it or the `js` act'
         )
         raise ScriptError(exc.lineno or 0, f"it is not valid script: {exc.msg}{hint}") from None
     if not tree.body:
@@ -380,7 +389,12 @@ class _Walker:
                 self.out.notes.append(_clip(str(value), READ_NOTE_CHARS))
             elif called in _SAID_WHEN_BARE and value not in (None, ""):
                 said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-                self.out.notes.append(_clip(f"{called}: {said}", READ_NOTE_CHARS * 2 if called in ("audit", "perf") else READ_NOTE_CHARS))
+                self.out.notes.append(
+                    _clip(
+                        f"{called}: {said}",
+                        READ_NOTE_CHARS * 2 if called in ("audit", "perf") else READ_NOTE_CHARS,
+                    )
+                )
         elif isinstance(node, ast.Assign):
             self.names[node.targets[0].id] = self.value(node.value)  # type: ignore[union-attr]
         elif isinstance(node, ast.AugAssign):
@@ -572,7 +586,7 @@ class _Walker:
     def _click(self, line, target=None, selector=None, button=None, count=None):
         if not target and not selector:
             raise ScriptError(line, "click needs what to click: a ref, the words on it, or selector=")
-        args = {"selector": str(selector)} if selector else _target(str(target))
+        args: dict[str, Any] = {"selector": str(selector)} if selector else _target(str(target))
         if button in ("right", "middle"):
             args["button"] = button
         if isinstance(count, int) and not isinstance(count, bool) and count > 1:
@@ -594,7 +608,11 @@ class _Walker:
         where = _required(line, "fill", "field", field)
         if text is None:
             raise ScriptError(line, 'fill needs the field and the text: fill("Email", "a@b.com")')
-        args = {"text": str(text), "slowly": bool(slowly), **({"ref": where} if _REF.fullmatch(where) else {"into": where})}
+        args = {
+            "text": str(text),
+            "slowly": bool(slowly),
+            **({"ref": where} if _REF.fullmatch(where) else {"into": where}),
+        }
         self._act(line, "type", args, f"fill {_quote(where)}")
 
     def _type(self, line, text=None, slowly=False, into=None):
@@ -602,18 +620,23 @@ class _Walker:
             raise ScriptError(line, "type needs the text")
         if into:
             return self._fill(line, str(into), text, slowly)
-        self._act(line, "type", {"text": str(text), "into": "", "slowly": bool(slowly)}, "type into the focused field")
+        self._act(
+            line,
+            "type",
+            {"text": str(text), "into": "", "slowly": bool(slowly)},
+            "type into the focused field",
+        )
 
     def _hover(self, line, target=None, selector=None):
         if not target and not selector:
             raise ScriptError(line, "hover needs what to point at: a ref, its words, or selector=")
-        args = {"selector": str(selector)} if selector else _target(str(target))
+        args: dict[str, Any] = {"selector": str(selector)} if selector else _target(str(target))
         self._act(line, "hover", args, f"hover {_quote(target or selector)}")
 
     def _drag(self, line, target=None, to=None, selector=None, by_x=None, by_y=None):
         if not target and not selector:
             raise ScriptError(line, "drag needs what to drag: a ref, its words, or selector=")
-        args = {"selector": str(selector)} if selector else _target(str(target))
+        args: dict[str, Any] = {"selector": str(selector)} if selector else _target(str(target))
         if to is not None:
             args["to"] = _target(str(to))
         elif by_x is not None or by_y is not None:
@@ -651,8 +674,16 @@ class _Walker:
             self.out.log[-1] += f" — {answer['answered']}"
 
     def _emulate(
-        self, line, color_scheme=None, reduced_motion=None, network=None, cpu=None, reset=None,
-        geolocation=None, locale=None, timezone=None,
+        self,
+        line,
+        color_scheme=None,
+        reduced_motion=None,
+        network=None,
+        cpu=None,
+        reset=None,
+        geolocation=None,
+        locale=None,
+        timezone=None,
     ):
         args = {
             key: value
@@ -669,13 +700,17 @@ class _Walker:
             if value is not None
         }
         if not args:
-            raise ScriptError(line, 'emulate needs what to change: emulate(color_scheme="dark"), or emulate(reset=True)')
+            raise ScriptError(
+                line, 'emulate needs what to change: emulate(color_scheme="dark"), or emulate(reset=True)'
+            )
         answer = self._act(line, "emulate", args, "emulate")
         if answer.get("emulating"):
             self.out.log[-1] += f" — {answer['emulating']}"
 
     def _console(self, line, level=None):
-        answer = self._act(line, "console", {"all": False, **({"level": str(level)} if level else {})}, "console")
+        answer = self._act(
+            line, "console", {"all": False, **({"level": str(level)} if level else {})}, "console"
+        )
         return _clip(str(answer.get("console") or ""), MAX_TEXT)
 
     def _mock(self, line, url=None, status=200, text="", delay=0):
@@ -707,7 +742,7 @@ class _Walker:
         args: dict = {"key": name}
         if hold is not None:
             if not isinstance(hold, int | float) or isinstance(hold, bool):
-                raise ScriptError(line, "hold is milliseconds: press(\"ArrowUp\", hold=1500)")
+                raise ScriptError(line, 'hold is milliseconds: press("ArrowUp", hold=1500)')
             args["hold"] = int(max(0, min(10_000, hold)))
         held = f" for {args['hold']}ms" if args.get("hold") else ""
         answer = self._act(line, "press", args, f"press {name}{held}")

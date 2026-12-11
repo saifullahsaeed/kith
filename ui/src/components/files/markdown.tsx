@@ -5,16 +5,18 @@ import type { Components } from "react-markdown";
 
 import { MermaidDiagram } from "@/components/assistant-ui/mermaid-diagram";
 import { WideTable } from "@/components/ui/wide-table";
-import { linkTarget, useFileViewer } from "@/lib/files";
+import { linkTarget } from "@/lib/files";
+import { useOpenFile } from "@/lib/file-panel";
 import { CodeBlock } from "./code-block";
-import { MARKDOWN_PLUGINS, MARKDOWN_REHYPE } from "@/lib/markdown-plugins";
+import { MARKDOWN_PLUGINS, useMarkdownRehype } from "@/lib/markdown-plugins";
 
 /* ── Markdown renderer (react-markdown + gfm + highlighted code) ─────────── */
 
 export const Markdown = memo(function Markdown({ children }: { children: string }) {
+  const rehype = useMarkdownRehype(children);
   return (
     <div className="text-sm leading-relaxed break-words">
-      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={MARKDOWN_REHYPE} components={MD}>
+      <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={rehype} components={MD}>
         {children}
       </ReactMarkdown>
     </div>
@@ -32,8 +34,9 @@ export const Markdown = memo(function Markdown({ children }: { children: string 
  * a one-line summary is a mistake in the text, not something to lay out.
  */
 export const MarkdownInline = memo(function MarkdownInline({ children }: { children: string }) {
+  const rehype = useMarkdownRehype(children);
   return (
-    <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={MARKDOWN_REHYPE} components={MD_INLINE}>
+    <ReactMarkdown remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={rehype} components={MD_INLINE}>
       {children}
     </ReactMarkdown>
   );
@@ -54,7 +57,7 @@ function Anchor({
   children,
   ...rest
 }: ComponentPropsWithoutRef<"a"> & { className: string }) {
-  const openFile = useFileViewer((state) => state.open);
+  const openFile = useOpenFile();
   const target = href ? linkTarget(href) : null;
   if (target?.kind === "file") {
     return (

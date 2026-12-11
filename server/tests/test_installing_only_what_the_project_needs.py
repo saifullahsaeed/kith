@@ -115,34 +115,6 @@ class TestRefusingRatherThanGuessing:
         assert "npm" in said
 
 
-class TestTheToolIsOfferedOnlyWhenItCouldHelp:
-    """The pair has to move in opposite directions or it is incoherent — a tool offering to
-    install a language server on a machine that has one is a schema paid every round to
-    suggest something with no effect, and one hidden whenever servers are missing could never
-    fix the thing it exists for.
-    """
-
-    def test_it_is_offered_when_no_server_is_available(self):
-        from kith.tools import tool_schemas
-
-        names = {one["function"]["name"] for one in tool_schemas(language_server=False)}
-        assert "install_language_support" in names
-        assert "references" not in names, "and the semantic tools are hidden"
-
-    def test_it_is_hidden_when_a_server_is_available(self):
-        from kith.tools import tool_schemas
-
-        names = {one["function"]["name"] for one in tool_schemas(language_server=True)}
-        assert "install_language_support" not in names
-        assert "rename_symbol" in names
-
-    def test_nobody_having_an_opinion_hides_neither(self):
-        from kith.tools import tool_schemas
-
-        names = {one["function"]["name"] for one in tool_schemas(language_server=None)}
-        assert {"install_language_support", "rename_symbol"} <= names
-
-
 class TestThroughTheTool:
     @pytest.fixture(autouse=True)
     def workspace_root(self, tmp_path, monkeypatch):

@@ -36,7 +36,7 @@ from pathlib import Path
 from kith.config import model_capabilities, ollama_host
 from kith.domain import present
 from kith.infra import workspace as sandbox
-from kith.services import agents, conversations, history, memory_context, project_context, touched
+from kith.services import agents, conversations, history, memory_context, project_context, task_list, touched
 from kith.settings import AGENT_DB_PATH
 
 #: What a conversation is for.
@@ -77,10 +77,9 @@ CHAT_DIRECTIVE = (
     "1. Do the work. When they hand you something, start on it. Not 'I've noted that and I'll "
     "get to it' — read the file, run the command, make the change, and show them what "
     "happened.\n"
-    "2. Give it a home first, if it is more than one sitting. A project and its first few "
-    "tasks, so the work survives being put down — the `running-a-project` skill is how. Say "
-    "the plan back before it runs, so they can fix it. Then start on the first task in the "
-    "same breath.\n"
+    "2. Lay out work of more than a couple of steps with `tasks` before you start, and tick it "
+    "as you go — they see the list under the chat. Then start on the first step in the same "
+    "breath.\n"
     "3. Asking is cheap here. When a choice would change what you build, or you are blocked, "
     "use `ask` — it holds the turn open for the answer. A guess dressed as a decision costs "
     "the whole task, and so does going quiet.\n"
@@ -610,7 +609,7 @@ def _present_state(conversation_id: str = "", _sizes: dict | None = None, *, abo
     size against its own constant. `domain.present.allocate` ranks what was gathered and returns
     what fits — essentials unconditionally, then by tier, then by how much each has to do with
     `about`. A block that loses is not truncated mid-sentence; it is left out, and `recall`,
-    `list_tasks` and `list_projects` reach every one of them on request.
+    `list_projects` reaches every project on request.
     """
     project = project_context.resolve(AGENT_DB_PATH, conversation_id)
     project_id = int(project["id"]) if project else None
@@ -696,7 +695,6 @@ def _present_state(conversation_id: str = "", _sizes: dict | None = None, *, abo
         # as long as anyone makes it, and the task list is what the turn cannot work without.
         "project_standing": (0.9, True),
         "project_references": (0.7, False),
-        "project_folder": (0.7, False),
         "project_memory": (-0.5, True),
     }
     for key, text in project_context.sections(AGENT_DB_PATH, project):
@@ -739,6 +737,9 @@ def _present_state(conversation_id: str = "", _sizes: dict | None = None, *, abo
     # handler that cannot see its agents asks them how they are doing, or starts a second one
     # for work already out — and it is a few lines.
     candidates.append(present.Block("agents", agents.agents_block(conversation_id), tier=present.ESSENTIAL))
+    # The conversation's task list. Essential for the same reason: after a fold, the call that set
+    # it up is summarised away, and this is the only place the list survives.
+    candidates.append(present.Block("tasks", task_list.block(conversation_id), tier=present.ESSENTIAL))
 
     kept = present.allocate(candidates, PRESENT_BUDGET)
     # Reported out rather than measured by the caller, because only this function knows which of

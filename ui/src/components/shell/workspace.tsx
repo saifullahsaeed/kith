@@ -1,10 +1,9 @@
-import { X } from "lucide-react";
-import { BoardOverlay } from "@/components/design/board-overlay";
+import { BoardOverlay, DesignBoardPage } from "@/components/design/board-overlay";
+import { lazyScreen } from "@/lib/lazy-screen";
+import { ScreenClose } from "@/components/ui/screen-close";
 import {
-  type ComponentType,
   Fragment,
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -34,6 +33,7 @@ import { AgentTreeHost } from "@/components/chat/agent-tree";
 import { ChatPane } from "@/components/chat/chat-pane";
 import { ConductorTabs } from "@/components/chat/conductor-tabs";
 import { WorkPanel } from "@/components/chat/work-panel";
+import { ProjectFiles } from "@/components/chat/project-files";
 import { HistoryPanel } from "@/components/chat/history-panel";
 import { LayoutView } from "@/components/shell/layout/layout-view";
 import { useLayout } from "@/components/shell/layout/store";
@@ -48,6 +48,7 @@ import {
   useAgentViews,
 } from "@/lib/agent-views";
 import { OpenConversation } from "@/lib/open-conversation";
+import { FileHost, fileHostFor, setFileHostInFront } from "@/lib/file-panel";
 import { useDrafts, useDraftedTabs } from "@/lib/drafts";
 import {
   BOUND,
@@ -68,7 +69,6 @@ import {
   pathForMessages,
   pathForSettings,
   pathForTab,
-  pathForTask,
 } from "@/lib/router";
 import {
   fetchAgentTree,
@@ -91,28 +91,6 @@ import {
  * `WorkspaceFileViewer` above is deliberately not among them. It is mounted unconditionally
  * and renders nothing until a file is opened, so lazying it would trade a parse it already
  * does cheaply for a suspense boundary around the app's most common overlay. */
-/** A screen whose code is fetched on first use, or earlier by `preload`.
- *
- * Plain `lazy` suspends on its first render even when the module is already in memory, and
- * React 19 then keeps the fallback up for its ~300 ms reveal throttle, so a preloaded Settings
- * still opened behind a blank `ScreenLoading` (measured 316 ms on 2026-12-06). Once loaded, this
- * renders the component directly. The choice is made once per mount, so a screen that mounted
- * through `lazy` is never swapped for the direct one mid-use, which would remount it. */
-function lazyScreen<P extends object>(load: () => Promise<ComponentType<P>>) {
-  let loaded: ComponentType<P> | null = null;
-  const preload = () =>
-    load().then((component) => {
-      loaded = component;
-      return component;
-    });
-  const Lazy = lazy(() => preload().then((component) => ({ default: component })));
-  function Screen(props: P) {
-    const [Ready] = useState(() => loaded);
-    return Ready ? <Ready {...props} /> : <Lazy {...props} />;
-  }
-  return Object.assign(Screen, { preload });
-}
-
 const ControlPanel = lazyScreen(() => import("@/components/control-panel").then((m) => m.ControlPanel));
 const SettingsPage = lazyScreen(() =>
   import("@/components/settings/settings-page").then((m) => m.SettingsPage),
@@ -128,7 +106,7 @@ const InboxPanel = lazyScreen(() => import("@/components/chat/inbox-panel").then
 function warmScreens(): () => void {
   // A failed warm-up is not an error: the screen fetches its code again when it is opened.
   const warm = () => {
-    for (const screen of [SettingsPage, ControlPanel, ContextDetailScreen, InboxPanel]) {
+    for (const screen of [SettingsPage, ControlPanel, ContextDetailScreen, InboxPanel, DesignBoardPage]) {
       screen.preload().catch(() => undefined);
     }
   };
@@ -313,6 +291,21 @@ export function Workspace({
    * it did as a tab of its own. Only what is about *the tab* reads the first. */
   const agentViews = useAgentViews((state) => state.views);
   const conversationId = shownIn(agentViews, tabConversation);
+
+  /* The column a file opens in when it is opened from no chat — the ⌘K palette. The chat in
+   * front, unless a takeover covers it: then the dialog, which is the only thing that would show. */
+  const covered = panelOpen || !!route.settingsTab || !!route.contextOpen;
+  useEffect(() => {
+    const root = tabConversation;
+    if (!root || covered) {
+      setFileHostInFront(null);
+      return;
+    }
+    const hostKey = tabKey({ surface: "chat", conversationId: root });
+    setFileHostInFront(
+      fileHostFor(hostKey, () => useLayout.getState().attach(hostKey, { surface: "files", conversationId: root })),
+    );
+  }, [tabConversation, covered]);
 
   /** The header's buttons are toggles: pressing one twice puts the surface away again.
    *
@@ -636,6 +629,13 @@ export function Workspace({
             </ErrorBoundary>
           );
 
+        case "files":
+          return (
+            <ErrorBoundary where="The files" compact>
+              <ProjectFiles conversationId={ref.conversationId ?? conversationId} />
+            </ErrorBoundary>
+          );
+
         case "context":
           return (
             <ErrorBoundary where="The context breakdown">
@@ -660,7 +660,6 @@ export function Workspace({
       openConversation,
       route.settingsTab,
       route.tab,
-      route.taskId,
       tabConversation,
     ],
   );
@@ -701,43 +700,53 @@ export function Workspace({
       const root = ref.conversationId ?? "";
       const shown = shownIn(agentViews, root);
       const viewKey = shown === root ? "conductor" : `agent:${shown}`;
+      /* Where a file clicked anywhere in this tab opens: its own column's Files panel. Provided
+       * around the thread *and* the column, so a link in a reply, a tool card, a diff or a file
+       * already open beside it all land in the same strip — see `lib/file-panel`. A draft has no
+       * column to open into, and falls back to the dialog. Always a provider, so the element at
+       * this position never changes type (see `withCompanions`). */
+      const fileHost = root
+        ? fileHostFor(hostKey, () => useLayout.getState().attach(hostKey, { surface: "files", conversationId: root }))
+        : null;
       return (
-        <ConductorTabs
-          root={root}
-          open={agentViews[root]?.open ?? NO_AGENTS}
-          shown={shown}
-          // Remembered like any other open, or a reload would put the tab back on whatever was
-          // opened last from outside it.
-          onShow={(id) => {
-            useAgentViews.getState().show(root, id);
-            remember(id);
-          }}
-          onClose={(id) => {
-            useAgentViews.getState().close(root, id);
-            const now = shownIn(useAgentViews.getState().views, root);
-            if (now !== shown) remember(now);
-          }}
-        >
-          {withCompanions(
-            ref,
-            host,
-            held.map((one) => {
-              const key = tabKey(one);
-              const about =
-                shown && BOUND.has(one.surface) ? ({ ...one, conversationId: shown } as TabRef) : one;
-              return {
-                key,
-                // The bare surface name: which conversation it is about is the tab it is sitting
-                // in, so "Work — find me a domain…" here would be repeating the tab above it.
-                title: surfaceFor(one).title,
-                icon: surfaceFor(one).icon,
-                body: <Fragment key={viewKey}>{surfaceBody(about, () => detach(hostKey, key))}</Fragment>,
-              };
-            }),
-            (key) => detach(hostKey, key),
-            shown,
-          )}
-        </ConductorTabs>
+        <FileHost.Provider value={fileHost}>
+          <ConductorTabs
+            root={root}
+            open={agentViews[root]?.open ?? NO_AGENTS}
+            shown={shown}
+            // Remembered like any other open, or a reload would put the tab back on whatever was
+            // opened last from outside it.
+            onShow={(id) => {
+              useAgentViews.getState().show(root, id);
+              remember(id);
+            }}
+            onClose={(id) => {
+              useAgentViews.getState().close(root, id);
+              const now = shownIn(useAgentViews.getState().views, root);
+              if (now !== shown) remember(now);
+            }}
+          >
+            {withCompanions(
+              ref,
+              host,
+              held.map((one) => {
+                const key = tabKey(one);
+                const about =
+                  shown && BOUND.has(one.surface) ? ({ ...one, conversationId: shown } as TabRef) : one;
+                return {
+                  key,
+                  // The bare surface name: which conversation it is about is the tab it is sitting
+                  // in, so "Work — find me a domain…" here would be repeating the tab above it.
+                  title: surfaceFor(one).title,
+                  icon: surfaceFor(one).icon,
+                  body: <Fragment key={viewKey}>{surfaceBody(about, () => detach(hostKey, key))}</Fragment>,
+                };
+              }),
+              (key) => detach(hostKey, key),
+              shown,
+            )}
+          </ConductorTabs>
+        </FileHost.Provider>
       );
     },
     [agentViews, closeTab, companions, detach, surfaceBody],
@@ -1045,9 +1054,7 @@ export function Workspace({
             <Suspense fallback={<ScreenLoading />}>
               <ControlPanel
                 tab={route.tab}
-                openTask={route.taskId}
                 onSelectTab={(t) => navigate(pathForTab(t))}
-                onOpenTask={(id) => navigate(pathForTask(id))}
                 onNewConversation={(project) => {
                   // The panel is a route, the chat is a layout tab: open the draft, then leave.
                   newConversation(project);
@@ -1069,15 +1076,7 @@ export function Workspace({
                 <span className="text-sm font-semibold">Context</span>
                 <span className="text-muted-foreground text-xs">what is in his window, and where it came from</span>
                 <span className="flex-1" />
-                <span className="text-muted-foreground/70 text-[11px]">Esc to close</span>
-                <button
-                  type="button"
-                  aria-label="Close the context breakdown"
-                  onClick={() => navigate(pathForHome())}
-                  className="text-muted-foreground hover:text-foreground hover:bg-accent/60 flex size-8 items-center justify-center rounded-lg transition-colors"
-                >
-                  <X className="size-4" aria-hidden />
-                </button>
+                <ScreenClose onClose={() => navigate(pathForHome())} label="Close the context breakdown" />
               </div>
               <div className="min-h-0 flex-1 overflow-auto">
                 <Suspense fallback={<ScreenLoading />}>
@@ -1102,8 +1101,9 @@ export function Workspace({
           </ErrorBoundary>
         ) : null}
         <DropZone enabled={canAttach} />
-        {/* One viewer for the whole app — a path in a message, a deliverable, and the
-            file browser all open this. Given this session's project, because the paths it is
+        {/* The window-sized viewer, for a file opened where there is no chat column to open it
+            in — a draft, or under a takeover. Inside a chat a file opens in the chat's own Files
+            panel instead (see `lib/file-panel`). Given this session's project, because the paths it is
             handed are mostly relative ones out of his prose and his tool results, and a
             relative path he wrote during a project turn is relative *to that project*. Without
             it the viewer asked the global workspace root and got "there's no

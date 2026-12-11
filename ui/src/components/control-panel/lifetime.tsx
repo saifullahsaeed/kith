@@ -1,16 +1,16 @@
 /**
  * Lifetime: everything he has done, newest first.
  *
- * It was a spine with one dot per timeline row, and most of the rows said the same thing — a
- * 54-screen job was 54 lines of "Finished something on …", so a day's real story (he filed a
- * project, built it, wrote down what he learnt) was a scroll away under the repeats. Three things
- * replace that:
+ * It was a spine with one dot per timeline row, and most of the rows said the same thing, so a
+ * day's real story was a scroll away under the repeats. Three things replace that:
  *
  *   - a strip of the last thirty days, so "when was he busy" is answered before you read a row,
  *     and any day is one click away (as is any date at all, from "Jump to date");
  *   - kind chips, with how many of each there are;
- *   - each day's events folded — every output on one task is one row ("Finished 54 things on …")
- *     with the first few named and the rest a click away. The folding is `lifetime-fold.ts`.
+ *   - each day's events folded — a run of the same kind of thing is one row ("Remembered 4
+ *     things") with the rest a click away. The folding is `lifetime-fold.ts`.
+ *
+ * Board tasks and the outputs they filed were kinds here too; they went with the project board.
  *
  * Header and strip stay put while the timeline scrolls under its own sticky day headings, so the
  * strip is still there to jump with from three weeks down.
@@ -32,11 +32,7 @@ import {
   ChevronRight,
   ChevronUp,
   CirclePause,
-  FileText,
-  Layers,
-  ListChecks,
   MessageCircleQuestion,
-  NotebookPen,
 } from "lucide-react";
 
 import type { BrainSnapshot, TimelineEvent } from "@/lib/backend/brain";
@@ -45,8 +41,8 @@ import { BUTTON, Chip, Empty, KindTile, PageTitle, Segmented } from "./chrome";
 import { clock, dayKey, keyMidnight, longDate, monthIndex, plural, relativeDay } from "./day-format";
 import { useFitPanel } from "./fit-panel";
 import { HeatCalendar } from "./heat-calendar";
-import { plain, sentence } from "./journal-links";
-import { activityStrip, breakdown, buildDays, FILTER_KIND, spanLabel, toLifeEvents } from "./lifetime-fold";
+import { sentence } from "./project-mentions";
+import { activityStrip, breakdown, buildDays, FILTER_KIND, toLifeEvents } from "./lifetime-fold";
 import type { Burst, LifeEvent, LifeFilter, LifeKind, StripDay } from "./lifetime-fold";
 import type { Paging } from "./timeline-pages";
 import type { Tab } from "./types";
@@ -60,23 +56,15 @@ const REACH_PAGES = 20;
 /** The most pages pulled in without you scrolling, to fill a screen that a filter or a search has
  *  left short. Past it, "Load older" at the foot of the list asks. */
 const FILL_PAGES = 6;
-/** How many of a job's outputs are named on its folded row before "Show all". */
-const CHIPS = 5;
 
 const FILTERS: [LifeFilter, string][] = [
   ["all", "All"],
-  ["tasks", "Tasks"],
-  ["outputs", "Outputs"],
   ["memory", "Memory"],
-  ["journal", "Journal"],
   ["reminders", "Reminders"],
 ];
 
 const ICON: Record<LifeKind, ReactNode> = {
-  task: <ListChecks />,
-  output: <FileText />,
   memory: <Brain />,
-  journal: <NotebookPen />,
   reminder: <Bell />,
   asked: <MessageCircleQuestion />,
   stopped: <CirclePause />,
@@ -87,7 +75,6 @@ export function Lifetime({
   events,
   searching = false,
   paging,
-  onOpenTask,
   onNavigate,
 }: {
   snap: BrainSnapshot;
@@ -97,7 +84,6 @@ export function Lifetime({
   searching?: boolean;
   /** Where the loaded pages reach and how to load more. */
   paging: Paging;
-  onOpenTask: (id: number) => void;
   onNavigate: (tab: Tab) => void;
 }) {
   const navigate = useNavigate();
@@ -112,7 +98,7 @@ export function Lifetime({
      matches, which only the loaded pages can say, so then it counts those. */
   const counts = useMemo(() => {
     if (paging.totals && !searching) return paging.totals;
-    const out: Record<LifeFilter, number> = { all: all.length, tasks: 0, outputs: 0, memory: 0, journal: 0, reminders: 0 };
+    const out: Record<LifeFilter, number> = { all: all.length, memory: 0, reminders: 0 };
     for (const event of all) {
       for (const [chip, kind] of Object.entries(FILTER_KIND) as [Exclude<LifeFilter, "all">, LifeKind][]) {
         if (event.kind === kind) out[chip] += 1;
@@ -200,13 +186,8 @@ export function Lifetime({
 
   const opener = (event: LifeEvent): (() => void) | undefined => {
     switch (event.kind) {
-      case "task":
-      case "output":
-        return event.taskId != null ? () => onOpenTask(event.taskId!) : () => onNavigate("projects");
       case "memory":
         return () => onNavigate("memory");
-      case "journal":
-        return () => onNavigate("journal");
       case "reminder":
         return () => onNavigate("reminders");
       case "asked":
@@ -260,7 +241,7 @@ export function Lifetime({
         {days.length === 0 ? (
           <Empty title={all.length ? "Nothing of this kind" : "Nothing here yet"}>
             {events.length === 0 && all.length === 0
-              ? "When he does something — files a task, remembers, writes — it lands here."
+              ? "When he does something — remembers, sets a reminder, asks you — it lands here."
               : "Nothing he's done matches this filter and your search."}
           </Empty>
         ) : (
@@ -275,8 +256,8 @@ export function Lifetime({
               className={cn("flex flex-col", index > 0 && "mt-3.5")}
             >
               <header className="bg-background border-border/80 sticky top-0 z-20 mb-1 flex h-[34px] shrink-0 items-center gap-2.5 border-b px-2">
-                <h2 className="text-foreground text-[13px] font-semibold">{relativeDay(day.midnight)}</h2>
-                <span className="text-muted-foreground text-[12.5px]">{longDate(day.midnight)}</span>
+                <h2 className="text-foreground text-ui font-semibold">{relativeDay(day.midnight)}</h2>
+                <span className="text-muted-foreground text-ui">{longDate(day.midnight)}</span>
                 <span className="flex-1" />
                 <span className="text-muted-foreground/80 text-xs tabular-nums">{plural(day.count, "thing")}</span>
               </header>
@@ -334,20 +315,10 @@ function ListEnd({ paging, first }: { paging: Paging; first: number | null }) {
 
 /* ── One row ────────────────────────────────────────────────────────────── */
 
-const TASK_STATE: Record<string, string> = {
-  planning: "Waiting for your OK",
-  approved: "Approved, up next",
-  done: "Done",
-  dropped: "Dropped",
-};
-
 interface View {
   icon: ReactNode;
   what: string;
   detail: string;
-  live?: string;
-  /** Named outputs of a folded job. */
-  chips?: string[];
 }
 
 /** What a row says. Single events say what happened to the thing; runs say how many, and name
@@ -356,46 +327,13 @@ function describe(burst: Burst): View {
   const events = burst.events;
   const n = events.length;
   const newest = events[0]!;
-  const oldest = events[n - 1]!;
   const firsts = () => events.map((event) => sentence(event.text, 80)[0]).join(" · ");
 
   switch (burst.kind) {
-    case "output":
-      if (n === 1) {
-        return { icon: <FileText />, what: `Delivered “${newest.text}”`, detail: newest.on ? `for “${newest.on}”` : "" };
-      }
-      return {
-        icon: <Layers />,
-        what: `Finished ${n} things on “${newest.on ?? "a task"}”`,
-        detail: `${oldest.text} through ${newest.text}, ${spanLabel(newest.ms - oldest.ms)}`,
-        chips: events.slice(0, CHIPS).map((event) => event.text),
-      };
-    case "task": {
-      if (n === 1) {
-        return {
-          icon: <ListChecks />,
-          what: `Filed “${plain(newest.text)}”`,
-          detail: TASK_STATE[newest.status ?? ""] ?? "",
-          live: newest.status === "working" ? "Working" : undefined,
-        };
-      }
-      const working = events.filter((event) => event.status === "working").length;
-      return {
-        icon: <ListChecks />,
-        what: `Filed ${n} tasks`,
-        detail: events.map((event) => plain(event.text)).join(" · "),
-        live: working ? `${working} working` : undefined,
-      };
-    }
     case "memory": {
       if (n > 1) return { icon: <Brain />, what: `Remembered ${n} things`, detail: firsts() };
       const [head, rest] = sentence(newest.text);
       return { icon: <Brain />, what: `Remembered: ${head}`, detail: rest || (newest.level === "core" ? "Front of mind" : "In recall") };
-    }
-    case "journal": {
-      if (n > 1) return { icon: <NotebookPen />, what: `Wrote ${n} journal entries`, detail: firsts() };
-      const [head, rest] = sentence(newest.text, 90);
-      return { icon: <NotebookPen />, what: `Wrote “${head}”`, detail: rest };
     }
     case "reminder": {
       if (n > 1) return { icon: <Bell />, what: `Set ${n} reminders`, detail: firsts() };
@@ -415,19 +353,18 @@ function describe(burst: Burst): View {
   }
 }
 
-/** A run that holds different things (tasks, questions) opens by unfolding; anything else opens
- *  the thing — a job's outputs all live on its one task. */
-const unfoldsToOpen = (burst: Burst) => burst.events.length > 1 && (burst.kind === "task" || burst.kind === "asked");
+/** A run of questions — each in its own chat — opens by unfolding; anything else opens the
+ *  thing. */
+const unfoldsToOpen = (burst: Burst) => burst.events.length > 1 && burst.kind === "asked";
 
 function expandable(burst: Burst): boolean {
   const n = burst.events.length;
-  if (burst.kind === "output") return n > CHIPS;
-  if (burst.kind === "task" || burst.kind === "asked") return n > 1;
+  if (burst.kind === "asked") return n > 1;
   return n > 2;
 }
 
 function itemLabel(event: LifeEvent): string {
-  return event.kind === "output" ? event.text : sentence(event.text, 90)[0];
+  return sentence(event.text, 90)[0];
 }
 
 function Row({
@@ -451,19 +388,13 @@ function Row({
      without a button inside a button; the row's own controls sit above it on `z-10`. */
   return (
     <div className="hover:bg-muted/60 relative flex min-h-9 shrink-0 items-start gap-3 rounded-[10px] px-2 py-1 transition-colors">
-      <span className="text-muted-foreground/80 w-[60px] shrink-0 pt-2 text-right text-[11.5px] tabular-nums">{clock(newest.ms)}</span>
+      <span className="text-muted-foreground/80 w-[60px] shrink-0 pt-2 text-right text-ui-sm tabular-nums">{clock(newest.ms)}</span>
       <KindTile>{view.icon}</KindTile>
       <span className="flex min-w-0 flex-1 flex-col gap-[7px] pt-1.5">
         <span className="flex min-w-0 items-baseline gap-2.5 whitespace-nowrap">
-          <span className="text-foreground min-w-0 max-w-[72%] shrink truncate text-[13px]">{view.what}</span>
-          {view.live ? (
-            <span className="text-roam flex shrink-0 items-center gap-[5px] text-[11.5px]">
-              <span className="bg-roam size-1.5 rounded-full" />
-              {view.live}
-            </span>
-          ) : null}
+          <span className="text-foreground min-w-0 max-w-[72%] shrink truncate text-ui">{view.what}</span>
           <span className="text-muted-foreground/80 min-w-0 flex-1 truncate text-xs">{view.detail}</span>
-          {canExpand && (open || !view.chips) ? (
+          {canExpand ? (
             <button
               type="button"
               aria-expanded={open}
@@ -476,31 +407,6 @@ function Row({
           ) : null}
         </span>
 
-        {view.chips && !open ? (
-          <span className="flex min-w-0 items-center gap-1.5 pb-1">
-            {/* Wrapping inside one fixed-height line: a chip that does not fit drops out whole
-                rather than showing as half a pill. */}
-            <span className="flex h-[22px] min-w-0 flex-wrap gap-1.5 overflow-hidden">
-              {view.chips.map((chip, index) => (
-                <Chip key={`${index}-${chip}`} className="max-w-[260px]">
-                  <span className="truncate">{chip}</span>
-                </Chip>
-              ))}
-            </span>
-            {canExpand ? (
-              <button
-                type="button"
-                aria-expanded={false}
-                onClick={onToggle}
-                className="text-foreground/80 hover:text-foreground relative z-10 flex h-[22px] shrink-0 items-center gap-1 px-1 text-xs whitespace-nowrap"
-              >
-                Show all {n}
-                <ChevronDown className="size-3" />
-              </button>
-            ) : null}
-          </span>
-        ) : null}
-
         {open ? (
           <span className="grid max-w-[860px] grid-cols-2 gap-x-4 gap-y-0.5 pb-1.5">
             {burst.events.map((event) => {
@@ -511,11 +417,11 @@ function Row({
                   type="button"
                   onClick={go}
                   disabled={!go}
-                  className="border-border/80 text-foreground/80 hover:bg-muted/50 hover:text-foreground relative z-10 flex h-7 min-w-0 items-center gap-2 rounded-[7px] border px-2 text-left text-[12.5px] transition-colors disabled:cursor-default"
+                  className="border-border/80 text-foreground/80 hover:bg-muted/50 hover:text-foreground relative z-10 flex h-7 min-w-0 items-center gap-2 rounded-[7px] border px-2 text-left text-ui transition-colors disabled:cursor-default"
                 >
                   <span className="text-muted-foreground/80 flex shrink-0 [&_svg]:size-3">{ICON[event.kind]}</span>
                   <span className="min-w-0 flex-1 truncate">{itemLabel(event)}</span>
-                  <span className="text-muted-foreground/80 shrink-0 text-[11px] tabular-nums">{clock(event.ms)}</span>
+                  <span className="text-muted-foreground/80 shrink-0 text-ui-xs tabular-nums">{clock(event.ms)}</span>
                 </button>
               );
             })}
@@ -568,10 +474,10 @@ function ActivityStrip({ strip, onPick }: { strip: StripDay[]; onPick: (key: str
   return (
     <section aria-label="Last 30 days" className="bg-card border-border flex shrink-0 flex-col gap-2.5 rounded-[14px] border px-4 pt-3 pb-2.5">
       <div className="flex items-baseline gap-2.5">
-        <span className="text-muted-foreground/80 text-[10.5px] font-semibold tracking-[0.1em] uppercase">Last 30 days</span>
+        <span className="text-muted-foreground/80 text-ui-xs font-semibold tracking-[0.1em] uppercase">Last 30 days</span>
         <span className="text-muted-foreground text-xs tabular-nums">{plural(total, "thing")}</span>
         <span className="flex-1" />
-        <span className="text-muted-foreground/80 text-[11.5px]">Click a day to jump to it</span>
+        <span className="text-muted-foreground/80 text-ui-sm">Click a day to jump to it</span>
       </div>
       <div className="flex h-12 items-end gap-1.5">
         {strip.map((day, index) => {
@@ -613,7 +519,7 @@ function ActivityStrip({ strip, onPick }: { strip: StripDay[]; onPick: (key: str
                   <span className="text-foreground text-xs font-semibold">{longDate(day.midnight)}</span>
                   <span className="text-foreground/80 text-xs tabular-nums">{plural(day.count, "thing")}</span>
                   {day.count ? (
-                    <span className="text-muted-foreground/80 text-[11.5px] whitespace-nowrap tabular-nums">{breakdown(day.kinds)}</span>
+                    <span className="text-muted-foreground/80 text-ui-sm whitespace-nowrap tabular-nums">{breakdown(day.kinds)}</span>
                   ) : null}
                 </span>
               ) : null}
@@ -626,7 +532,7 @@ function ActivityStrip({ strip, onPick }: { strip: StripDay[]; onPick: (key: str
           <span
             key={day.key}
             className={cn(
-              "min-w-0 flex-1 text-center text-[10.5px] leading-[13px] whitespace-nowrap tabular-nums",
+              "min-w-0 flex-1 text-center text-ui-xs leading-[13px] whitespace-nowrap tabular-nums",
               index === last ? "text-foreground font-semibold" : index === hover ? "text-foreground" : "text-muted-foreground/80",
             )}
           >

@@ -38,52 +38,20 @@ def bound_to(db) -> int | None:
 
 
 class TestTheBindingSticks:
-    def test_updating_another_projects_task_does_not_move_it(self, two_projects):
-        """The exact failure. Bookkeeping on someone else's task is not a decision to
-        change what this session is about."""
-        from kith.tools import registry
-
-        db = two_projects["db"]
-        stray = repo.tasks.add_task(
-            db, "Something else", "normal", "", "approved", "kith", two_projects["other"]
-        )
-
-        with session_context.working_in("c-1"):
-            registry.require("update_task").run(db, {"id": int(stray["id"]), "priority": "high"})
-
-        assert bound_to(db) == two_projects["hired"]
-
-    def test_filing_a_task_elsewhere_does_not_move_it(self, two_projects):
+    def test_changing_another_project_does_not_move_it(self, two_projects):
+        """The exact failure, on the write that is left. It was a board task on someone else's
+        project; since the board went (2026-12-06) the one project write that names another
+        project is `update_project`, and it is refused without moving anything."""
         from kith.tools import registry
 
         db = two_projects["db"]
         with session_context.working_in("c-1"):
-            registry.require("add_task").run(
+            out = registry.require("project").run(
                 db,
-                {
-                    "goal": "A thing for the other project",
-                    "description": "a real finish line so the brief check passes here",
-                    "project_id": two_projects["other"],
-                },
+                {"action": "update", "id": two_projects["other"], "description": "a note on their project"},
             )
 
-        assert bound_to(db) == two_projects["hired"]
-
-    def test_laying_out_work_elsewhere_does_not_move_it(self, two_projects):
-        from kith.tools import registry
-
-        db = two_projects["db"]
-        with session_context.working_in("c-1"):
-            registry.require("plan_work").run(
-                db,
-                {
-                    "project_id": two_projects["other"],
-                    "tasks": [
-                        {"goal": "Their first step", "description": "done when their first step exists"}
-                    ],
-                },
-            )
-
+        assert "blocked" in out, out
         assert bound_to(db) == two_projects["hired"]
 
     def test_touching_its_own_project_is_still_fine(self, two_projects):
@@ -91,14 +59,11 @@ class TestTheBindingSticks:
 
         db = two_projects["db"]
         with session_context.working_in("c-1"):
-            registry.require("plan_work").run(
-                db,
-                {
-                    "project_id": two_projects["hired"],
-                    "tasks": [{"goal": "Our next step", "description": "done when our next step exists"}],
-                },
+            out = registry.require("project").run(
+                db, {"action": "update", "id": two_projects["hired"], "description": "the portal, phase two"}
             )
 
+        assert "blocked" not in (out or {}), out
         assert bound_to(db) == two_projects["hired"]
 
     def test_starting_a_second_project_here_is_refused_outright(self, two_projects):
@@ -113,7 +78,7 @@ class TestTheBindingSticks:
         db = two_projects["db"]
         before = {p["name"] for p in repo.projects.list_projects(db)}
         with session_context.working_in("c-1"):
-            out = registry.require("create_project").run(db, {"name": "Something New"})
+            out = registry.require("project").run(db, {"action": "create", "name": "Something New"})
 
         assert bound_to(db) == two_projects["hired"]
         assert "blocked" in out, out
@@ -134,7 +99,7 @@ class TestWhatBindsAnUnboundSession:
 
         repo.conversations.create(db, "c-2", "fresh", "kith-2")
         with session_context.working_in("c-2"):
-            made = registry.require("create_project").run(db, {"name": "Something New"})
+            made = registry.require("project").run(db, {"action": "create", "name": "Something New"})
 
         assert repo.conversations.project_of(db, "c-2") == int(made["id"])
         assert "note" not in made  # nothing to warn about when the bind actually took
@@ -148,12 +113,8 @@ class TestWhatBindsAnUnboundSession:
         project = repo.projects.add_project(db, "First", "a project")
 
         with session_context.working_in("c-2"):
-            registry.require("plan_work").run(
-                db,
-                {
-                    "project_id": int(project["id"]),
-                    "tasks": [{"goal": "Step", "description": "done when the first step exists"}],
-                },
+            registry.require("project").run(
+                db, {"action": "update", "id": int(project["id"]), "name": "First, renamed"}
             )
 
         assert repo.conversations.project_of(db, "c-2") == int(project["id"])

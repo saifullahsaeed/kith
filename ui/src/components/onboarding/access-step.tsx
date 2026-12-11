@@ -80,7 +80,7 @@ export function AccessStep({ onDone }: { onDone: () => void }) {
         <div className="flex items-center gap-2.5">
           <FolderOpen className="text-muted-foreground size-4 shrink-0" />
           <p className="min-w-0 flex-1 text-sm font-medium">Files — nothing to grant</p>
-          <span className="text-muted-foreground/60 shrink-0 font-mono text-[11px]">~/Kith</span>
+          <span className="text-muted-foreground/60 shrink-0 font-mono text-ui-xs">~/Kith</span>
         </div>
         <p className="text-muted-foreground mt-1.5 ps-7 text-xs leading-relaxed">
           He works in his own folder, which needs no permission. If he ever reaches further — a PDF
@@ -93,7 +93,7 @@ export function AccessStep({ onDone }: { onDone: () => void }) {
         <div className="flex items-center gap-2.5">
           <ShieldCheck className="text-muted-foreground size-4 shrink-0" />
           <p className="min-w-0 flex-1 text-sm font-medium">And he asks too</p>
-          <span className="text-muted-foreground/60 shrink-0 font-mono text-[11px]">Ask mode</span>
+          <span className="text-muted-foreground/60 shrink-0 font-mono text-ui-xs">Ask mode</span>
         </div>
         <p className="text-muted-foreground mt-1.5 ps-7 text-xs leading-relaxed">
           Before macOS gets a say, he has his own gate: anything outside his folder, or anything

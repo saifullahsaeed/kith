@@ -13,8 +13,8 @@
  * change invalidates. That place is `STALE_ON` below. Adding a widget is then a `useQuery` with a
  * key from here; adding a *kind* is a line here; and nothing anywhere owns a timer.
  *
- * Keys are arrays because a prefix invalidates everything under it: invalidating `["task"]` reaches
- * `["task", 108]` without anyone listing the ids. That property is what lets these stay this short.
+ * Keys are arrays because a prefix invalidates everything under it: invalidating `["workingOn"]`
+ * reaches `["workingOn", id]` for every chat without anyone listing the ids. That property is what lets these stay this short.
  */
 
 import type { ChangeKind } from "@/lib/backend/events";
@@ -23,7 +23,7 @@ import type { ChangeKind } from "@/lib/backend/events";
 export const keys = {
   /** What he last asked you to look at, if anything. */
   showing: () => ["showing"] as const,
-  /** The board: projects and tasks — everything `GET /api/brain` answers with. */
+  /** The control panel's snapshot — everything `GET /api/brain` answers with. */
   brain: () => ["brain"] as const,
   /** Names and statuses only. The conversations panel groups by project and needs nothing else;
    *  `brain()` is the whole database and is a third of a megabyte. */
@@ -53,10 +53,6 @@ export const keys = {
    *  Keyed by conversation and not global, for the same reason `conversation` is: two panes can
    *  have two chats' context open at once, and one key must mean one shape. */
   contextDetail: (conversation: string) => ["context", conversation] as const,
-  /** What one project's tasks have produced — the project page's Outputs tab. */
-  projectOutputs: (projectId: number) => ["projectOutputs", projectId] as const,
-  /** One task, in the detail panel. */
-  task: (taskId: number) => ["task", taskId] as const,
   /** The history list.
    *
    * Keyed by the active conversation as well as the page size, because the answer genuinely differs
@@ -93,7 +89,7 @@ export const keys = {
   update: () => ["update"] as const,
   /** Which conversations have a turn running right now. */
   liveTurns: () => ["turns", "live"] as const,
-  /** The task this conversation is working through. */
+  /** This conversation's own task list — `GET /api/chat/<id>/working-on`. */
   workingOn: (conversationId: string) => ["workingOn", conversationId] as const,
   /** One folder's listing in his workspace. */
   workspace: (path: string) => ["workspace", path] as const,
@@ -105,8 +101,6 @@ export const keys = {
    *  root rather than under `workspace`: the palette reads every `["workspace", path]` entry as a
    *  folder listing, and a search answer is not one. Made stale by the same `workspace` change. */
   workspaceSearch: (query: string) => ["workspace-search", query] as const,
-  /** One source's stored text. Never changes once ingested — removing it is the only edit. */
-  source: (id: number) => ["source", id] as const,
 } as const;
 
 /** A key prefix — what `invalidateQueries` matches on. */
@@ -171,9 +165,9 @@ export const STALE_ON: Record<ChangeKind, Stale[]> = {
      * so no one conversation id names every copy. Whole family: there are a handful at most. */
     ["agentTree"],
   ],
-  // Tasks are on the board, in the detail panel and in the working-on card — and a deliverable is
-  // a task change, so a project's Outputs tab goes stale with them.
-  task: [["brain"], ["task"], ["projectOutputs"], ["workingOn"], ["timeline"]],
+  // A conversation's task list moved — its `tasks` call. Scoped: the change names the conversation
+  // whose list it is, and no other chat's list changed with it.
+  task: [{ scoped: ["workingOn"] }],
   // A project's name and status reach the board and the history panel's groups.
   project: [["brain"], ["projects"], ["conversations"], ["timeline"]],
   // The inbox badge, and the board's own count of what is waiting on you.
@@ -203,6 +197,8 @@ export const STALE_ON: Record<ChangeKind, Stale[]> = {
   /* An agent started, reported, asked, stopped or closed, or mail reached one. Every tree, because
    * the change names the session it happened in and a tree is cached under whichever conversation
    * asked for it — the root's sidebar row, an agent's breadcrumbs, the title bar's dialog. And the
-   * list, because each chat row carries how many agents are open and working under it. */
-  agents: [["agentTree"], ["conversations"]],
+   * list, because each chat row carries how many agents are open and working under it. And every
+   * task list, because a task or step handed to an agent shows that agent's state beside it, and
+   * the change names where the agent moved rather than whose list it sits on. */
+  agents: [["agentTree"], ["conversations"], ["workingOn"]],
 };

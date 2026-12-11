@@ -246,7 +246,7 @@ export function MermaidDiagram({
  *  so the picture never blinks out mid-sentence. */
 function Drawing() {
   return (
-    <div className="text-muted-foreground/50 flex items-center gap-2 px-4 py-8 font-mono text-[11px]">
+    <div className="text-muted-foreground/50 flex items-center gap-2 px-4 py-8 font-mono text-ui-xs">
       <span className="bg-muted-foreground/40 size-1.5 animate-pulse rounded-full" />
       drawing…
     </div>
@@ -413,7 +413,7 @@ function Lightbox({ svg, onClose }: { svg: string; onClose: () => void }) {
       </div>
 
       <div className="absolute end-4 top-4 flex items-center gap-1">
-        <span className="text-muted-foreground/60 me-1 font-mono text-[11px] tabular-nums">
+        <span className="text-muted-foreground/60 me-1 font-mono text-ui-xs tabular-nums">
           {Math.round(view.k * 100)}%
         </span>
         <OverlayButton label="Zoom out" onClick={() => nudge(1 / 1.3)}>

@@ -5,7 +5,8 @@
  * stays in step with what's open so deep links, refresh, and back/forward work:
  *   /                          → home (chat + mind)
  *   /control-panel/<tab>       → the panel open on a tab (e.g. /control-panel/memories)
- *   /tasks/<id>                → the panel open on that task's detail
+ *   /tasks/<id>                → Projects. Task pages went with the project board; an old link
+ *                                or a saved address lands on the list the board used to live in
  *   /settings/<tab>            → settings on a tab (model | tools | chat | advanced)
  *   /chat/<id>                 → that conversation open, which is where a question he is
  *                                waiting on has to land — the answer is in one chat and
@@ -23,11 +24,9 @@ const TABS = [
   "overview",
   "lifetime",
   "memory",
-  "journal",
   "projects",
   "reminders",
   "schedules",
-  "sources",
   "workspace",
 ] as const;
 
@@ -74,7 +73,6 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number];
 export type Route = {
   panelOpen: boolean;
   tab: PanelTab;
-  taskId: number | null;
   settingsTab: SettingsTab | null;
   inboxOpen: boolean;
   contextOpen: boolean;
@@ -87,7 +85,6 @@ export type Route = {
 const HOME: Route = {
   panelOpen: false,
   tab: "overview",
-  taskId: null,
   settingsTab: null,
   inboxOpen: false,
   contextOpen: false,
@@ -102,9 +99,10 @@ export function parseLocation(pathname: string = window.location.pathname): Rout
       : "model";
     return { ...HOME, settingsTab: tab };
   }
-  if (pathname.startsWith("/tasks/")) {
-    const id = Number.parseInt(pathname.split("/")[2] ?? "", 10);
-    if (Number.isFinite(id)) return { ...HOME, panelOpen: true, tab: "projects", taskId: id };
+  // A task page from before tasks were the conversation's own: an old alert's link, a bookmark.
+  // There is no page to show, so it opens where that task's project lives rather than nowhere.
+  if (pathname === "/tasks" || pathname.startsWith("/tasks/")) {
+    return { ...HOME, panelOpen: true, tab: "projects" };
   }
   if (pathname.startsWith("/control-panel")) {
     const tab = slugTab(pathname.split("/")[2] ?? "") ?? "overview";
@@ -125,7 +123,6 @@ export function parseLocation(pathname: string = window.location.pathname): Rout
 
 export const pathForHome = () => "/";
 export const pathForTab = (tab: PanelTab) => `/control-panel/${tabSlug(tab)}`;
-export const pathForTask = (id: number) => `/tasks/${id}`;
 export const pathForSettings = (tab: SettingsTab = "model") => `/settings/${tab}`;
 export const pathForMessages = () => "/messages";
 export const pathForContext = () => "/context";

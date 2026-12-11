@@ -1,6 +1,7 @@
 import {
   Check,
   Circle,
+  FolderOpen,
   Gauge,
   Globe,
   Inbox,
@@ -53,8 +54,7 @@ export const SURFACES: Record<SurfaceId, Surface> = {
   work: { title: "Work", icon: ListChecks, minWidth: 320 },
   /* The Control Panel, whole.
    *
-   * Its eight sections — Projects, Roadmap, Journal, Memory, Files, Sources, Schedules,
-   * Overview — are tabs *inside* it, sharing its routing and its data. Making each a dockable
+   * Its sections — Projects, Roadmap, Memory, Files, Schedules, Overview — are tabs *inside* it, sharing its routing and its data. Making each a dockable
    * surface of its own is a refactor of the Control Panel rather than of the layout, and doing
    * it under cover of this change would mean rewriting the board while also replacing the
    * shell. One surface here, and the split is its own piece of work. */
@@ -64,6 +64,7 @@ export const SURFACES: Record<SurfaceId, Surface> = {
   /* 480 is what the plugin declared, and the reason stands: below it most sites switch to their
    * phone layout, and a browser that only ever shows the phone layout answers the wrong question. */
   browser: { title: "Browser", icon: Globe, minWidth: 480 },
+  files: { title: "Files", icon: FolderOpen, minWidth: 280 },
   /* The placeholder every plugin surface resolves through when its own declaration is not
    * (yet) known. A real static key, which is what keeps the four `SURFACES[...]` derefs safe by
    * construction rather than by a guard someone could forget — see `SurfaceId` in `tree.ts`. */

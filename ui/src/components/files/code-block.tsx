@@ -27,12 +27,12 @@ export function CodeBlock({
   return (
     <div>
       <div className="flex items-center justify-between border-b border-border/50 bg-muted/30 px-3 py-1.5">
-        <span className="font-mono text-[11px] lowercase text-muted-foreground">
+        <span className="font-mono text-ui-xs lowercase text-muted-foreground">
           {label || language || "text"}
         </span>
         <button
           onClick={copy}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-ui-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           aria-label="Copy code"
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
@@ -62,7 +62,7 @@ export function Code({
 
   if (!numbered) {
     return (
-      <pre className="overflow-x-auto p-4 text-[13px] leading-relaxed">
+      <pre className="overflow-x-auto p-4 text-ui leading-relaxed">
         <code className="hljs font-mono" dangerouslySetInnerHTML={{ __html: html }} />
       </pre>
     );
@@ -75,7 +75,7 @@ export function Code({
   // stays put while long lines scroll under it. It holds because the code pre does not
   // wrap: one source line is always exactly one row.
   return (
-    <div className="flex min-w-0 items-start font-mono text-[13px] leading-relaxed">
+    <div className="flex min-w-0 items-start font-mono text-ui leading-relaxed">
       <pre
         aria-hidden
         className="text-muted-foreground/40 shrink-0 border-r border-border/40 py-4 pr-3 pl-5 text-right tabular-nums select-none"

@@ -3,11 +3,6 @@
  *  Dates are not here. They were, and having them here is what let two other panels grow their
  *  own — a chat panel is not going to reach into `control-panel/` for a timestamp. They live in
  *  `@/lib/dates` now, where anything can ask for them. */
-import type { BrainSnapshot } from "@/lib/backend/brain";
-
-import { LOOSE } from "./types";
-import type { ProjectRef } from "./types";
-
 /**
  * A path at the width a card has, keeping the end that identifies it.
  *
@@ -56,22 +51,3 @@ export function matches(query: string, ...fields: (string | undefined)[]): boole
   if (!q) return true;
   return fields.some((f) => (f ?? "").toLowerCase().includes(q));
 }
-
-/** How a project (or the loose tray) reads in a breadcrumb. */
-export function projectLabel(snap: BrainSnapshot, ref: ProjectRef): string {
-  if (ref === LOOSE) return "No project";
-  return (snap.projects ?? []).find((p) => p.id === ref)?.name ?? "Project";
-}
-
-/** Where a set of tasks stands, column by column. Dropped work is counted apart and left out of
- *  the total: giving something up is not progress, and it is not work left either. */
-export function tally(tasks: BrainSnapshot["tasks"]) {
-  const of = (status: string) => tasks.filter((task) => task.status === status).length;
-  const planning = of("planning");
-  const approved = of("approved");
-  const working = of("working");
-  const done = of("done");
-  return { planning, approved, working, done, dropped: of("dropped"), total: planning + approved + working + done };
-}
-
-export type Tally = ReturnType<typeof tally>;

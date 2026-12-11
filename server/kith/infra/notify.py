@@ -16,9 +16,11 @@ So every message carries a **kind**, and a single setting says how much of it ma
 
 * ``all`` — anything he writes. Reasonable while you are getting to know what he does.
 * ``needs_you`` (default) — he asked a question, he got stuck, he handed something back, or
-  he chose to reach out. Not his running commentary.
-* ``reachout`` — only when he deliberately reached out to you. The quietest setting that is
-  still a channel rather than a mute.
+  he told you something while you were away. Not his running commentary.
+* ``reachout`` — only what he tells you while you are away: a reminder you set coming due, a
+  background job finishing. The quietest setting that is still a channel rather than a mute.
+  (Named for the `reach_out` tool that used to send these; since 2026-12-06 a woken turn's
+  reply is sent for him — see `scheduler.report_back` — and the stored value kept its name.)
 
 Nothing is ever dropped. Every message is still recorded and still readable in the channel;
 the threshold decides what counts as unread and what posts a desktop notification. That
@@ -42,7 +44,8 @@ class Kind(StrEnum):
     STUCK = "stuck"
     #: He finished something and there is a deliverable to collect.
     DELIVERED = "delivered"
-    #: He chose to say something, unprompted. The rarest and the most deliberate.
+    #: What a turn nobody was watching ended by saying — a reminder, a finished job. The thing
+    #: they asked to be told, so the quietest level still lets it through.
     REACHOUT = "reachout"
     #: Something you sent him. Never interrupts you — you were there.
     USER = "user"
@@ -161,14 +164,14 @@ def snapshot() -> dict:
             {
                 "value": str(Level.NEEDS_YOU),
                 "label": "When he needs you",
-                "hint": "Questions, things he is stuck on, work he has finished, and anything he "
-                "chose to tell you. Not his running commentary.",
+                "hint": "Questions, things he is stuck on, work he has finished, and what he "
+                "tells you while you are away. Not his running commentary.",
             },
             {
                 "value": str(Level.REACHOUT),
-                "label": "Only when he reaches out",
-                "hint": "Just the things he deliberately came to you with. Everything else stays "
-                "in the channel, unread but quiet.",
+                "label": "Only what he tells you while you're away",
+                "hint": "A reminder coming due, or a background job reporting back. Everything else "
+                "stays in the channel, unread but quiet.",
             },
         ],
     }

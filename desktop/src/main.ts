@@ -36,6 +36,7 @@ import {
   lockDownPermissions,
 } from "./hardening";
 import { onStreamOpen, startEvents, stopEvents } from "./server/events";
+import { installTurnStreams } from "./server/turn-streams";
 import { keepRegistered, unregisterRenderer } from "./render/renderer-registration";
 import { startRenderService } from "./render/render-service";
 import { createTray, destroyTray } from "./window/tray";
@@ -128,6 +129,10 @@ async function start(): Promise<void> {
   // `Last-Event-ID` cursor throughout, which is what lets the interface stop polling. See
   // `server/events.ts`.
   startEvents();
+
+  // The two turn streams too, for the same six-connection reason — before the window, so the
+  // page's first stream finds the handler there. See `server/turn-streams.ts`.
+  installTurnStreams();
 
   // Retrying, so a server that restarts underneath us costs a blink rather than the
   // whole window: without this, one failed load left the app with nothing on screen.

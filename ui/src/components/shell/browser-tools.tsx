@@ -27,7 +27,7 @@ import { openSettingsPane } from "@/lib/backend/permissions";
 const FIELD =
   "bg-muted focus:bg-background focus:ring-ring/40 min-w-0 rounded-md px-2 py-1 text-xs outline-none focus:ring-1";
 const CHIP =
-  "border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground flex-none rounded-full border px-2 py-0.5 text-[11px] transition-colors";
+  "border-border/60 text-muted-foreground hover:bg-muted hover:text-foreground flex-none rounded-full border px-2 py-0.5 text-ui-xs transition-colors";
 const CHIP_ON = "border-kith/50 bg-kith-soft text-kith";
 
 type Ask = (verb: string, extra?: Record<string, unknown>) => Promise<Record<string, unknown> | undefined>;
@@ -120,7 +120,7 @@ export function ViewportRow({
           aria-label="Viewport width"
           className={`${FIELD} w-14 text-center`}
         />
-        <span className="text-muted-foreground/60 text-[11px]">×</span>
+        <span className="text-muted-foreground/60 text-ui-xs">×</span>
         <input
           value={height}
           onChange={(event) => setHeight(event.target.value)}
@@ -149,11 +149,11 @@ export function ViewportRow({
           than the pane is drawn smaller than it is laid out, and saying so is the difference
           between a page you can trust and a page that looks like it did not take. */}
       {viewport && scale < 0.999 ? (
-        <span className="text-muted-foreground/70 ml-auto flex-none text-[11px]">
+        <span className="text-muted-foreground/70 ml-auto flex-none text-ui-xs">
           laid out at {viewport.width}×{viewport.height}, shown at {Math.round(scale * 100)}%
         </span>
       ) : null}
-      {failure ? <span className="text-muted-foreground ml-auto text-[11px]">{failure}</span> : null}
+      {failure ? <span className="text-muted-foreground ml-auto text-ui-xs">{failure}</span> : null}
     </div>
   );
 }
@@ -305,7 +305,7 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
       className="border-border/60 flex flex-none flex-wrap items-center gap-1.5 border-b px-2 py-1.5"
       onSubmit={submit}
     >
-      <span className="text-muted-foreground/70 flex-none text-[11px]">Copy the login for</span>
+      <span className="text-muted-foreground/70 flex-none text-ui-xs">Copy the login for</span>
       {/* A text field with a list behind it, rather than one or the other.
           A plain field made you guess; a plain dropdown would refuse a domain the browser holds
           under a name you did not expect. `list` gives the browser's own filtering — typing
@@ -328,7 +328,7 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
           </option>
         ))}
       </datalist>
-      <span className="text-muted-foreground/70 flex-none text-[11px]">from</span>
+      <span className="text-muted-foreground/70 flex-none text-ui-xs">from</span>
       <select
         value={from}
         onChange={(event) => setFrom(event.target.value)}
@@ -370,7 +370,7 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
       {/* The one failure that is not the browser's or the domain's: macOS saying no. It looked like a
           browser with one profile and nothing signed in, so it is said, with the way out. */}
       {refused && !said ? (
-        <span className="flex flex-1 flex-wrap items-center justify-end gap-1.5 text-right text-[11px] text-amber-600 dark:text-amber-400">
+        <span className="flex flex-1 flex-wrap items-center justify-end gap-1.5 text-right text-ui-xs text-amber-600 dark:text-amber-400">
           macOS isn't letting Kith read {chosen?.name ?? "that browser"}'s data.
           <button type="button" className={CHIP} disabled={busy} onClick={() => void letRead()}>
             Let Kith read it
@@ -380,7 +380,7 @@ export function CookieRow({ ask, url }: { ask: Ask; url: string }) {
           </button>
         </span>
       ) : null}
-      <span className={`text-muted-foreground/60 flex-1 text-right text-[11px] ${refused && !said ? "hidden" : ""}`}>
+      <span className={`text-muted-foreground/60 flex-1 text-right text-ui-xs ${refused && !said ? "hidden" : ""}`}>
         {said ||
           (known === null
             ? "macOS will ask for that browser's key. Only this domain is copied."

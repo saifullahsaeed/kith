@@ -18,12 +18,10 @@ import { TextSelection } from "@tiptap/pm/state";
 import { unstable_useComposerInput, useAuiState, useComposerRuntime } from "@assistant-ui/react";
 import { type FC, useCallback, useEffect, useRef, useState } from "react";
 
-import { steerTurn } from "@/lib/commands";
 import { useConversationId } from "@/lib/conversation";
 import { holdUntilIdle } from "@/lib/queued-send";
 import {
   completeWord,
-  expandCommand,
   leadingCommand,
   matchCommands,
   slashWord,
@@ -34,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { COMPOSER_EXTENSIONS, fromMarkdown, toMarkdown } from "./markdown";
 import { handlePaste } from "./paste";
 import { SLASH_REFRESH, SlashToken } from "./slash-token";
+import { composerFiles, steerFromComposer } from "./steer";
 
 /**
  * Below this, the document is serialised on every keystroke; above it, on a trailing debounce.
@@ -149,17 +148,26 @@ export const RichComposerInput: FC<{
         return;
       }
 
-      if (running && where && said.trim()) {
-        latest.current.clear();
+      // A picture with no words is something to say too. Without counting it, Enter fell through
+      // to the ordinary send below — the one path that must not be taken while he works.
+      const files = composerFiles(composer);
+      if (running && where && (said.trim() || files.length)) {
         if (queueIt) {
-          void holdUntilIdle(where, said, (text) => {
-            setText(text);
-            // A tick, so the store holds the restored text before the send reads it.
-            window.setTimeout(() => latest.current.send(), 0);
-          });
+          latest.current.clear();
+          void composer.clearAttachments();
+          void holdUntilIdle(
+            where,
+            said,
+            async (text, held) => {
+              setText(text);
+              for (const file of held) await composer.addAttachment(file);
+              // A tick, so the store holds the restored text before the send reads it.
+              window.setTimeout(() => latest.current.send(), 0);
+            },
+            files,
+          );
         } else {
-          // Spelled out here because a steer never passes the adapter, which does it for sends.
-          void steerTurn(where, expandCommand(said));
+          void steerFromComposer(composer, where, said);
         }
         return;
       }
@@ -167,7 +175,7 @@ export const RichComposerInput: FC<{
       // when there is no turn to steer or queue behind.
       latest.current.send();
     },
-    [setText],
+    [setText, composer, here],
   );
 
   /** Where the sheet stands after anything moved: open while the caret is in a slash word at the
@@ -433,7 +441,7 @@ function SlashSheet({
             onClick={() => onPick(command)}
             className="data-[highlighted=true]:bg-accent/70 flex w-full items-baseline gap-2.5 rounded-lg px-2.5 py-1.5 text-left"
           >
-            <span className="text-foreground w-44 shrink-0 truncate font-mono text-[12.5px]">/{command.name}</span>
+            <span className="text-foreground w-44 shrink-0 truncate font-mono text-ui">/{command.name}</span>
             <span className="text-muted-foreground min-w-0 flex-1 truncate text-xs">{command.description}</span>
           </button>
         ))}
@@ -444,7 +452,7 @@ function SlashSheet({
           {current.description}
         </p>
       ) : null}
-      <p className="border-border text-muted-foreground/70 flex shrink-0 gap-3 border-t px-3 py-1.5 font-mono text-[10px]">
+      <p className="border-border text-muted-foreground/70 flex shrink-0 gap-3 border-t px-3 py-1.5 font-mono text-ui-2xs">
         <span>↑↓ move</span>
         <span>↵ choose</span>
         <span>tab complete</span>

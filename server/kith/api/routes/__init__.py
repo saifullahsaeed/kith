@@ -30,13 +30,11 @@ from kith.api.routes import (  # noqa: F401 - imported for registration
     processes,
     renderer,
     setup,
-    shared_board,
     showing,
     skills,
-    sources,
-    tasks,
     tuning,
     updates,
+    voice,
     workspace,
 )
 

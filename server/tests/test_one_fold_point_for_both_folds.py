@@ -36,9 +36,18 @@ def _cfg(window: int) -> Config:
 
 
 class TestThePoint:
-    def test_it_is_two_hundred_thousand_tokens_by_default(self):
-        assert for_key("fold_at_tokens").default == 200_000
-        assert history.fold_at(1_050_000) == 200_000
+    def test_it_is_where_claude_code_compacts_by_default(self):
+        """367K, the point Claude Code compacts native-1M models at by default (its `auto`
+        window is 400K; code.claude.com/docs/en/model-config, read 2026-12-04).
+
+        It was 200K, chosen for cost. Measured on a 1,771-round agent tree the same day, 200K
+        bought $3-6 of re-reads over 367K on a $34 run, and paid for it with three to six times
+        as many folds, each one replacing work he was still using with a summary of it, while
+        the failed-call rate showed no loss from carrying more. The person's own call was the
+        other way: fold late, keep the detail.
+        """
+        assert for_key("fold_at_tokens").default == 367_000
+        assert history.fold_at(1_050_000) == 367_000
 
     def test_a_small_model_folds_at_80_percent_of_its_own_window(self):
         assert history.fold_at(40_960) == 32_768

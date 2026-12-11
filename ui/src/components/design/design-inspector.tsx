@@ -272,7 +272,7 @@ export function DesignInspector({ node, onChange, system, owner, onEditPart, onD
 function Group({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+      <h3 className="flex items-center gap-1.5 text-ui-xs font-medium tracking-wide text-muted-foreground uppercase">
         {icon}
         {title}
       </h3>

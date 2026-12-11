@@ -12,7 +12,7 @@ import shlex
 
 from kith.infra import renderer
 
-from .base import WorkspaceError, _clip
+from .base import WorkspaceError
 from .shell import _capture
 
 #: How much of a page to download before converting it to prose. A bound on bandwidth and
@@ -65,7 +65,7 @@ def browse_page(url: str) -> str:
         raise WorkspaceError("url must start with http:// or https://")
     rendered = renderer.render(target)
     if rendered is not None:
-        return _clip(rendered)
+        return rendered
     raise WorkspaceError(
         "No browser renderer available — the desktop app provides it, so this needs Kith "
         "running in the app rather than a bare server. Try fetch_url for a static page."
@@ -74,10 +74,10 @@ def browse_page(url: str) -> str:
 
 def _html_to_text(markup: str) -> str:
     if "<" not in markup:
-        return _clip(markup)
+        return markup
     text = re.sub(r"(?is)<(script|style|head|noscript|svg)[^>]*>.*?</\1>", " ", markup)
     text = re.sub(r"(?s)<[^>]+>", " ", text)
     text = html.unescape(text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n\s*\n\s*\n+", "\n\n", text)
-    return _clip(text.strip())
+    return text.strip()

@@ -15,12 +15,9 @@
 import type { ConversationSummary } from "@/lib/backend";
 import type {
   BrainSnapshot,
-  JournalEntry,
   Memory,
   Project,
   Reminder,
-  Source,
-  Task,
   WorkspaceEntry,
 } from "@/lib/backend/brain";
 import type { WorkspaceHit } from "@/lib/backend/workspace";
@@ -30,37 +27,31 @@ import { shortPath } from "./format";
 
 /* ── Kinds ──────────────────────────────────────────────────────────────── */
 
-export type SearchKind = "project" | "memory" | "journal" | "task" | "chat" | "file" | "reminder" | "source";
+export type SearchKind = "project" | "memory" | "chat" | "file" | "reminder";
 
-/** The filter chips, in the board's order. Reminders and sources are searched too, but only show
- *  under All: the chip row is the design's, and two more chips for kinds that rarely match would
- *  crowd it for nothing. */
-export const CHIP_KINDS = ["project", "memory", "journal", "task", "chat", "file"] as const;
+/** The filter chips, in the board's order. Reminders are searched too, but only show under All:
+ *  the chip row is the design's, and another chip for a kind that rarely matches would crowd it
+ *  for nothing. */
+export const CHIP_KINDS = ["project", "memory", "chat", "file"] as const;
 
-/** Group order under All: the chips' order, then the two without a chip. */
-export const KIND_ORDER: readonly SearchKind[] = [...CHIP_KINDS, "reminder", "source"];
+/** Group order under All: the chips' order, then the one without a chip. */
+export const KIND_ORDER: readonly SearchKind[] = [...CHIP_KINDS, "reminder"];
 
 export const KIND_CHIP: Record<SearchKind, string> = {
   project: "Projects",
   memory: "Memory",
-  journal: "Journal",
-  task: "Tasks",
   chat: "Chats",
   file: "Files",
   reminder: "Reminders",
-  source: "Sources",
 };
 
-/** "11 more files", "1 more journal entry". */
+/** "11 more files", "1 more memory". */
 const NOUN: Record<SearchKind, [string, string]> = {
   project: ["project", "projects"],
   memory: ["memory", "memories"],
-  journal: ["journal entry", "journal entries"],
-  task: ["task", "tasks"],
   chat: ["chat", "chats"],
   file: ["file", "files"],
   reminder: ["reminder", "reminders"],
-  source: ["source", "sources"],
 };
 
 export function noun(kind: SearchKind, n: number): string {
@@ -86,19 +77,16 @@ export interface FileItem {
   text?: string;
 }
 
-/** Memory and journal rows carry their project; the server sends it and `brain.ts` doesn't
+/** Memory rows carry their project; the server sends it and `brain.ts` doesn't
  *  declare it yet, so it is read as optional rather than assumed. */
 type WithProject = { project_id?: number | null };
 
 export type SearchItem =
   | { kind: "project"; value: Project }
   | { kind: "memory"; value: Memory & WithProject }
-  | { kind: "journal"; value: JournalEntry & WithProject }
-  | { kind: "task"; value: Task }
   | { kind: "chat"; value: ConversationSummary }
   | { kind: "file"; value: FileItem }
-  | { kind: "reminder"; value: Reminder }
-  | { kind: "source"; value: Source };
+  | { kind: "reminder"; value: Reminder };
 
 export type SearchEntry = SearchItem & {
   /** Unique across kinds: `memory:114`. */
@@ -109,21 +97,17 @@ export type SearchEntry = SearchItem & {
   title: string;
   /** Line two: project name, path, tags, status. Searched, and shown, so a match in it is seen. */
   meta: string;
-  /** Searched but not on the row: a task's description, where a chat was left. */
+  /** Searched but not on the row: a project's description, where a chat was left. */
   body: string;
   /** For ranking ties and for the empty query's "recent" order. Zero when unknown. */
   at: number;
-  /** An exact-id match: typing "#262" or "262" finds task 262. */
+  /** An exact-id match: typing "#114" or "114" finds memory 114. */
   id: string;
   hay: { title: string; meta: string; body: string };
 };
 
 export const STATUS_LABEL: Record<string, string> = {
-  planning: "Planning",
-  approved: "Up next",
-  working: "Working",
   done: "Done",
-  dropped: "Dropped",
   active: "Active",
   paused: "Paused",
   archived: "Archived",
@@ -241,55 +225,24 @@ export function buildEntries(
   const projectName = (id: number | null | undefined) => (id != null ? projects.get(id)?.name : undefined);
 
   if (snap) {
-    const live = new Map<number, number>();
-    for (const task of snap.tasks ?? []) {
-      if (task.project_id != null && task.status !== "dropped") live.set(task.project_id, (live.get(task.project_id) ?? 0) + 1);
+    // A project's line says how many conversations it has — what a project holds now that the
+    // board's tasks are gone.
+    const talks = new Map<number, number>();
+    for (const chat of chats) {
+      if (chat.projectId != null) talks.set(chat.projectId, (talks.get(chat.projectId) ?? 0) + 1);
     }
     for (const p of snap.projects ?? []) {
-      const n = live.get(p.id) ?? 0;
-      const meta = join(statusLabel(p.status), `${n} task${n === 1 ? "" : "s"}`, p.directory ? shortPath(p.directory, 40) : null);
+      const n = talks.get(p.id) ?? 0;
+      const meta = join(statusLabel(p.status), `${n} chat${n === 1 ? "" : "s"}`, p.directory ? shortPath(p.directory, 40) : null);
       out.push(entry({ kind: "project", value: p }, `project:${p.id}`, String(p.id), "", p.name, meta, flat(p.description), ms(p.updated_at)));
     }
     for (const m of snap.memories ?? []) {
       const tags = (m.tags ?? []).map((t) => `#${t}`).join(" ");
       out.push(entry({ kind: "memory", value: m }, `memory:${m.id}`, String(m.id), `#${m.id} · `, flat(m.content), join(stamp(m.created_at), tags), "", ms(m.created_at)));
     }
-    for (const j of snap.journal ?? []) {
-      out.push(entry({ kind: "journal", value: j }, `journal:${j.id}`, String(j.id), "", flat(j.entry), stamp(j.created_at), "", ms(j.created_at)));
-    }
-    for (const t of snap.tasks ?? []) {
-      const outputs = t.outputs ? `${t.outputs} deliverable${t.outputs === 1 ? "" : "s"}` : null;
-      const project = projectName(t.project_id);
-      out.push(
-        entry(
-          { kind: "task", value: t },
-          `task:${t.id}`,
-          String(t.id),
-          `#${t.id} `,
-          flat(t.goal),
-          join(statusLabel(t.status), outputs, project ? shortName(project) : null),
-          flat(t.description),
-          ms(t.updated_at),
-        ),
-      );
-    }
     for (const r of snap.reminders ?? []) {
       const verb = r.status === "pending" ? "Fires" : r.status === "done" ? "Fired" : statusLabel(r.status);
       out.push(entry({ kind: "reminder", value: r }, `reminder:${r.id}`, String(r.id), "", flat(r.note), `${verb} ${stamp(r.fire_at)}`.trim(), "", ms(r.fire_at)));
-    }
-    for (const s of snap.sources ?? []) {
-      out.push(
-        entry(
-          { kind: "source", value: s },
-          `source:${s.id}`,
-          String(s.id),
-          "",
-          flat(s.title),
-          join(s.origin, s.chars ? `${s.chars.toLocaleString()} characters` : null),
-          "",
-          ms(s.created_at),
-        ),
-      );
     }
   }
 
@@ -374,12 +327,9 @@ export interface SearchResult {
 const emptyByKind = (): Record<SearchKind, SearchEntry[]> => ({
   project: [],
   memory: [],
-  journal: [],
-  task: [],
   chat: [],
   file: [],
   reminder: [],
-  source: [],
 });
 
 /**
@@ -577,7 +527,7 @@ export function anywhere(entries: SearchEntry[], word: string): boolean {
   return entries.some((e) => e.hay.title.includes(word) || e.hay.meta.includes(word) || e.hay.body.includes(word));
 }
 
-/** What an empty search looked through: "Searched all 709 journal entries."
+/** What an empty search looked through: "Searched all 90 memories."
  *
  *  `inside` is whether the server searched his folder's contents too. Without it (an older server)
  *  files were matched by name in the listings already fetched, and the line says exactly that. */

@@ -22,6 +22,8 @@
  * held message, waiting.
  */
 
+import { streamFetch } from "@/lib/backend/transport";
+
 /**
  * Whether a ⌘⏎ message is sitting here waiting for the turn to end, and who to tell.
  *
@@ -74,16 +76,27 @@ export function isHolding(): boolean {
  */
 interface Held {
   text: string;
+  /** What was attached when ⌘⏎ was pressed. Held with the words rather than left in the box, or
+   *  the box would show them as part of the *next* message — and an Enter typed meanwhile would
+   *  steer them into this turn instead. */
+  files: readonly File[];
   /** Which chat it is waiting in. Carried so that a pane going away can tell whether the thing
    *  waiting is *its* — see `rescueHeld`. */
   conversationId: string;
-  deliver: (text: string) => void;
+  deliver: (text: string, files: readonly File[]) => void;
 }
 let held: Held | null = null;
+
+const NONE: readonly File[] = [];
 
 /** What is waiting, for the composer to show. Empty when nothing is. */
 export function heldMessage(): string {
   return held?.text ?? "";
+}
+
+/** What is attached to it — the same array while it waits, for `useSyncExternalStore`. */
+export function heldFiles(): readonly File[] {
+  return held?.files ?? NONE;
 }
 
 /**
@@ -96,14 +109,14 @@ export function heldMessage(): string {
  * before it gets here — held nowhere either. The words simply stopped existing.
  *
  * So the pane takes them back on the way out and puts them where unsent text goes; see
- * `KeepTheDraft`. Returns "" when nothing is waiting, or when what is waiting belongs to a
+ * `KeepTheDraft`. Returns null when nothing is waiting, or when what is waiting belongs to a
  * different chat.
  */
-export function rescueHeld(conversationId: string): string {
-  if (!held || held.conversationId !== conversationId) return "";
-  const said = held.text;
+export function rescueHeld(conversationId: string): { text: string; files: readonly File[] } | null {
+  if (!held || held.conversationId !== conversationId) return null;
+  const { text, files } = held;
   dropHeld();
-  return said;
+  return { text, files };
 }
 
 /**
@@ -115,22 +128,30 @@ export function rescueHeld(conversationId: string): string {
 export async function holdUntilIdle(
   conversationId: string,
   text: string,
-  deliver: (text: string) => void,
+  deliver: (text: string, files: readonly File[]) => void,
+  files: readonly File[] = [],
 ): Promise<void> {
   // One at a time: a second ⌘⏎ replaces the first rather than queueing two turns behind each
   // other, which is a shape nobody asked for and every caller would have to reason about.
-  held = { text, conversationId, deliver };
+  const mine: Held = { text, files, conversationId, deliver };
+  held = mine;
   setHolding(true);
+  let still = false;
   try {
     await pollUntilIdle(conversationId);
   } finally {
-    setHolding(false);
+    // Which one is waiting, by identity, not by its words. Matching on text both lost the second
+    // of two ⌘⏎s — the first one's wait ended, took the slot the second was in, saw different
+    // words and dropped it — and could not tell two picture-only messages apart at all.
+    still = held === mine;
+    if (still) {
+      held = null;
+      setHolding(false);
+    }
   }
-  const mine = held;
-  held = null;
   // Dropped if something else claimed the slot while this was waiting — that message is the
   // one the person meant, and sending both would be two turns from one intent.
-  if (mine && mine.text === text) mine.deliver(mine.text);
+  if (still) mine.deliver(mine.text, mine.files);
 }
 
 /** Give up on whatever is waiting. */
@@ -157,7 +178,7 @@ async function pollUntilIdle(conversationId: string): Promise<void> {
   const until = Date.now() + GIVE_UP_MS;
   while (Date.now() < until) {
     try {
-      const response = await fetch(`/api/chat/${conversationId}/attach`, { method: "GET" });
+      const response = await streamFetch(`/api/chat/${conversationId}/attach`, { method: "GET" });
       // 204 is "nothing running". Anything else — a stream, or an error we cannot read — means
       // carry on waiting, except that an error should not wait forever, hence the deadline.
       if (response.status === 204) {

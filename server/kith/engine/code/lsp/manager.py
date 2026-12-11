@@ -282,8 +282,8 @@ class Manager:
             if language is None:
                 return f"I don't know how to read {Path(str(path)).suffix or 'this kind of'} files."
             return (
-                f"There's no language server I know of for {language}. `outline` still works "
-                "on it, and grep still works on it."
+                f"There's no language server I know of for {language}. `repo_map` with "
+                "`paths` still gives its shape, and `search` text still works on it."
             )
         options = CANDIDATES.get(family, ())
         if not options:
@@ -301,8 +301,8 @@ class Manager:
             f"semantically. One command fixes it for every {family} project from now on:\n\n"
             f"    {options[0].install}\n\n"
             "Run it with `shell` if that's a reasonable thing to install on this machine, "
-            "then ask me again — I'll pick it up. If you'd rather not, `outline` gives the "
-            "file's shape and `grep` finds text."
+            "then ask me again — I'll pick it up. If you'd rather not, `repo_map` with `paths` "
+            "gives the file's shape and `search` text finds text."
         )
 
     # -- lifecycle ---------------------------------------------------------- #

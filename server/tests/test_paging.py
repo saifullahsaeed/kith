@@ -71,7 +71,7 @@ class TestPaging:
 
 
 class TestTheCharacterBudget:
-    """Item count is the wrong unit: twenty reminders and twenty journal entries are not
+    """Item count is the wrong unit: twenty reminders and twenty long memories are not
     the same payload, and it is the payload that costs."""
 
     def test_long_rows_are_cut_before_the_item_limit(self):

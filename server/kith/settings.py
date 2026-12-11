@@ -60,8 +60,8 @@ SERVER_ROOT = Path(sys._MEIPASS) if FROZEN else _HERE.parent  # type: ignore[att
 #:
 #: This is the one path that must NOT follow SERVER_ROOT. A frozen bundle unpacks to a temporary
 #: directory and deletes it on exit, so defaulting the databases beside the code — right from a
-#: checkout, and the only case that existed at first — would erase his memory, tasks, notes and
-#: journal every time the app closed. The failure is silent and total: the app starts fine, with
+#: checkout, and the only case that existed at first — would erase his memory, tasks and
+#: notes every time the app closed. The failure is silent and total: the app starts fine, with
 #: nothing in it, every time.
 #:
 #: A dotted folder in the home directory rather than Application Support: it is the same on every
@@ -157,10 +157,9 @@ WORKSPACE_DIR = _text("KITH_WORKSPACE")
 #: was written on a machine where the skill happened to be installed, which is the class of bug
 #: this folder closes.
 #:
-#: ``running-a-project`` because projects and tasks are not an optional feature someone turns on:
-#: every copy has a board, and the board is how he decides what to work on next. Without this skill
-#: a fresh install still files tasks — it just files them badly, and the failure is the quiet kind,
-#: a board that hands him the wrong thing and is convincing about it.
+#: ``running-a-project`` stood here until 2026-12-06: it taught filing work on the project board,
+#: and the board went. The work in hand is each conversation's own task list now, which its tool
+#: description covers.
 #:
 #: ``brainstorming`` because it names the way out of a failure he does not otherwise recognise as
 #: one. A brief vague enough to invent around comes back as confident work, and it reads exactly

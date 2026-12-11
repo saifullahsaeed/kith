@@ -6,7 +6,7 @@
  *
  * ── Why this is not the tool result ─────────────────────────────────────────────────────────
  *
- * A design deliverable also renders as a card in `tool-result.tsx`, and that card was invisible.
+ * A design (an old `add_deliverable`'s) also renders as a card in `tool-result.tsx`, and that card was invisible.
  * Tool calls are grouped into a chain and the chain is a closed disclosure — a turn reads
  * "3 tasks · 12 commands · 1 skill · 5 files", one line, shut. So he made eight screens, the app
  * held a live thumbnail of every one of them, and what a person saw was a sentence containing
@@ -36,17 +36,43 @@ import { useQuery } from "@tanstack/react-query";
 
 import { DesignView } from "@/components/design/design-view";
 import { frameAttribute, readFrame } from "@/lib/design/frame";
+import { fetchConversation } from "@/lib/backend";
 import { fetchWorkspaceFile } from "@/lib/backend/brain";
+import { taskBoard } from "@/lib/design/board";
 import { useBoardOverlay } from "@/lib/design/board-overlay";
+import { useConversationId } from "@/lib/conversation";
 import { looksLikeADesign } from "@/lib/design/detect";
+import { keys } from "@/lib/query-keys";
 import { unwrap } from "@/lib/tool-envelope";
+import { legacyName } from "@/lib/tool-legacy";
 
 interface Made {
   file: string;
   title: string;
-  taskId: number;
-  /** The deliverable's own project. Carried, not inferred — see migration v47. */
+  /** Which board it opens: `"chat-<id>"` from today's `show_canvas`, `"task-<id>"` from an older
+   *  one or from an `add_deliverable` — the arrangement file those boards always had. */
+  board: string;
+  /** The design's own project, as the result carried it; null when it did not say. */
   projectId: number | null;
+  /** The note he showed it with, if any — the canvas's title. */
+  note?: string;
+}
+
+/**
+ * The project of the conversation a message belongs to — the anchor for a design whose result
+ * did not name one. A board writes its arrangement against a project, and a write with no anchor
+ * lands at the workspace root as a second copy of the board's file.
+ *
+ * A cache read only: the pane has already fetched this record, and it is the whole transcript.
+ */
+export function useConversationProject(): number | null {
+  const id = useConversationId();
+  const { data } = useQuery({
+    queryKey: keys.conversation(id),
+    queryFn: () => fetchConversation(id),
+    enabled: false,
+  });
+  return data?.projectId ?? null;
 }
 
 /** The card's own width, in px. `w-66` in the class list below, named here because the
@@ -83,27 +109,41 @@ export function DesignsInTurn() {
         // `show_canvas` (and `show_board`, its old name, in older transcripts): the designs he
         // chose to put in front of you, which may have been made in an earlier turn. This is
         // what makes the canvas appear in the reply that says "have a look", not only in the one
-        // that happened to attach the files.
-        if (part.toolName === "show_canvas" || part.toolName === "show_board") {
-          const taskId = Number((part as { args?: { id?: unknown } }).args?.id);
-          if (row.shown !== true || !Number.isFinite(taskId) || !Array.isArray(row.designs)) return [];
+        // that happened to write the files. Since 2026-12-06 it is `design` with `show`, read
+        // back as `show_canvas` by `legacyName`.
+        const tool = legacyName(part.toolName, part.args);
+        if (tool === "show_canvas" || tool === "show_board") {
+          const args = (part as { args?: { id?: unknown; note?: unknown } }).args;
+          // Today's result names its board. An older one was about a task, named by `args.id`,
+          // and its board is that task's — the same file it always was.
+          const taskId = Number(args?.id);
+          const board =
+            typeof row.board === "string" && row.board
+              ? row.board
+              : args?.id != null && Number.isFinite(taskId)
+                ? taskBoard(taskId)
+                : "";
+          if (row.shown !== true || !board || !Array.isArray(row.designs)) return [];
           const projectId = typeof row.project_id === "number" ? row.project_id : null;
+          const note = typeof args?.note === "string" && args.note ? args.note : undefined;
           return row.designs.flatMap((one: unknown) => {
             const design = one as { file?: unknown; title?: unknown };
             if (typeof design.file !== "string" || !looksLikeADesign("file", design.file)) return [];
-            return [{ file: design.file, title: String(design.title ?? design.file), taskId, projectId }];
+            return [{ file: design.file, title: String(design.title ?? design.file), board, projectId, note }];
           });
         }
+        // A design attached to a task, from before tasks were removed. Still read, so an old
+        // conversation shows the designs it made.
         if (part.toolName !== "add_deliverable") return [];
         const kind = row.kind;
         const content = row.content;
         const taskId = row.task_id;
         if (typeof kind !== "string" || typeof content !== "string") return [];
         if (typeof taskId !== "number" || !looksLikeADesign(kind, content)) return [];
-        // A deliverable knows its own project now, so a thumbnail can resolve a design's assets
-        // and its system without first fetching the task to find out where it lives.
+        // A deliverable knew its own project, so a thumbnail can resolve a design's assets and
+        // its system without asking anything else where it lives.
         const projectId = typeof row.project_id === "number" ? row.project_id : null;
-        return [{ file: content, title: String(row.title ?? content), taskId, projectId }];
+        return [{ file: content, title: String(row.title ?? content), board: taskBoard(taskId), projectId }];
       }),
     ),
   );
@@ -126,43 +166,53 @@ export function DesignsInTurn() {
 /** The canvas, as it sits in a reply: the designs, and the way onto the full canvas.
  *
  *  This is the place the ```html canvas used to occupy — at the level of the answer, open, next
- *  to the prose about it. A turn that touched designs on more than one task gets one button per
- *  task, since a canvas is a task's. */
+ *  to the prose about it. A turn that touched more than one board — only an old one could, with
+ *  designs on several tasks — gets one button per board. */
 function Strip({ made }: { made: Made[] }) {
   const show = useBoardOverlay((state) => state.show);
-  const tasks = made.filter((one, at) => made.findIndex((other) => other.taskId === one.taskId) === at);
+  const fallback = useConversationProject();
+  const boards = made.filter((one, at) => made.findIndex((other) => other.board === one.board) === at);
+  /** Open a board with every design this turn put on it. */
+  const open = (board: string) => {
+    const on = made.filter((one) => one.board === board);
+    show({
+      board,
+      projectId: on.find((one) => one.projectId != null)?.projectId ?? fallback,
+      title: on.find((one) => one.note)?.note,
+      designs: on.map(({ file, title }) => ({ file, title })),
+    });
+  };
 
   return (
     <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-muted/20 p-3 ring-1 ring-border/50">
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+        <div className="flex items-center gap-1.5 text-ui-xs font-medium tracking-wide text-muted-foreground uppercase">
           <Frame className="size-3.5" />
           Canvas · {made.length} design{made.length === 1 ? "" : "s"}
         </div>
         <div className="ms-auto flex gap-1.5">
-          {tasks.map((one) => (
+          {boards.map((one) => (
             <button
-              key={one.taskId}
+              key={one.board}
               type="button"
-              onClick={() => show({ taskId: one.taskId, projectId: one.projectId, title: one.title })}
-              className="rounded-lg px-2 py-1 text-[11px] font-medium ring-1 ring-border/60 transition-colors hover:bg-accent"
+              onClick={() => open(one.board)}
+              className="rounded-lg px-2 py-1 text-ui-xs font-medium ring-1 ring-border/60 transition-colors hover:bg-accent"
             >
-              {tasks.length > 1 ? `Open canvas · task ${one.taskId}` : "Open canvas"}
+              {boards.length > 1 ? `Open canvas · ${one.board.replace(/^task-/, "task ").replace(/^chat-.*/, "this chat")}` : "Open canvas"}
             </button>
           ))}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
         {made.map((one) => (
-          <Thumb key={one.file} made={one} />
+          <Thumb key={one.file} made={one} onOpen={() => open(one.board)} />
         ))}
       </div>
     </div>
   );
 }
 
-function Thumb({ made }: { made: Made }) {
-  const show = useBoardOverlay((state) => state.show);
+function Thumb({ made, onOpen }: { made: Made; onOpen: () => void }) {
   const file = useQuery({
     queryKey: ["design", made.file, made.projectId],
     queryFn: () => fetchWorkspaceFile(made.file, made.projectId),
@@ -177,7 +227,7 @@ function Thumb({ made }: { made: Made }) {
   return (
     <button
       type="button"
-      onClick={() => show({ taskId: made.taskId, projectId: made.projectId, title: made.title })}
+      onClick={onOpen}
       title={`${made.title} — open the canvas`}
       className="group w-66 overflow-hidden rounded-xl text-start ring-1 ring-border/60 transition-shadow hover:shadow-md"
     >
@@ -196,7 +246,7 @@ function Thumb({ made }: { made: Made }) {
             <DesignView html={file.data.content} projectId={made.projectId} />
           </div>
         ) : (
-          <div className="flex h-full items-center justify-center px-3 text-center text-[11px] text-muted-foreground">
+          <div className="flex h-full items-center justify-center px-3 text-center text-ui-xs text-muted-foreground">
             {file.isError
               ? (file.error instanceof Error ? file.error.message : "couldn't read it")
               : "…"}
@@ -206,7 +256,7 @@ function Thumb({ made }: { made: Made }) {
           Open canvas
         </span>
       </div>
-      <div className="truncate px-2.5 py-1.5 text-[11px] font-medium">{made.title}</div>
+      <div className="truncate px-2.5 py-1.5 text-ui-xs font-medium">{made.title}</div>
     </button>
   );
 }

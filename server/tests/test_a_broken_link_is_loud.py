@@ -48,7 +48,7 @@ class TestAFolderThatIsNotThere:
         one gets buried."""
         message = project_memory.block(tmp_path / "gone", "My App")
         assert "Do not start" in message or "do not start" in message
-        assert "update_project" in message
+        assert "`project` update" in message
 
     def test_an_existing_folder_with_no_memory_still_invites_one(self, tmp_path):
         folder = tmp_path / "real"
@@ -81,7 +81,9 @@ class TestLinkingToSomethingThatDoesNotExist:
         project = repo.projects.add_project(db, "The App", "an app")
 
         with pytest.raises(ValueError) as caught:
-            registry.require("update_project").run(db, {"id": int(project["id"]), "directory": "job/the-app"})
+            registry.require("project").run(
+                db, {"action": "update", "id": int(project["id"]), "directory": "job/the-app"}
+            )
 
         assert "relative" in str(caught.value)
         assert not (workspace_root / "job" / "the-app").exists(), "it created the folder anyway"
@@ -94,8 +96,8 @@ class TestLinkingToSomethingThatDoesNotExist:
         project = repo.projects.add_project(db, "The App", "an app")
         wanted = tmp_path / "brand-new"
 
-        result = registry.require("update_project").run(
-            db, {"id": int(project["id"]), "directory": str(wanted)}
+        result = registry.require("project").run(
+            db, {"action": "update", "id": int(project["id"]), "directory": str(wanted)}
         )
 
         assert wanted.is_dir()
@@ -109,8 +111,8 @@ class TestLinkingToSomethingThatDoesNotExist:
         (workspace_root / "already-here").mkdir()
         project = repo.projects.add_project(db, "The App", "an app")
 
-        result = registry.require("update_project").run(
-            db, {"id": int(project["id"]), "directory": "already-here"}
+        result = registry.require("project").run(
+            db, {"action": "update", "id": int(project["id"]), "directory": "already-here"}
         )
 
         assert result["directory"] == str(workspace_root / "already-here")
@@ -124,8 +126,8 @@ class TestLinkingToSomethingThatDoesNotExist:
         (codebase / "main.py").write_text("print('hi')\n")
         project = repo.projects.add_project(db, "The App", "an app")
 
-        result = registry.require("update_project").run(
-            db, {"id": int(project["id"]), "directory": str(codebase)}
+        result = registry.require("project").run(
+            db, {"action": "update", "id": int(project["id"]), "directory": str(codebase)}
         )
 
         assert result["directory"] == str(codebase)

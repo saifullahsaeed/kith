@@ -199,7 +199,7 @@ export function ProjectChats({
             }
           }}
           placeholder="Filter by title or what he said…"
-          className="border-input bg-card text-foreground placeholder:text-muted-foreground/80 focus-visible:border-ring h-8 w-[260px] rounded-lg border px-3 text-[12.5px] outline-none"
+          className="border-input bg-card text-foreground placeholder:text-muted-foreground/80 focus-visible:border-ring h-8 w-[260px] rounded-lg border px-3 text-ui outline-none"
         />
       </div>
 
@@ -244,7 +244,7 @@ export function ProjectChats({
                 />
               ))}
               {shown.length === 0 ? (
-                <p className="text-muted-foreground/80 px-3.5 py-6 text-[12.5px]">
+                <p className="text-muted-foreground/80 px-3.5 py-6 text-ui">
                   {filter === "waiting"
                     ? "Nothing here is waiting on you."
                     : filter === "working"
@@ -307,25 +307,25 @@ function ChatRow({
           <span
             className={cn(
               "text-foreground min-w-0 truncate",
-              looksLikeALink(chat.title) ? "font-mono text-xs font-medium" : "text-[13.5px] font-semibold",
+              looksLikeALink(chat.title) ? "font-mono text-xs font-medium" : "text-ui-lg font-semibold",
             )}
           >
             {displayTitle(chat.title)}
           </span>
           {state === "working" ? (
-            <span className="text-roam flex shrink-0 items-center gap-1.5 text-[11.5px]">
+            <span className="text-roam flex shrink-0 items-center gap-1.5 text-ui-sm">
               <LiveDot />
               working
             </span>
           ) : state === "waiting" ? (
-            <span className="text-kith flex shrink-0 items-center gap-1.5 text-[11.5px] font-semibold">
+            <span className="text-kith flex shrink-0 items-center gap-1.5 text-ui-sm font-semibold">
               <span className="bg-kith size-[7px] rounded-full" />
               waiting on you
             </span>
           ) : null}
         </span>
         {chat.lastSaid ? (
-          <span className="text-muted-foreground line-clamp-2 text-[12.5px] leading-normal">
+          <span className="text-muted-foreground line-clamp-2 text-ui leading-normal">
             {state === "waiting" ? <span className="text-kith">Asked you: </span> : null}
             {chat.lastSaid}
           </span>
@@ -335,7 +335,7 @@ function ChatRow({
         <span className="text-foreground/80 text-xs whitespace-nowrap tabular-nums" title={dayAndClock(chat.updatedAt)}>
           {rowWhen(chat.updatedAt)}
         </span>
-        <span className="text-muted-foreground/80 text-[11.5px] whitespace-nowrap tabular-nums">
+        <span className="text-muted-foreground/80 text-ui-sm whitespace-nowrap tabular-nums">
           {chat.messages} message{chat.messages === 1 ? "" : "s"}
         </span>
       </span>
@@ -394,18 +394,18 @@ function ChatSummary({
             {displayTitle(chat.title)}
           </h2>
           {state === "working" ? (
-            <span className="bg-roam/10 text-roam flex h-[22px] shrink-0 items-center gap-1.5 rounded-full ps-2 pe-[9px] text-[11px]">
+            <span className="bg-roam/10 text-roam flex h-[22px] shrink-0 items-center gap-1.5 rounded-full ps-2 pe-[9px] text-ui-xs">
               <LiveDot className="size-1.5" />
               working
             </span>
           ) : state === "waiting" ? (
-            <span className="bg-kith/10 text-kith flex h-[22px] shrink-0 items-center gap-1.5 rounded-full ps-2 pe-[9px] text-[11px] font-semibold">
+            <span className="bg-kith/10 text-kith flex h-[22px] shrink-0 items-center gap-1.5 rounded-full ps-2 pe-[9px] text-ui-xs font-semibold">
               <span className="bg-kith size-1.5 rounded-full" />
               waiting on you
             </span>
           ) : null}
         </div>
-        <span className="text-muted-foreground flex flex-wrap gap-x-2 text-[12.5px] tabular-nums">
+        <span className="text-muted-foreground flex flex-wrap gap-x-2 text-ui tabular-nums">
           <span>Started {sentence(dayAndClock(chat.createdAt))}</span>
           <span className="text-muted-foreground/50">·</span>
           <span>
@@ -423,21 +423,21 @@ function ChatSummary({
           <Label count={detail.data ? asks.length : undefined}>What you asked for</Label>
           <span className="flex-1" />
           {left ? (
-            <span className="text-muted-foreground/80 text-[11.5px]">
+            <span className="text-muted-foreground/80 text-ui-sm">
               {left} short repl{left === 1 ? "y" : "ies"} left out
             </span>
           ) : null}
         </div>
         {detail.isPending ? (
-          <p className="text-muted-foreground/80 px-2 text-[12.5px]">Reading it…</p>
+          <p className="text-muted-foreground/80 px-2 text-ui">Reading it…</p>
         ) : detail.isError ? (
-          <p className="text-muted-foreground/80 px-2 text-[12.5px]">Couldn't read this conversation.</p>
+          <p className="text-muted-foreground/80 px-2 text-ui">Couldn't read this conversation.</p>
         ) : asks.length === 0 ? (
-          <p className="text-muted-foreground/80 px-2 text-[12.5px]">Nothing you typed here, yet.</p>
+          <p className="text-muted-foreground/80 px-2 text-ui">Nothing you typed here, yet.</p>
         ) : (
           <ol className="m-0 flex min-h-0 list-none flex-col gap-px overflow-y-auto p-0">
             {partial ? (
-              <li className="text-muted-foreground/80 px-2 pb-1 text-[11.5px]">From the last part of a long conversation</li>
+              <li className="text-muted-foreground/80 px-2 pb-1 text-ui-sm">From the last part of a long conversation</li>
             ) : null}
             {asks.map((ask, at) => {
               const now = at === last && state === "working";
@@ -447,14 +447,14 @@ function ChatSummary({
                   title={ask.at ? `${dayAndClock(ask.at)} — ${ask.text}` : ask.text}
                   className={cn("flex h-7 shrink-0 items-center gap-2 rounded-[7px] px-2", now && "bg-muted/60")}
                 >
-                  <span className="text-muted-foreground/80 w-16 shrink-0 font-mono text-[11px] tabular-nums">
+                  <span className="text-muted-foreground/80 w-16 shrink-0 font-mono text-ui-xs tabular-nums">
                     {ask.at ? clock(ask.at) : ""}
                   </span>
-                  <span className={cn("min-w-0 flex-1 truncate text-[12.5px]", now ? "text-foreground" : "text-foreground/80")}>
+                  <span className={cn("min-w-0 flex-1 truncate text-ui", now ? "text-foreground" : "text-foreground/80")}>
                     {ask.text}
                   </span>
                   {now ? (
-                    <span className="text-roam flex shrink-0 items-center gap-1.5 text-[11px]">
+                    <span className="text-roam flex shrink-0 items-center gap-1.5 text-ui-xs">
                       <LiveDot className="size-1.5" />
                       on it now
                     </span>
@@ -472,7 +472,7 @@ function ChatSummary({
             <Label count={files.length}>Files he wrote here</Label>
             <span className="flex-1" />
             {project.directory ? (
-              <span className="text-muted-foreground/80 truncate font-mono text-[11px]">{homeShort(project.directory)}</span>
+              <span className="text-muted-foreground/80 truncate font-mono text-ui-xs">{homeShort(project.directory)}</span>
             ) : null}
           </div>
           <ul className="m-0 flex list-none flex-col gap-px p-0">
@@ -483,16 +483,16 @@ function ChatSummary({
                 className="text-foreground/80 flex h-7 items-center gap-2 rounded-[7px] px-2"
               >
                 <FileText className="text-muted-foreground/80 size-[13px] shrink-0" />
-                <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                <span className="min-w-0 flex-1 truncate font-mono text-ui-sm">
                   {insideProject(file.path, project.directory)}
                 </span>
-                <span className="text-muted-foreground/80 shrink-0 font-mono text-[11px] tabular-nums">
+                <span className="text-muted-foreground/80 shrink-0 font-mono text-ui-xs tabular-nums">
                   {file.at ? clock(file.at) : ""}
                 </span>
               </li>
             ))}
             {files.length > FILES_SHOWN ? (
-              <li className="text-muted-foreground/80 px-2 pt-0.5 text-[11.5px]">
+              <li className="text-muted-foreground/80 px-2 pt-0.5 text-ui-sm">
                 and {files.length - FILES_SHOWN} more
               </li>
             ) : null}

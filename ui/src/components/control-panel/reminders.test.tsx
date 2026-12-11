@@ -22,11 +22,8 @@ function snapshot(reminders: Reminder[]): BrainSnapshot {
   return {
     counts: {},
     memories: [],
-    journal: [],
-    tasks: [],
     reminders,
     messages: [],
-    sources: [],
     schedules: [],
     projects: [],
   };

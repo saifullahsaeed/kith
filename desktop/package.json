@@ -59,6 +59,7 @@
         "NSDesktopFolderUsageDescription": "Kith needs this to read files you point him at on your Desktop.",
         "NSDocumentsFolderUsageDescription": "Kith needs this to read files you point him at in Documents.",
         "NSDownloadsFolderUsageDescription": "Kith needs this to read files you point him at in Downloads.",
+        "NSMicrophoneUsageDescription": "Kith listens only while you hold the talk key or the mic button, to turn what you say into a message.",
         "NSUserNotificationAlertStyle": "alert"
       },
       "icon": "resources/icon.icns"

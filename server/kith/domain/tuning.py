@@ -148,13 +148,6 @@ GROUPS: tuple[Group, ...] = (
         "of the conversation he keeps in front of him.",
     ),
     Group(
-        "stuck",
-        "Recognising work you already have",
-        "How alike two tasks have to be before he treats them as the same one. Too loose and he "
-        "refuses to file something genuinely new; too strict and the board fills with four "
-        "wordings of one job.",
-    ),
-    Group(
         "context",
         "What stays in front of him",
         "The model re-reads its whole context every round, so this is what he still has about "
@@ -188,32 +181,6 @@ GROUPS: tuple[Group, ...] = (
 
 TUNABLES: tuple[Tunable, ...] = (
     # -- chat: one message ---------------------------------------------------- #
-    Tunable(
-        key="max_rounds",
-        env="KITH_MAX_ROUNDS",
-        label="Tool rounds per message",
-        help="How many times he may stop and use tools before he must answer. Too low "
-        "and he abandons real research half-finished; too high and a single message "
-        "can run for many minutes and cost accordingly.",
-        default=100,
-        group="chat",
-        minimum=2,
-        maximum=200,
-        unit="rounds",
-    ),
-    Tunable(
-        key="landing_reserve",
-        env="KITH_LANDING_RESERVE",
-        label="Rounds saved for finishing",
-        help="Rounds held back at the end so he can write down what he found. Without "
-        "a reserve, research expands to fill the whole budget and the turn produces "
-        "nothing durable — this was a real bug, not a precaution.",
-        default=20,
-        group="context",
-        minimum=0,
-        maximum=20,
-        unit="rounds",
-    ),
     Tunable(
         key="max_parallel",
         env="KITH_MAX_PARALLEL",
@@ -350,13 +317,14 @@ TUNABLES: tuple[Tunable, ...] = (
         "80% of the model's window, so a small local model folds at its own size. Higher and every "
         "round re-reads more, and each time the prompt cache misses the whole of it is billed "
         "again; lower and he folds more often and works from a summary of more of the chat.",
-        # 200k, from measuring. Sep 13-27 on a million-token model, folding at 80% of the window
-        # (838,860 tokens): rounds over 300k were 48% of all rounds and 80% of the spend, and long
-        # chats swung between ~260k and ~800k. Cached, an 800k round cost $0.0024 on DeepSeek and
-        # uncached $0.12, so what the fold point really sets is the price of a cache miss — which
-        # is every turn after a pause, and every host change. Below 300k the costly rounds cannot
-        # happen, and 200k leaves the next round's growth room under it.
-        default=200_000,
+        # 367k: where Claude Code compacts a native-1M model by default (its `auto` window is 400K;
+        # code.claude.com/docs/en/model-config, read 2026-12-04). OpenCode waits until 85% of the
+        # window. This was 200k, set from Sep 13-27 spend, when 80% of a million-token window
+        # (838,860) let rounds over 300k reach 80% of the bill. Re-measured 2026-12-04 on a
+        # 1,771-round agent tree: against 367k, 200k saved $3-6 of a $34 run but folded three to
+        # six times as often, and nothing in the failed-call rate showed carrying more costs
+        # quality. A fold replaces work he is still using with a summary of it; fold late.
+        default=367_000,
         group="chat",
         minimum=20_000,
         maximum=4_000_000,
@@ -392,21 +360,22 @@ TUNABLES: tuple[Tunable, ...] = (
         help="How many turns he may run at the same time on work you did not just type — agents, "
         "reminders, finished background jobs. The rest wait their turn; yours never wait. Higher "
         "finishes a big agent tree sooner and spends faster. A turn waiting on a question or on "
-        "its own agents does not count.",
-        default=4,
+        "its own agents does not count. Claude Code runs twenty or more agents at once; four "
+        "left a fifth agent of a small tree sitting in the queue.",
+        default=16,
         group="limits",
         minimum=1,
-        maximum=32,
+        maximum=64,
         unit="turns",
     ),
     Tunable(
         key="session_cost_cents",
         env="KITH_SESSION_COST_CENTS",
-        label="What one working session may spend",
-        help="Money a single 'keep working' session may run through before it stops itself "
-        "and tells you — in cents, as the provider bills it. This is the real ceiling. The "
-        "token cap below is only a fallback for providers that report no cost (a local model "
-        "costs nothing, so there is nothing for this to measure).",
+        label="What one turn may spend",
+        help="Money a single turn may run through before it stops itself and tells you — in "
+        "cents, as the provider bills it. Every turn starts from zero, so saying 'carry on' "
+        "gets a fresh allowance. This is the brake on a runaway turn: there is no cap on "
+        "rounds. The token cap below is only a fallback for providers that report no cost.",
         default=300,
         group="limits",
         minimum=10,
@@ -416,7 +385,7 @@ TUNABLES: tuple[Tunable, ...] = (
     Tunable(
         key="session_token_cap",
         env="KITH_SESSION_TOKEN_CAP",
-        label="Tokens one session may spend (fallback)",
+        label="Tokens one turn may spend (fallback)",
         help="Only used when the provider reports no cost. Counts tokens actually read — the "
         "uncached slice — not the whole prompt: at a 78% cache hit the two differ by more "
         "than fourfold, which is how a session that had spent 26 cents was stopped for "
@@ -426,44 +395,6 @@ TUNABLES: tuple[Tunable, ...] = (
         minimum=100_000,
         maximum=500_000_000,
         unit="tokens",
-    ),
-    # -- stalls ------------------------------------------------------------- #
-    Tunable(
-        key="prose_match",
-        env="KITH_PROSE_MATCH",
-        label="Similar wording threshold",
-        help="How alike two steps' wording must be to count as a repeat, 0 to 1. Lower "
-        "catches loops sooner and interrupts genuine work more often.",
-        default=0.6,
-        group="stuck",
-        kind="float",
-        minimum=0.1,
-        maximum=1.0,
-    ),
-    Tunable(
-        key="shape_match",
-        env="KITH_SHAPE_MATCH",
-        label="Similar actions threshold",
-        help="The same, for which tools he used rather than what he said. This is the "
-        "one that works: a real loop rewords itself freely while doing the identical "
-        "thing, which is why matching prose alone missed it.",
-        default=0.7,
-        group="stuck",
-        kind="float",
-        minimum=0.1,
-        maximum=1.0,
-    ),
-    Tunable(
-        key="shape_min_tools",
-        env="KITH_SHAPE_MIN_TOOLS",
-        label="Calls before shape counts",
-        help="Below this many tool calls, two steps looking alike means nothing — "
-        "there aren't enough actions for the resemblance to be evidence.",
-        default=3,
-        group="stuck",
-        minimum=1,
-        maximum=20,
-        unit="calls",
     ),
     # -- infrastructure ----------------------------------------------------- #
     Tunable(
@@ -567,20 +498,6 @@ TUNABLES: tuple[Tunable, ...] = (
         minimum=0.0,
         maximum=1_000.0,
         unit="$/Mtok",
-    ),
-    Tunable(
-        key="landing_effort",
-        env="KITH_LANDING_EFFORT",
-        label="Reasoning effort while landing",
-        help="How hard he thinks on the rounds held back by 'rounds saved for finishing' — "
-        "recording, delivering, ticking off, handing back, not gathering or deciding what to "
-        "do next. That is not a reasoning-heavy phase, and reasoning is charged as output "
-        "tokens regardless of whether any of it is shown. Blank leaves it to the model's own "
-        "default for every round, landing included.",
-        default="low",
-        group="connections",
-        kind="text",
-        choices=_EFFORT_CHOICES,
     ),
     Tunable(
         key="zero_data_retention",

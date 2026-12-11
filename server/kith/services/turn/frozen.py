@@ -26,7 +26,6 @@ from kith.domain.chat import Config, Routing
 from kith.llm import caching
 from kith.llm.budget import ContextBudget
 from kith.services import routing as routing_policy
-from kith.services import tuning
 
 #: The answer room a turn reserves when "Longest single reply" is -1 (the model decides). Not a
 #: cap on anything sent — only how much of the window is kept free for the reply.
@@ -39,12 +38,9 @@ class Turn:
 
     #: The chat config with its session id resolved. See `_session_for`.
     config: Config
-    #: How many tool rounds this turn may take.
-    budget: int
-    #: How many of those are reserved for landing — recording, delivering, handing back.
-    reserve: int
-    #: Reasoning effort for the landing rounds, or "" to leave every round as it was.
-    landing_effort: str
+    #: A hard stop on rounds, only when a caller asked for one. None — the ordinary case — is no
+    #: cap: the brakes are the per-turn spending limit and the stall stop in the loop.
+    budget: int | None
     #: How the cloud requests should be steered.
     routing: Routing
     #: How much room is left, learned from what the provider charges each round. Mutable by
@@ -60,7 +56,6 @@ def begin(
     agent_db_path: Path,
     conversation_id: str,
     max_rounds: int | None,
-    landing_reserve: int | None = None,
 ) -> Turn:
     """Resolve everything a turn needs before its first round.
 
@@ -68,28 +63,14 @@ def begin(
     conversation's stored session id wins over anything the caller passed, and the install-wide
     id is only minted when neither exists.
 
-    ``landing_reserve`` overrides the knob for a turn whose value is not in what it files.
-    Landing exists because research expands to fill the budget and a turn that gathers for
-    forty rounds and is cut off mid-sentence leaves nothing behind — so the last few rounds
-    are taken from gathering and given to writing it down. A sub-agent's entire output *is*
-    its final message, and `_final_answer` already forces that when the budget runs out, so
-    for one of those the reserve buys nothing and the directive that comes with it — write to
-    your working file, add_deliverable, checklist — names tools it deliberately does not
-    have. `0` means the whole budget is gathering; `None`, which is every other caller, means
-    the knob decides.
+    There is no round budget and no landing reserve any more (2026-12-04). A turn runs until it
+    answers, is stopped, passes its spending limit, or stalls; ``max_rounds`` remains for a
+    caller that wants a hard stop of its own.
     """
     config = _session_for(config, agent_db_path, conversation_id)
     offload = _spill_for(conversation_id)
 
-    budget = max_rounds or tuning.value("max_rounds")
-    # The floor is on the *cap*, not on the reserve: with `landing_reserve` at 0 the reserve is
-    # 0 and budget-driven landing never fires at all.
-    wanted_reserve = tuning.value("landing_reserve") if landing_reserve is None else landing_reserve
-    reserve = min(max(0, int(wanted_reserve)), max(2, budget // 3))
-    # Read once, same as `reserve` above: recording, delivering, ticking off, handing back is
-    # not a reasoning-heavy phase, and reasoning is billed as output tokens whether or not any
-    # of it is shown. Blank means "leave every round exactly as it was" — no override built.
-    landing_effort = str(tuning.value("landing_effort") or "").strip().lower()
+    budget = max_rounds or None
 
     # How much room is left, learned from what the provider charges each round.
     #
@@ -102,8 +83,6 @@ def begin(
     return Turn(
         config=config,
         budget=budget,
-        reserve=reserve,
-        landing_effort=landing_effort,
         routing=routing_policy.for_conversation(config, agent_db_path, conversation_id),
         room=ContextBudget(window=config.context_window, reserve=int(wanted_out), model=config.model),
         offload=offload,
@@ -136,16 +115,15 @@ def _session_for(config: Config, agent_db_path: Path, conversation_id: str) -> C
 def _spill_for(conversation_id: str):
     """Where an aged-out tool result goes, or None.
 
-    Clearing happens here, before any round: a past turn's tool output never re-enters the
-    prompt, so last turn's spill can refer to nothing and is dead weight. It must not happen
-    *after* a save — `offload.save` is content-hash-named, so clearing later would delete a
-    file whose path is already quoted in a stub the model has been sent.
+    A turn starting is also when week-old saved outputs are pruned (`offload.prune`). Not this
+    chat's last turn's: those are named in the history the turn is about to replay, and a path
+    that has gone is worse than no path at all.
     """
     if not conversation_id:
         return None
     from kith.services import offload as offload_svc
 
-    offload_svc.clear(conversation_id)
+    offload_svc.prune()
     return partial(offload_svc.save, conversation_id)
 
 

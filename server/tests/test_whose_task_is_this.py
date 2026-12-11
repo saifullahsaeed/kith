@@ -17,6 +17,8 @@ lookup is per-directory rather than global:
 
     global      saifullahsaeed.work@gmail.com
     in ai-play  saifullah@sadeef.com
+
+The half that wrote it into each task's brief in `.kith/tasks/` went with the board on 2026-12-06.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from kith.infra import identity, project_files
+from kith.infra import identity
 
 
 @pytest.fixture(autouse=True)
@@ -112,43 +114,3 @@ class TestWhoGitSaysYouAre:
         assert identity.whoami(tmp_path) == "first@example.com", "still the cached one"
         identity.forget()
         assert identity.whoami(tmp_path) == "second@example.com"
-
-
-class TestTheBriefCarriesIt:
-    """The half that actually travels. The database stays on whichever machine is driving, so a
-    name not written into the brief is not written anywhere a second person can read."""
-
-    def test_the_name_and_who_acted_are_both_shown(self, tmp_path: Path):
-        project_files.write_brief(
-            tmp_path,
-            {
-                "id": 7,
-                "goal": "Do the thing",
-                "status": "working",
-                "account": "saif@example.com",
-                "created_by": "kith",
-            },
-        )
-        brief = next((tmp_path / ".kith" / "tasks").glob("*.md")).read_text()
-        assert "saif@example.com (Kith)" in brief
-
-    def test_a_task_you_filed_reads_as_yours(self, tmp_path: Path):
-        project_files.write_brief(
-            tmp_path,
-            {
-                "id": 8,
-                "goal": "Do it",
-                "status": "working",
-                "account": "saif@example.com",
-                "created_by": "user",
-            },
-        )
-        brief = next((tmp_path / ".kith" / "tasks").glob("*.md")).read_text()
-        assert "saif@example.com (you)" in brief
-
-    def test_an_older_task_says_nothing_rather_than_guessing(self, tmp_path: Path):
-        """The 87 that predate the column. A blank line is obviously a gap; "unknown" is not."""
-        project_files.write_brief(tmp_path, {"id": 9, "goal": "Old one", "status": "done"})
-        brief = next((tmp_path / ".kith" / "tasks").glob("*.md")).read_text()
-        assert "Filed by" not in brief
-        assert "unknown" not in brief.lower()

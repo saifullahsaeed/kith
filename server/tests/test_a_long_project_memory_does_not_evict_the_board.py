@@ -6,8 +6,11 @@ project's memory outgrew the budget, the whole region was dropped: board, folder
 memory together. Measured on 2026-09-27, six of nine active projects had lost it, and the three
 that kept it were the three whose memory file was still the empty scaffold.
 
-Held here: the board survives a memory file of any size, the memory file takes what room is left
-and says how long it really is, and the ledger counts what was actually sent.
+Held here: the head of the region — which project, its folder and where that stands — survives a
+memory file of any size, the memory file takes what room is left and says how long it really is,
+and the ledger counts what was actually sent. The region carried the project's board as well
+until the board went on 2026-12-06; the work in hand is the conversation's own task list now, which
+is essential to the present state, so it must survive the same file.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ import pytest
 
 from kith.infra.db import repositories as repo
 from kith.llm import ledger
-from kith.services import conversations
+from kith.services import conversations, task_list
 from kith.services.turn import prompt as turn_prompt
 
 
@@ -31,17 +34,25 @@ def a_project_that_knows_a_lot(db, monkeypatch, tmp_path):
     (folder / ".kith" / "memory.md").write_text("\n".join(lines))
     project = repo.projects.add_project(db, "Vigil", "A 24/7 watcher", str(folder))
     repo.projects.update_project(db, int(project["id"]), status="active")
-    repo.tasks.add_task(db, goal="Wire the alert pipeline", project_id=int(project["id"]), status="working")
     chat = conversations.start(db, "a chat")
     repo.conversations.set_project(db, chat["id"], int(project["id"]))
-    return db, chat["id"]
+    task_list.apply(chat["id"], {"tasks": [{"title": "Wire the alert pipeline"}]})
+    yield db, chat["id"]
+    task_list.forget(chat["id"])
 
 
 class TestTheBoardSurvives:
-    def test_the_board_is_in_the_prompt(self, a_project_that_knows_a_lot):
+    def test_the_head_of_the_region_is_in_the_prompt(self, a_project_that_knows_a_lot):
         _, chat = a_project_that_knows_a_lot
         state = turn_prompt._present_state(chat, about="hey")
         assert "# The project you are in — " in state
+        assert "A 24/7 watcher" in state
+        assert "Folder: `" in state
+
+    def test_the_conversation_s_task_list_is_in_the_prompt(self, a_project_that_knows_a_lot):
+        _, chat = a_project_that_knows_a_lot
+        state = turn_prompt._present_state(chat, about="hey")
+        assert "[Your tasks" in state
         assert "Wire the alert pipeline" in state
 
     def test_the_memory_file_gets_what_is_left_and_the_start_of_it(self, a_project_that_knows_a_lot):
@@ -78,9 +89,9 @@ class TestTheStandingRulesAreNeverTheLeftovers:
         assert "Decimal money, never float." in state
         assert state.count("Decimal money, never float.") == 1
 
-    def test_rules_as_long_as_the_whole_file_still_leave_the_board(self, db, monkeypatch, tmp_path):
+    def test_rules_as_long_as_the_whole_file_still_leave_the_head(self, db, monkeypatch, tmp_path):
         """Nothing stops a person filing everything under "Working here". The rules then take
-        what is left after the board, not the board's room."""
+        what is left after the head of the region, not its room."""
         monkeypatch.setattr(turn_prompt, "AGENT_DB_PATH", db)
         folder = tmp_path / "sprawl"
         (folder / ".kith").mkdir(parents=True)
@@ -88,13 +99,13 @@ class TestTheStandingRulesAreNeverTheLeftovers:
         (folder / ".kith" / "memory.md").write_text("\n".join(["## Working here", *rules]))
         project = repo.projects.add_project(db, "Sprawl", "Too many rules", str(folder))
         repo.projects.update_project(db, int(project["id"]), status="active")
-        repo.tasks.add_task(db, goal="Ship the digest", project_id=int(project["id"]), status="working")
         chat = conversations.start(db, "a chat")
         repo.conversations.set_project(db, chat["id"], int(project["id"]))
 
         state = turn_prompt._present_state(chat["id"], about="hey")
 
-        assert "Ship the digest" in state
+        assert "Too many rules" in state
+        assert f"Folder: `{folder}`" in state
         assert "Rule 0: check the queue" in state
         assert "the rest is in the file" in state
         assert len(state) <= turn_prompt.PRESENT_BUDGET + 20

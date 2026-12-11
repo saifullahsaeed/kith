@@ -1,14 +1,14 @@
 /**
- * A task's board: the designs on it, where they sit, and the way into one of them.
+ * A board: the designs on it, where they sit, and the way into one of them.
  *
- * Everything the board shows is derived except the arrangement. The frames are the task's HTML
- * deliverables, so attaching a design puts it on the board and nothing has to be told; only the
- * positions and the notes are stored, in one small file, and losing that file costs an
- * arrangement rather than any work.
+ * Everything the board shows is derived except the arrangement. The frames are the designs it was
+ * opened with — what `show_canvas` showed, or what an old turn attached — so nothing has to be
+ * told; only the positions and the notes are stored, in one small file per board, and losing that
+ * file costs an arrangement rather than any work.
  *
  * The board and the editor are one surface with two depths — the board is where you compare, the
- * editor is where you change — so opening one from the other keeps the task page's state and
- * comes straight back.
+ * editor is where you change — so opening one from the other keeps the board's state and comes
+ * straight back.
  */
 import {RefreshCw} from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,23 +20,24 @@ import { fetchWorkspaceFile, saveWorkspaceFile } from "@/lib/backend/brain";
 import { type Board, boardPath, EMPTY, readBoard, writeBoard } from "@/lib/design/board";
 
 export interface DesignBoardPageProps {
-  taskId: number;
+  /** Which board: `"chat-<id>"` or `"task-<id>"`. Names the arrangement file — see `boardPath`. */
+  board: string;
   projectId: number | null;
-  /** The task's design deliverables, already filtered by `looksLikeADesign`. */
+  /** The designs on it, already filtered by `looksLikeADesign`. */
   designs: { file: string; title: string }[];
-  /** Somewhere to go back to, when there is one. The overlay has its own close and
-   *  passes nothing; the task panel has no other way out and passes a handler. */
+  /** Somewhere to go back to, when there is one. The overlay has its own close and passes
+   *  nothing. */
   onBack?: () => void;
 }
 
-export function DesignBoardPage({ taskId, projectId, designs, onBack }: DesignBoardPageProps) {
+export function DesignBoardPage({ board: key, projectId, designs, onBack }: DesignBoardPageProps) {
   const [open, setOpen] = useState<string | null>(null);
   /** The arrangement as it is being changed. Null until somebody moves something — until then
    *  the stored file is the answer and there is nothing local to hold. */
   const [edited, setEdited] = useState<Board | null>(null);
   const saving = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const path = boardPath(taskId);
+  const path = boardPath(key);
 
   const stored = useQuery({
     queryKey: ["board", path, projectId],

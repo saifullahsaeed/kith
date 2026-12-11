@@ -1,8 +1,8 @@
 /** A month as a heat map: one square a day, tinted by how much happened on it.
  *
- * The Journal's left rail and Lifetime's "Jump to date" are the same question — which day do you
- * want, and which days had anything — so they are the same calendar. A plain date picker answers
- * only the first half; this one shows you that 1 September had 44 entries before you click it. */
+ * Lifetime's "Jump to date" asks two questions — which day do you want, and which days had
+ * anything. A plain date picker answers only the first; this one shows you that 1 September had
+ * 44 things before you click it. */
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -43,7 +43,7 @@ export function HeatCalendar({
   /** The earliest and latest months worth paging to. */
   min: MonthIndex;
   max: MonthIndex;
-  /** What is being counted: ["entry", "entries"]. */
+  /** What is being counted: ["thing", "things"]. */
   noun: readonly [string, string];
   /** Days whose count is not known yet — Lifetime's, before the pages reaching them have loaded.
    *  They stay pickable: an empty-looking day there may be a busy one, and picking it is how you
@@ -79,7 +79,7 @@ export function HeatCalendar({
       <div className="flex items-center gap-1">
         <div className="flex min-w-0 flex-1 flex-col gap-px">
           <span className="text-sm font-semibold">{title}</span>
-          <span className="text-muted-foreground/80 text-[11.5px] tabular-nums">
+          <span className="text-muted-foreground/80 text-ui-sm tabular-nums">
             {total
               ? `${plural(total, noun[0], noun[1])} on ${plural(days, "day")}${unloaded ? " so far" : ""}`
               : unloaded
@@ -97,7 +97,7 @@ export function HeatCalendar({
 
       <div
         aria-hidden
-        className="text-muted-foreground/80 grid grid-cols-[repeat(7,32px)] justify-between gap-1 text-center text-[10.5px] font-semibold"
+        className="text-muted-foreground/80 grid grid-cols-[repeat(7,32px)] justify-between gap-1 text-center text-ui-xs font-semibold"
       >
         {WEEKDAYS.map((day, index) => (
           <span key={index}>{day}</span>
@@ -136,7 +136,7 @@ export function HeatCalendar({
         )}
       </div>
 
-      <div aria-hidden className="text-muted-foreground/80 flex items-center gap-1 pt-0.5 text-[11px]">
+      <div aria-hidden className="text-muted-foreground/80 flex items-center gap-1 pt-0.5 text-ui-xs">
         <span className="me-1">Fewer</span>
         {TINT.map((tint, index) => (
           <span key={tint} className={cn("size-2.5 rounded-[3px]", tint, index === 0 && "border-border border")} />

@@ -59,20 +59,20 @@ class TestRegistry:
 
 class TestCoercion:
     def test_out_of_range_clamps_rather_than_refusing(self):
-        rounds = for_key("max_rounds")
+        rounds = for_key("background_turns")
         assert rounds.coerce(0) == rounds.minimum
         assert rounds.coerce(10_000) == rounds.maximum
 
     def test_a_float_knob_keeps_its_fraction(self):
-        assert for_key("prose_match").coerce("0.45") == 0.45
+        assert for_key("max_prompt_price").coerce("0.45") == 0.45
 
     def test_an_int_knob_takes_a_numeric_string(self):
-        assert for_key("max_rounds").coerce("12") == 12
-        assert for_key("max_rounds").coerce(12.7) == 12
+        assert for_key("background_turns").coerce("12") == 12
+        assert for_key("background_turns").coerce(12.7) == 12
 
     def test_nonsense_is_refused_with_the_label(self):
-        with pytest.raises(ValueError, match="Tool rounds per message"):
-            for_key("max_rounds").coerce("soon")
+        with pytest.raises(ValueError, match="Agent turns at once"):
+            for_key("background_turns").coerce("soon")
 
     def test_text_is_trimmed(self):
         assert for_key("timezone").coerce("  Asia/Riyadh ") == "Asia/Riyadh"
@@ -84,25 +84,25 @@ class TestCoercion:
 
 class TestResolution:
     def test_an_untouched_knob_reads_its_default(self):
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_a_saved_value_wins_over_the_default(self):
-        tuning.apply({"max_rounds": 12})
-        assert tuning.value("max_rounds") == 12
+        tuning.apply({"background_turns": 12})
+        assert tuning.value("background_turns") == 12
 
     def test_the_environment_wins_over_a_saved_value(self, monkeypatch):
-        tuning.apply({"max_rounds": 12})
-        monkeypatch.setenv("KITH_MAX_ROUNDS", "7")
+        tuning.apply({"background_turns": 12})
+        monkeypatch.setenv("KITH_BACKGROUND_TURNS", "7")
         tuning.reload()
         # An operator who exported this expects it to hold, and expects the UI to say
         # so rather than appearing to accept an edit that never applies.
-        assert tuning.value("max_rounds") == 7
-        assert tuning.overridden_by_env(for_key("max_rounds"))
+        assert tuning.value("background_turns") == 7
+        assert tuning.overridden_by_env(for_key("background_turns"))
 
     def test_a_typo_in_the_environment_falls_back_rather_than_crashing(self, monkeypatch):
-        monkeypatch.setenv("KITH_MAX_ROUNDS", "quite a few")
+        monkeypatch.setenv("KITH_BACKGROUND_TURNS", "quite a few")
         tuning.reload()
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_a_saved_value_is_clamped_on_the_way_out_too(self, tmp_path):
         # Written before a bound was tightened, or by hand. It must not escape the
@@ -111,9 +111,9 @@ class TestResolution:
         import json
 
         path = tmp_path / "settings.json"
-        path.write_text(json.dumps({"max_rounds": 99_999}))
+        path.write_text(json.dumps({"background_turns": 99_999}))
         tuning.use_file(path)
-        assert tuning.value("max_rounds") == for_key("max_rounds").maximum
+        assert tuning.value("background_turns") == for_key("background_turns").maximum
 
 
 class TestWriting:
@@ -127,18 +127,18 @@ class TestWriting:
         assert tuning.value("history_keep_recent") == 7 != before
 
     def test_a_batch_saves_together(self):
-        tuning.apply({"max_rounds": 60, "landing_reserve": 8})
-        assert (tuning.value("max_rounds"), tuning.value("landing_reserve")) == (60, 8)
+        tuning.apply({"background_turns": 60, "history_keep_recent": 8})
+        assert (tuning.value("background_turns"), tuning.value("history_keep_recent")) == (60, 8)
 
     def test_an_unknown_key_is_refused_and_nothing_is_written(self):
         with pytest.raises(ValueError, match="mystery"):
-            tuning.apply({"max_rounds": 33, "mystery": 1})
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+            tuning.apply({"background_turns": 33, "mystery": 1})
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_reset_returns_to_the_declared_default(self):
-        tuning.apply({"max_rounds": 12})
-        tuning.reset(["max_rounds"])
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        tuning.apply({"background_turns": 12})
+        tuning.reset(["background_turns"])
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_reset_removes_the_key_rather_than_storing_the_default(self, isolated_tuning):
         """So "default" keeps meaning whatever the code says today.
@@ -149,14 +149,14 @@ class TestWriting:
         """
         import json
 
-        tuning.apply({"max_rounds": 12})
-        tuning.reset(["max_rounds"])
-        assert "max_rounds" not in json.loads(isolated_tuning.read_text())
+        tuning.apply({"background_turns": 12})
+        tuning.reset(["background_turns"])
+        assert "background_turns" not in json.loads(isolated_tuning.read_text())
 
     def test_reset_with_no_argument_clears_everything(self):
-        tuning.apply({"max_rounds": 12, "history_keep_recent": 9.0})
+        tuning.apply({"background_turns": 12, "history_keep_recent": 9.0})
         tuning.reset()
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
         assert tuning.value("history_keep_recent") == for_key("history_keep_recent").default
 
 
@@ -164,13 +164,15 @@ class TestSnapshot:
     def test_it_carries_the_declarations_so_the_ui_needs_no_copy(self):
         groups = tuning.snapshot()["groups"]
         assert [g["key"] for g in groups] == [g.key for g in GROUPS]
-        knob = next(s for g in groups for s in g["settings"] if s["key"] == "max_rounds")
+        knob = next(s for g in groups for s in g["settings"] if s["key"] == "background_turns")
         for field in ("label", "help", "default", "min", "max", "unit", "value", "isDefault"):
             assert field in knob
 
     def test_it_marks_what_has_been_changed(self):
-        tuning.apply({"max_rounds": 12})
-        knob = next(s for g in tuning.snapshot()["groups"] for s in g["settings"] if s["key"] == "max_rounds")
+        tuning.apply({"background_turns": 12})
+        knob = next(
+            s for g in tuning.snapshot()["groups"] for s in g["settings"] if s["key"] == "background_turns"
+        )
         assert knob["value"] == 12
         assert knob["isDefault"] is False
 
@@ -266,14 +268,14 @@ class TestAKnobWithAFixedSetOfAnswers:
 #: object exists, so `TestOneWordPerConcept._SHARED_TURN_OK` is not yet reachable from inside its
 #: own `@pytest.mark.parametrize` calls. Checked by key so adding a new shared tunable requires a
 #: deliberate choice here, not a silent pass.
-_SHARED_TURN_OK = {"landing_reserve", "live_tool_chars", "mcp_call_timeout"}
+_SHARED_TURN_OK = {"live_tool_chars", "mcp_call_timeout"}
 
 
 class TestOneWordPerConcept:
     """One concept, one name — checked so a future entry cannot drift.
 
     The settings page used to say "turn" and "chat message" for the same thing depending which
-    tunable you were reading (`max_rounds` said "Tool rounds per **turn**", right next to
+    tunable you were reading (`background_turns` said "Tool rounds per **turn**", right next to
     `history_keep_recent` saying "Recent messages kept verbatim" — the label and its own help
     text disagreeing inside one entry). It also used "tick" and "step" for the unattended unit,
     and that whole second unit is now gone.

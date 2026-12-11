@@ -261,6 +261,7 @@ class Processes:
         # A command that is going to fail — a typo, a missing binary, a port in use — usually
         # does it immediately. Waiting a moment turns "started" into a truthful answer rather
         # than an optimistic one.
+        _announce_when_it_ends(process, wanted, _current_conversation())
         time.sleep(0.4)
         _changed(_current_conversation())
         return self.check(wanted, told=False)
@@ -392,6 +393,10 @@ class Processes:
         # behind, still holding whatever it held, and the early return here meant `stop` did
         # nothing at all in exactly that case.
         _terminate(found.process, found.pgid)
+        # The card lists what is in the registry, and this just left it. Nothing else would have
+        # said so: the end watcher may already have fired for a process that had exited, and the
+        # scheduler skips a stopped one by design.
+        _changed(found.conversation_id)
         if already:
             tail, _ = found.new_output(limit=800)
             return {
@@ -416,6 +421,8 @@ class Processes:
         for one in everything:
             with contextlib.suppress(Exception):
                 _terminate(one.process, one.pgid)
+        for conversation_id in {one.conversation_id for one in everything}:
+            _changed(conversation_id)
 
     def _reap(self) -> None:
         """Forget processes that finished a while ago.
@@ -537,6 +544,28 @@ def _changed(conversation_id: str = "") -> None:
         changes.publish("process", conversation_id)
     except Exception:
         pass
+
+
+def _announce_when_it_ends(process: subprocess.Popen, name: str, conversation_id: str) -> None:
+    """Publish a `process` change the moment this process exits.
+
+    Before this, an exit was published only from `finished_since_last_look`, on the scheduler's
+    thirty-second tick, and a process started outside a chat was skipped before the publish. So
+    the background card said "running" for up to half a minute after a build had finished, or for
+    good. One daemon thread per process (there are at most `MAX_RUNNING`), blocked in `wait`, so
+    the exit is heard when it happens rather than when somebody next looks.
+
+    `Popen.wait` here sets `returncode` before it returns, so the refetch this causes reads the
+    process as finished. It also reaps the child, which `poll()` elsewhere already does safely
+    alongside it: `Popen` serialises the two on its own lock.
+    """
+
+    def watch() -> None:
+        with contextlib.suppress(Exception):
+            process.wait()
+        _changed(conversation_id)
+
+    threading.Thread(target=watch, name=f"kith-process-end-{name}", daemon=True).start()
 
 
 def _current_conversation() -> str:

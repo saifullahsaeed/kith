@@ -115,7 +115,7 @@ describe("a message posted for a draft chat", () => {
 
   it("goes into the composer, unsent, when the tab is no longer a fresh chat", async () => {
     useLayout.setState({ tree: pane([{ surface: "chat", conversationId: "c1" }]), focused: "" });
-    post("p-named", { text: "About source #3 (“x”):\n\nwhat is it?", projectId: null });
+    post("p-named", { text: "About #3 (“x”):\n\nwhat is it?", projectId: null });
     render(
       <ConfirmProvider>
         <ChatPane conversationId="c1" uid="p-named" />

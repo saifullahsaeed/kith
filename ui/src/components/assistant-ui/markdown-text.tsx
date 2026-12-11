@@ -8,14 +8,16 @@ import {
   unstable_memoizeMarkdownComponents as memoizeMarkdownComponents,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
-import { MARKDOWN_PLUGINS, MARKDOWN_REHYPE } from "@/lib/markdown-plugins";
+import { MARKDOWN_PLUGINS, mayHaveMaths, useMathsRehype } from "@/lib/markdown-plugins";
+import { useAuiState } from "@assistant-ui/react";
 import { type FC, type ReactNode, memo, useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { MermaidBlock } from "@/components/assistant-ui/mermaid-diagram";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { WideTable } from "@/components/ui/wide-table";
-import { copyText, linkTarget, looksLikeHisFile, useFileViewer, useOpenable } from "@/lib/files";
+import { copyText, linkTarget, looksLikeHisFile, useOpenable } from "@/lib/files";
+import { useOpenFile } from "@/lib/file-panel";
 import { grammarFor, highlight } from "@/lib/highlight";
 import { cn } from "@/lib/utils";
 
@@ -34,9 +36,12 @@ const byLanguage = {
 };
 
 const MarkdownTextImpl = () => {
+  // A boolean through the selector, so a streamed token re-renders this only when it flips.
+  const maths = useAuiState((s) => s.part.type === "text" && mayHaveMaths(s.part.text));
+  const rehype = useMathsRehype(maths);
   return (
     <MarkdownTextPrimitive
-      remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={MARKDOWN_REHYPE}
+      remarkPlugins={MARKDOWN_PLUGINS} rehypePlugins={rehype}
       className="aui-md"
       components={defaultComponents}
       componentsByLanguage={byLanguage}
@@ -120,7 +125,7 @@ function FileLink({
   plain: string;
   children: ReactNode;
 }) {
-  const openFile = useFileViewer((state) => state.open);
+  const openFile = useOpenFile();
   const openable = useOpenable(path);
 
   if (openable === "no") {
@@ -292,7 +297,7 @@ const defaultComponents = memoizeMarkdownComponents({
   pre: ({ className, ...props }) => (
     <pre
       className={cn(
-        "aui-md-pre border-border/50 bg-muted/30 overflow-x-auto rounded-t-none rounded-b-xl border border-t-0 p-3.5 text-[13px] leading-relaxed",
+        "aui-md-pre border-border/50 bg-muted/30 overflow-x-auto rounded-t-none rounded-b-xl border border-t-0 p-3.5 text-ui leading-relaxed",
         className,
       )}
       {...props}
@@ -309,8 +314,8 @@ const defaultComponents = memoizeMarkdownComponents({
       return (
         <FileLink
           path={text}
-          className="aui-md-file-mention bg-kith-soft text-kith decoration-kith/40 hover:decoration-kith cursor-pointer rounded-md px-1.5 py-0.5 font-mono text-[0.85em] underline decoration-dotted underline-offset-2"
-          plain="aui-md-file-mention bg-muted text-muted-foreground rounded-md px-1.5 py-0.5 font-mono text-[0.85em]"
+          className="aui-md-file-mention bg-muted text-foreground decoration-muted-foreground/50 hover:text-kith hover:decoration-kith hover:bg-kith-soft cursor-pointer rounded-sm px-1 py-px font-mono text-[0.85em] underline decoration-dotted underline-offset-[3px] transition-colors"
+          plain="aui-md-file-mention bg-muted text-muted-foreground rounded-sm px-1 py-px font-mono text-[0.85em]"
         >
           {children}
         </FileLink>
@@ -339,7 +344,7 @@ const defaultComponents = memoizeMarkdownComponents({
       <code
         className={cn(
           !isCodeBlock &&
-            "aui-md-inline-code bg-muted rounded-md px-1.5 py-0.5 font-mono text-[0.85em]",
+            "aui-md-inline-code bg-muted rounded-sm px-1 py-px font-mono text-[0.85em]",
           className,
         )}
         {...props}

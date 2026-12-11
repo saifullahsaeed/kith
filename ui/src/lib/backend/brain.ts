@@ -8,64 +8,6 @@ export interface Memory {
   level: string;
   created_at: string;
 }
-export interface JournalEntry {
-  id: number;
-  entry: string;
-  created_at: string;
-}
-export interface Task {
-  id: number;
-  goal: string;
-  status: string;
-  priority: string; // low | normal | high
-  description: string;
-  created_by: string; // kith | user
-  project_id: number | null;
-  created_at: string;
-  updated_at: string;
-  /** Checklist progress and how many outputs it has filed — what a board card shows. Sent with
-   *  the snapshot (`/api/brain`, `/api/projects/:id/tasks`), absent on rows from anywhere else. */
-  checklist_done?: number;
-  checklist_total?: number;
-  outputs?: number;
-}
-export interface TaskComment {
-  id: number;
-  task_id: number;
-  author: string; // kith | user
-  body: string;
-  created_at: string;
-}
-export interface ChecklistItem {
-  id: number;
-  task_id: number;
-  text: string;
-  done: number;
-  order_index: number;
-  created_at: string;
-}
-export interface Deliverable {
-  id: number;
-  task_id: number;
-  kind: string; // text | file | link
-  title: string;
-  content: string;
-  created_at: string;
-  /** Size on disk, for a `file`. Absent when the file has been moved or cannot be read —
-   *  which is a different thing from empty, and reads differently. */
-  bytes?: number;
-  /** When the file itself last changed, ISO. Not the same fact as `created_at`, which is when
-   *  the deliverable was filed: he can rewrite the document ten times without refiling it. */
-  modified?: string;
-}
-export interface TaskDetail extends Task {
-  comments: TaskComment[];
-  checklist: ChecklistItem[];
-  deliverables: Deliverable[];
-  /** The plan this task was approved on, as Markdown — read from `.kith/work/task-<id>.md` on
-   *  every request, so the file is still the thing you edit. Empty when none is filed. */
-  plan: string;
-}
 export interface Project {
   id: number;
   name: string;
@@ -83,20 +25,6 @@ export interface Project {
   directory: string | null;
   created_at: string;
   updated_at: string;
-  /** How many of its tasks sit in each column. `tasks_active` is approved + working — what he
-   *  may pick up; `tasks_total` counts dropped work too. */
-  tasks_planning: number;
-  tasks_approved: number;
-  tasks_working: number;
-  tasks_done: number;
-  tasks_dropped: number;
-  tasks_active: number;
-  tasks_total: number;
-}
-/** One thing a project produced, from any of its tasks — `GET /api/projects/:id/outputs`. */
-export interface ProjectOutput extends Deliverable {
-  /** The goal of the task that filed it, so a list of outputs can say where each came from. */
-  task_goal: string;
 }
 /* Restored. Commit 3d18366 ("Remove the tools he wrote for himself") deleted 53 lines from
  * this file to take out `CustomTool`, and took these five with it — all of them still
@@ -123,27 +51,10 @@ export interface Message {
   body: string;
   kind: string;
   read: number;
-  /** An in-app path like "/tasks/42" when this is about something you can open. */
+  /** An in-app path like "/chat/<id>" when this is about something you can open. */
   link: string | null;
   sender: string;
   created_at: string;
-}
-
-export interface Source {
-  id: number;
-  title: string;
-  origin: string;
-  created_at: string;
-  chars: number;
-  /** How many passages he stored it as, when the server says. `list_sources` does not yet, so
-   *  the Sources screen leaves that number out rather than guess it from the length. */
-  passages?: number;
-}
-
-/** One source in full — `GET /api/sources/<id>`. */
-export interface SourceDetail extends Source {
-  content: string;
-  project_id: number | null;
 }
 
 export interface Schedule {
@@ -163,16 +74,13 @@ export interface Schedule {
 export interface BrainSnapshot {
   counts: Record<string, number>;
   memories: Memory[];
-  journal: JournalEntry[];
-  tasks: Task[];
   reminders: Reminder[];
   messages: Message[];
-  sources: Source[];
   schedules: Schedule[];
   projects: Project[];
 }
 
-export type TimelineKind = "memory" | "journal" | "task" | "tool" | "reminder" | "message";
+export type TimelineKind = "memory" | "tool" | "reminder" | "message";
 export interface TimelineEvent {
   kind: TimelineKind;
   at: string;
@@ -194,8 +102,7 @@ export interface TimelinePage {
   /** How many of each kind there are over all of history, not this page. `null` from a server
    *  that predates paging. */
   totals: Partial<Record<TimelineKind, number>> | null;
-  /** Every message counted by what it was (`delivered`, `asked`, `stuck`, `note`…), all history.
-   *  An output alert is `delivered` whatever it was filed as, the way the screen reads it. */
+  /** Every message counted by what it was (`asked`, `stuck`, `note`…), all history. */
   message_kinds: Record<string, number> | null;
   /** When the first thing happened, ISO, or `null` for an empty mind (or an older server). */
   oldest: string | null;
@@ -361,10 +268,14 @@ export async function fetchDesignSystem(
   return { ...body, conventions: body.conventions ?? "" };
 }
 
-/** What he last asked you to look at — a board, so far — or null. */
+/** What he last asked you to look at — a board, so far — or null. The designs come with it, so
+ *  opening it needs nothing else. */
 export async function fetchShowing(): Promise<{
   kind: string;
-  taskId: number;
+  /** `"chat-<id>"`, or `"task-<id>"` for a board from before tasks were removed. */
+  board: string;
+  designs: { file: string; title: string }[];
+  projectId: number | null;
   note: string;
   at: string;
   conversation: string;
@@ -379,63 +290,12 @@ export async function takeShowing(): Promise<void> {
   await fetch("/api/showing", { method: "DELETE" }).catch(() => {});
 }
 
-export async function fetchProjectOutputs(projectId: number): Promise<ProjectOutput[]> {
-  const res = await fetch(`/api/projects/${projectId}/outputs`);
-  if (!res.ok) throw new Error(`/api/projects/${projectId}/outputs ${res.status}`);
-  return ((await res.json()) as { outputs: ProjectOutput[] }).outputs;
-}
-
-export async function fetchTaskDetail(id: number): Promise<TaskDetail> {
-  const res = await fetch(`/api/tasks/${id}`);
-  if (!res.ok) throw new Error(`/api/tasks/${id} ${res.status}`);
-  return (await res.json()) as TaskDetail;
-}
-
-/** The full stored text of one source, which the snapshot leaves out — a page can be 20,000
- *  characters and the list only needs to say how many. Null when there is no such source: the
- *  route answers `{}` for that rather than a 404. */
-export async function fetchSource(id: number): Promise<SourceDetail | null> {
-  const res = await fetch(`/api/sources/${id}`);
-  if (!res.ok) throw new Error(`/api/sources/${id} ${res.status}`);
-  const body = (await res.json()) as Partial<SourceDetail>;
-  if (body.id == null) return null;
-  const content = body.content ?? "";
-  return {
-    id: body.id,
-    title: body.title ?? "",
-    origin: body.origin ?? "",
-    created_at: body.created_at ?? "",
-    chars: Array.from(content).length,
-    content,
-    project_id: body.project_id ?? null,
-  };
-}
-
-/** Feed Kith a link or pasted text to read and remember. */
-export async function ingestSource(input: {
-  url?: string;
-  text?: string;
-  title?: string;
-}): Promise<void> {
-  const res = await fetch("/api/sources", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || "couldn't ingest that");
-  }
-}
-
 /**
  * Just the projects — names, statuses, folders.
  *
- * `fetchBrain` is the whole database: 303KB here, of which 204KB is the journal and 75KB is tasks.
- * A list that groups conversations by project needs 5.5KB of that. It did not matter while the
- * panel asked once; it started mattering when `task` became a change that invalidates the snapshot,
- * because a turn ticking checklist items then re-sent a third of a megabyte per tick for the
- * browser to parse and discard.
+ * `fetchBrain` is the whole database: 303KB when this was written. A list that groups
+ * conversations by project needs 5.5KB of that, and asking for the rest on every change that
+ * invalidates the snapshot re-sent most of a megabyte for the browser to parse and discard.
  */
 export async function fetchProjects(): Promise<Project[]> {
   const response = await fetch("/api/projects");

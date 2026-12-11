@@ -18,7 +18,7 @@ Three consequences of being only a client, each of which removes work rather tha
 * **No local transcript cache.** ``/api/chat`` rebuilds a resumed conversation's history from
   disk and ignores whatever the client sent, so a cache here could only ever be wrong in a way
   nothing would notice.
-* **No writes to his mind.** Memory, tasks, notes, the journal — the CLI reads them and cannot
+* **No writes to his mind.** Memory, projects, notes — the CLI reads them and cannot
   edit them. Settings are the exception, because those are yours rather than his.
 * **Standard library only.** No ``httpx``, no ``click``. Partly so the frozen binary is a few
   megabytes rather than forty, mostly because a CLI another agent shells out to per message

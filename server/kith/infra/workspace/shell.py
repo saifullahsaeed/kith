@@ -6,38 +6,76 @@ makes "use the tools already installed" true — his ``python3`` is your python3
 
 from __future__ import annotations
 
+import codecs
+import contextlib
 import os
+import re
 import subprocess
+import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
 
 from kith.infra import confinement, permissions
-from kith.kernel import session_context
+from kith.kernel import session_context, tool_output
 
-from .base import _EXEC_TIMEOUT, ExecResult, WorkspaceError, _clip
+from .base import _EXEC_TIMEOUT, ExecResult, StillRunning, WorkspaceError
 from .checkpoints import _checkpoint_before_change
-from .paths import base_dir, root
+from .paths import base_dir, internal, root
+
+#: Whether the caller can take a command that outlives the wait. See `may_keep_running`.
+_keep_running: ContextVar[bool] = ContextVar("kith_shell_may_keep_running", default=False)
 
 
-def run_command(command: str, timeout: int = _EXEC_TIMEOUT) -> ExecResult:
+@contextmanager
+def may_keep_running() -> Iterator[None]:
+    """Inside this, `run_command` leaves a command running at the wait instead of stopping it.
+
+    The `shell` tool's opt-in, and nobody else's. Past the wait it gets an `ExecResult` whose
+    `running` is the live process, and puts that in the background-process registry — which
+    lives in `engine/`, above this layer, so the adopting cannot happen here. Its output also
+    comes back *unclipped*, because the tool decides how much to show and saves the rest.
+
+    `grep`, `list_files` and `fetch_url` go through `run_command` too, and none of them could
+    do anything with a live process except leak it. So the default is unchanged for them: the
+    command is stopped at the deadline and its output clipped.
+
+    A context variable rather than a parameter because the tool's call is `run_command(command)`
+    and is replaced by exactly that signature in tests about what the tool adds to a result.
+    """
+    token = _keep_running.set(True)
+    try:
+        yield
+    finally:
+        _keep_running.reset(token)
+
+
+def run_command(command: str, timeout: int | None = None) -> ExecResult:
     """Run a shell command in the workspace.
 
     A *login* shell, so he inherits the PATH you actually use — homebrew, pyenv, node,
     whatever you have — rather than the stunted environment a GUI app starts with. This is
     the difference between "he can use the tools on this machine" being true and being a
     claim in a docstring.
+
+    ``timeout`` defaults to `_EXEC_TIMEOUT`, read when called rather than when defined.
     """
-    code, combined = _capture(command, timeout)
-    return ExecResult(exit_code=code, output=_clip(combined))
+    wait = _EXEC_TIMEOUT if timeout is None else timeout
+    if _keep_running.get():
+        return _run_to_a_file(command, wait)
+    code, combined = _capture(command, wait)
+    return ExecResult(exit_code=code, output=combined)
 
 
-def _capture(command: str, timeout: int) -> tuple[int, str]:
-    """Run a command and return its exit code and output, *unclipped*.
+def _prepare(command: str) -> tuple[list[str], Path, dict[str, str]]:
+    """Everything between the permission check and running a command: where, and with what.
 
-    Split out from `run_command` because the two callers want the clip in different places.
-    A command's output goes to the model as it is, so it is clipped on the way out. A fetched
-    web page is HTML that gets converted to prose first, and clipping the HTML instead is what
-    broke `fetch_url` for every real page — see there.
+    The permission check is not in here, on purpose: each runner makes it as its own first
+    line, where a reader of that runner — and the test that looks for it — can see the gate.
+    Backgrounding with `nohup … &` is refused here, before anything runs.
     """
-    permissions.require_command(command, root())
     backgrounding = _looks_backgrounded(command)
     if backgrounding:
         raise WorkspaceError(backgrounding)
@@ -52,6 +90,19 @@ def _capture(command: str, timeout: int) -> tuple[int, str]:
             argv = confinement.read_only(argv)
         except confinement.ConfinementError as exc:
             raise WorkspaceError(str(exc)) from None
+    return argv, here, {**os.environ, "KITH_WORKSPACE": str(here), **_NON_INTERACTIVE}
+
+
+def _capture(command: str, timeout: int) -> tuple[int, str]:
+    """Run a command and return its exit code and output, *unclipped*.
+
+    Split out from `run_command` because the two callers want the clip in different places.
+    A command's output goes to the model as it is, so it is clipped on the way out. A fetched
+    web page is HTML that gets converted to prose first, and clipping the HTML instead is what
+    broke `fetch_url` for every real page — see there.
+    """
+    permissions.require_command(command, root())
+    argv, here, env = _prepare(command)
     try:
         proc = subprocess.run(
             argv,
@@ -66,19 +117,139 @@ def _capture(command: str, timeout: int) -> tuple[int, str]:
             # because it makes the behaviour a property of *this call* rather than of how
             # somebody happened to launch the app.
             stdin=subprocess.DEVNULL,
-            env={**os.environ, "KITH_WORKSPACE": str(here), **_NON_INTERACTIVE},
+            env=env,
         )
     except FileNotFoundError:
         raise WorkspaceError("No bash on this machine — can't run commands.") from None
     except subprocess.TimeoutExpired:
         raise WorkspaceError(
             f"That took longer than {timeout}s and was stopped. If it was meant to keep "
-            "running — a server, a watcher — start it with `start_process` instead, which "
-            "returns straight away and lets you read its output with `check_process`. If it "
+            "running — a server, a watcher — run it with `background` and a `name` instead, which "
+            "returns straight away; `shell` with just the `name` reads its output. If it "
             "was meant to finish, it is stuck: something is waiting for an answer, or it is "
             "genuinely slower than that."
         ) from None
     return proc.returncode, proc.stdout.decode(errors="replace") + proc.stderr.decode(errors="replace")
+
+
+def _run_to_a_file(command: str, wait: int) -> ExecResult:
+    """Run a command the way the `shell` tool needs: so that it can outlive the wait.
+
+    Two things differ from `_capture`, and both have to be decided before the process starts
+    because neither can be changed after:
+
+    * **Output goes to a file, not a pipe.** A pipe dies with the call that reads it, so a
+      command still running at the wait had to be killed to return anything at all. A file
+      keeps everything it has printed and everything it will print, and the background
+      registry reads it from where this left off.
+    * **Its own process group.** Stopping a background process signals its whole group, so
+      that `npm run dev` does not leave node holding a port. In the server's group, that
+      signal would stop the server.
+
+    stdout and stderr share the file, interleaved as they were written — what a terminal shows,
+    rather than all of stdout and then all of stderr.
+    """
+    permissions.require_command(command, root())
+    argv, here, env = _prepare(command)
+    log = _new_log()
+    started = time.time()
+    try:
+        with log.open("wb") as handle:
+            process = subprocess.Popen(
+                argv,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,  # see `_capture`
+                cwd=str(here),
+                env=env,
+                start_new_session=True,
+            )
+    except FileNotFoundError:
+        log.unlink(missing_ok=True)
+        raise WorkspaceError("No bash on this machine — can't run commands.") from None
+    except (OSError, ValueError) as exc:
+        log.unlink(missing_ok=True)
+        raise WorkspaceError(f"Couldn't start that command: {exc}") from None
+    try:
+        code = _wait_showing(process, log, wait)
+    except subprocess.TimeoutExpired:
+        data = _read_bytes(log)
+        return ExecResult(
+            exit_code=None,
+            output=data.decode(errors="replace"),
+            running=StillRunning(process=process, log=log, started=started, cwd=str(here), read_to=len(data)),
+        )
+    output = _read_bytes(log).decode(errors="replace")
+    log.unlink(missing_ok=True)
+    return ExecResult(exit_code=code, output=output)
+
+
+#: How often a running command's new output is sent to whoever is watching. Fast enough that a
+#: build reads as live, slow enough that a chatty one is a handful of events a second, not a flood.
+_SHOW_EVERY = 0.4
+#: The most one command sends live. Past it the row has long since stopped being readable as a
+#: stream, and the turn's replay backlog — which a window rejoining after a drop reads from the
+#: start — should not grow by megabytes for a view of the last few lines.
+_SHOW_AT_MOST = 256_000
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
+
+
+def _wait_showing(process: subprocess.Popen, log: Path, wait: int) -> int:
+    """`process.wait(timeout=wait)`, sending what it prints as it prints it.
+
+    Read from the log the command is already writing to, so nothing about how it runs changes:
+    the same file, the same group, the same hand-over at the deadline. With nobody watching it
+    is exactly the wait it was.
+    """
+    if not tool_output.active():
+        return process.wait(timeout=wait)
+    deadline = time.monotonic() + wait
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    sent = 0
+    while True:
+        try:
+            return process.wait(timeout=max(0.0, min(_SHOW_EVERY, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            sent = _show_new(log, sent, decoder)
+            if time.monotonic() >= deadline:
+                raise
+
+
+def _show_new(log: Path, sent: int, decoder) -> int:
+    """Send what the log gained since `sent`, without the terminal's colour codes. Returns the
+    new offset. A multi-byte character split across two reads is held until it is whole."""
+    if sent >= _SHOW_AT_MOST:
+        return sent
+    try:
+        with log.open("rb") as handle:
+            handle.seek(sent)
+            fresh = handle.read(_SHOW_AT_MOST - sent)
+    except OSError:
+        return sent
+    if fresh:
+        tool_output.emit(_ANSI.sub("", decoder.decode(fresh)))
+    return sent + len(fresh)
+
+
+def _new_log() -> Path:
+    """A fresh file for one command's output, beside the background processes' logs.
+
+    There because that is where it has to be if the command is handed over: a log must outlive
+    the turn, and the turn's own scratch area is cleared when the chat's next turn starts. A
+    command that finishes in time has its log deleted as soon as it has been read.
+    """
+    folder = internal() / "processes"
+    folder.mkdir(parents=True, exist_ok=True)
+    chat = session_context.current()
+    handle, name = tempfile.mkstemp(prefix=f"{chat}-shell-" if chat else "shell-", suffix=".log", dir=folder)
+    os.close(handle)
+    return Path(name)
+
+
+def _read_bytes(log: Path) -> bytes:
+    with contextlib.suppress(OSError):
+        return log.read_bytes()
+    return b""
 
 
 #: Told to every command, so nothing stops to ask a question nobody is there to answer.
@@ -121,7 +292,7 @@ def _looks_backgrounded(command: str) -> str:
         return ""
     return (
         "That starts something in the background, and `shell` cannot watch it — you would "
-        "get a pid and nothing else. Use `start_process` with a name instead: it returns "
-        "straight away, `check_process` reads what it has printed since you last looked, and "
-        "`stop_process` stops it and everything it started."
+        "get a pid and nothing else. Run it with `background` and a `name` instead: it returns "
+        "straight away, `shell` with just the `name` reads what it has printed since you last "
+        "looked, and `name` with `stop` ends it and everything it started."
     )

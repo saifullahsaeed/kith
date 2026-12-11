@@ -1,5 +1,5 @@
 /**
- * The board: where a task's designs sit next to each other.
+ * The board: where a conversation's designs sit next to each other.
  *
  * The editor answers "is this screen right". A board answers the question you actually ask of
  * design work, which is "is this one better than that one" — four structures against three data
@@ -8,24 +8,24 @@
  *
  * ── Why a board is not a thing he creates ───────────────────────────────────────────────────
  *
- * Its frames are the task's HTML deliverables, discovered. There is no board tool, no manifest he
- * has to author, and no order he has to get right: he attaches a design the way he already
- * attaches a file, and it appears on the board. That is the same bet `detect.ts` makes and the
+ * Its frames are the HTML files he puts in front of you with `show_canvas` — a list of paths, and
+ * nothing else to author: no manifest and no order to get right. (They used to be a task's HTML
+ * deliverables; tasks went with the project board, and a board from then is keyed `task-<id>` and
+ * still opens from that conversation's history.) That is the same bet `detect.ts` makes and the
  * same one the ```html canvas won on — a surface that requires wanting a new shape does not get
  * used.
- *
- * It also means every task that already has designs on it has a board today, including work done
- * before any of this existed.
  *
  * ── What is stored, and what is not ─────────────────────────────────────────────────────────
  *
  * Only what cannot be derived: where you dragged something, and what you wrote on it. Everything
- * else — which frames exist, what they contain, their order — comes from the deliverables. So the
+ * else — which frames exist, what they contain, their order — comes from the designs shown. One
+ * board's file is shared by every showing of it, each with its own set of designs, so a write
+ * keeps the positions of designs not on screen. So the
  * stored file is small, it is never the source of truth about the design itself, and losing it
  * costs you an arrangement rather than any work.
  */
 
-/** Where one design sits on the board. Keyed by the deliverable's path. */
+/** Where one design sits on the board. Keyed by the design's path. */
 export interface BoardFrame {
   x: number;
   y: number;
@@ -94,9 +94,23 @@ export const ZOOM_RANGE = [0.08, 8] as const;
 
 export const EMPTY: Board = { frames: {}, notes: [] };
 
-/** Where the board for one task is kept. */
-export function boardPath(taskId: number): string {
-  return `boards/task-${taskId}.board.json`;
+/**
+ * Where one board's arrangement is kept: `boards/<board>.board.json`.
+ *
+ * `board` is `"chat-<id>"` or `"task-<id>"`, so `"task-12"` is `boards/task-12.board.json` — the
+ * path a task's board always had, and an arrangement made before the board was rekeyed still
+ * loads. The name is used exactly as given — the server writes the same path — except one that
+ * could leave the folder: the key comes from the server, and `../` in it would put the file
+ * somewhere else.
+ */
+export function boardPath(board: string): string {
+  const name = board && !/[\\/]|\.\./.test(board) ? board : "board";
+  return `boards/${name}.board.json`;
+}
+
+/** The board key a task's designs lived under, before conversations had boards of their own. */
+export function taskBoard(taskId: number | string): string {
+  return `task-${taskId}`;
 }
 
 /**
@@ -169,7 +183,7 @@ export function writeBoard(board: Board): string {
  *
  * A design attached a minute ago has no stored position, and the answer must not be "it is at
  * 0,0 underneath the first one". New frames are laid out in a grid after the ones that have
- * been placed, in the order the deliverables came, so attaching a design puts it somewhere
+ * been placed, in the order the designs came, so showing a design puts it somewhere
  * visible without anyone arranging anything.
  */
 export function layout(

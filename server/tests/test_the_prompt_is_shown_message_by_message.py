@@ -206,6 +206,31 @@ class TestReadingOneMessageWhole:
         assert body["role"] == "tool"
         assert len(body["text"]) > len(wanted["preview"])
 
+    def test_a_tool_result_reads_as_the_model_got_it(self, app_context):
+        """The screen's promise is the literal text the provider receives, and since 2026-12-04
+        that is text, not the JSON envelope the turn keeps — see `llm.tool_text`."""
+        conversation_id = f"message-by-message-{next(_next)}"
+        conversations.record_event(conversation_id, "message", {"role": "user", "content": "read it"})
+        conversations.record_event(
+            conversation_id, "tool_call", {"id": "c-text", "name": "read_file", "arguments": {"path": "a.ts"}}
+        )
+        conversations.record_event(
+            conversation_id,
+            "tool_result",
+            {
+                "id": "c-text",
+                "name": "read_file",
+                "result": {"ok": True, "result": '  1\tconst a = "x";\n  2\t}'},
+            },
+        )
+        listed = chat.context_detail(conversation_id).get_json()["sent"]["messages"]
+        wanted = next(m for m in listed if m["role"] == "tool")
+
+        body = chat.context_message(conversation_id, wanted["index"]).get_json()
+
+        assert body["text"] == '  1\tconst a = "x";\n  2\t}'
+        assert wanted["preview"].startswith("1 const a")
+
     def test_an_index_past_the_end_is_empty_rather_than_an_error(self, app_context):
         body = chat.context_message(_conversation(), 9_999).get_json()
 

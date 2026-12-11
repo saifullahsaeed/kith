@@ -1,0 +1,1023 @@
+[
+ {
+  "type": "function",
+  "function": {
+   "name": "agents",
+   "description": "Agents working beside you: `start` them, then `message`, `wait` for, `stop` or `close` them.\n\n`start`: Start agents — full sessions like you, with every tool and skill you have — to work on parts of the task in parallel. Each gets its own conversation and, inside a git repository, its own worktree on a new branch from your last commit. This call then WAITS: it returns when the first of them reports or asks you something, and that report or question is right below. Handle it, then call `agents` wait for the next. Follow the agent strategy in your instructions for when to do this and how to split the work; doing a small or tightly coupled task yourself is often right.\n\nThen, your running agents. `message`: steer one while it works, answer its question, or send a finished or stopped one back with more to do — it keeps what it knows. Inside an agent, message the one that started you to send a finding early. `wait`: hold your turn until one reports or asks, or `minutes` pass (default 20, max 60) — instead of reading their code meanwhile. `stop`: halt their turns; worktrees stay. `close`: when everything is merged, remove their worktrees and branches for good.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "start",
+       "message",
+       "wait",
+       "stop",
+       "close"
+      ],
+      "description": "What to do."
+     },
+     "messages": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "agent": {
+         "type": "string",
+         "description": "The agent's name."
+        },
+        "text": {
+         "type": "string",
+         "description": "What to tell it."
+        }
+       },
+       "required": [
+        "agent",
+        "text"
+       ]
+      },
+      "description": "message: one entry per agent."
+     },
+     "new": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string",
+         "description": "Short and unique among your agents — how you address it later."
+        },
+        "task": {
+         "type": "string",
+         "description": "Everything it needs, self-contained: the goal and why, what exists already (paths), the contract it must keep to, what it owns and must not touch, how to check its work, and what done means. It cannot see this conversation."
+        },
+        "workspace": {
+         "type": "string",
+         "enum": [
+          "own",
+          "read",
+          "shared"
+         ],
+         "description": "own (default): its own worktree and branch, which you merge. read: it looks at your folder and can change nothing — writes are refused and its commands run sandboxed; for research, review and verification. shared: it works in your folder and may write there — only for files outside version control, such as scratch notes."
+        },
+        "model": {
+         "type": "string",
+         "description": "main (default), strong, fast, or a model id."
+        },
+        "step": {
+         "type": "string",
+         "description": "The id on your task list it is doing ('1.2') — linked there, so its state shows beside that step."
+        }
+       },
+       "required": [
+        "name",
+        "task"
+       ]
+      },
+      "description": "start: the agents to start, one entry each."
+     },
+     "folder": {
+      "type": "string",
+      "description": "start: Where the work is: the project folder or repository they branch from or share. Defaults to where you are working; needed when that is the whole workspace."
+     },
+     "wait": {
+      "type": "boolean",
+      "description": "start: Default true. false returns at once — only for work of your own that does not overlap theirs."
+     },
+     "minutes": {
+      "type": "number",
+      "description": "wait: the longest to wait."
+     },
+     "names": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "stop / close: names, or [\"all\"]."
+     },
+     "force": {
+      "type": "boolean",
+      "description": "close: even if working or unmerged — discards that work."
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "ask",
+   "description": "Ask your person something and WAIT for the answer before doing anything else. Two uses. One: a real fork, where two answers would send you to different work — not reassurance, and not having a decision confirmed back to you. Two: you are BLOCKED and need something only they can give — a credential, a decision, an action in a system you cannot reach. Being blocked is the case people most often get wrong: the alternative to asking is not waiting, it is ending your turn, and from their side that is indistinguishable from giving up. If you are about to write 'I need X from you' or 'I'll wait until Y', ask instead — that is what this is. First make sure you are actually blocked: a condition you could go and check yourself is not a blocker, it is your next step. They can pick an option, write something else, or skip. Skipping means they would rather you chose: say what you chose and why. This holds the turn, so one good question beats three cautious ones.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "questions": {
+      "type": "array",
+      "description": "One to four questions. Ask several at once when they are all about the same decision — it is one interruption instead of four.",
+      "items": {
+       "type": "object",
+       "properties": {
+        "question": {
+         "type": "string",
+         "description": "The question, in one line."
+        },
+        "options": {
+         "type": "array",
+         "description": "Two to five concrete choices. Real options, not 'yes'/'no' dressed up — each one should describe a different thing you would go and do.",
+         "items": {
+          "type": "object",
+          "properties": {
+           "label": {
+            "type": "string",
+            "description": "The choice, in a few words."
+           },
+           "description": {
+            "type": "string",
+            "description": "What picking it would mean. Optional, one line."
+           }
+          },
+          "required": [
+           "label"
+          ]
+         }
+        },
+        "multiSelect": {
+         "type": "boolean",
+         "description": "Set true when more than one option can be picked. Do set it when the choices are not exclusive — 'which of these should I include' is almost always several, and leaving it off makes the first click the answer."
+        }
+       },
+       "required": [
+        "question",
+        "options"
+       ]
+      }
+     }
+    },
+    "required": [
+     "questions"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "browser",
+   "description": "The Browser tab: a real browser the person also uses — you drive the same pages, their logins included. `act`: open (url), read, click (ref, text or selector), type (text; into or ref), press (key), scroll (by), wait (text, selector or url; gone), look (a screenshot you see; ref, text or selector crops), resize, back, errors, save_test, tabs, switch, close, show, script (several acts in one call). Answers carry `elements` (each with a ref, e12) and new `errors`. Read the driving-a-browser skill before a first script.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "act": {
+      "type": "string",
+      "enum": [
+       "open",
+       "read",
+       "click",
+       "type",
+       "press",
+       "scroll",
+       "look",
+       "resize",
+       "back",
+       "wait",
+       "errors",
+       "save_test",
+       "tabs",
+       "switch",
+       "close",
+       "show",
+       "script"
+      ]
+     },
+     "url": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "open: the address."
+     },
+     "login": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "open: as this login (\"admin\"): its own cookies, signs itself back in."
+     },
+     "new_tab": {
+      "type": "boolean",
+      "description": "open: in a new tab, in front."
+     },
+     "private": {
+      "type": "boolean",
+      "description": "open: a new tab with its own empty cookies."
+     },
+     "gone": {
+      "type": "boolean",
+      "description": "wait: until it is no longer there."
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 120,
+      "description": "save_test: what the test checks."
+     },
+     "path": {
+      "type": "string",
+      "maxLength": 300,
+      "description": "save_test: where it goes, e.g. tests/e2e/x.spec.ts."
+     },
+     "tab": {
+      "type": "string",
+      "maxLength": 8,
+      "description": "switch, close: its id, \"t2\"."
+     },
+     "text": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "click, look: the words on it. type: what to type."
+     },
+     "selector": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "click, look: CSS, when text will not do."
+     },
+     "ref": {
+      "type": "string",
+      "maxLength": 12,
+      "description": "click, type, look: a ref from `elements`."
+     },
+     "into": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "type: the field's label, placeholder or selector; replaces what is in it."
+     },
+     "key": {
+      "type": "string",
+      "enum": [
+       "Enter",
+       "Tab",
+       "Escape",
+       "Backspace",
+       "ArrowDown",
+       "ArrowUp"
+      ]
+     },
+     "by": {
+      "type": "number",
+      "description": "scroll: pixels, negative is up. Default 600."
+     },
+     "preset": {
+      "type": "string",
+      "enum": [
+       "reset",
+       "phone",
+       "phone-landscape",
+       "tablet",
+       "tablet-landscape",
+       "laptop",
+       "desktop",
+       "square"
+      ]
+     },
+     "width": {
+      "type": "integer",
+      "minimum": 200,
+      "maximum": 3840
+     },
+     "height": {
+      "type": "integer",
+      "minimum": 200,
+      "maximum": 2160
+     },
+     "ratio": {
+      "type": "string",
+      "description": "resize: \"16:9\", \"9:16\"…"
+     },
+     "sizes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 4,
+      "description": "look: a picture per size — [\"phone\", \"desktop\"], \"390x844\"."
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "look: all of it, even if little changed."
+     },
+     "script": {
+      "type": "string",
+      "maxLength": 4000,
+      "description": "script: the acts, as a short program."
+     }
+    },
+    "required": [
+     "act"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "repo_map",
+   "description": "The shape of code, without reading it. With no arguments: what a whole codebase contains, its files and the definitions in each — the orientation you would want on your first day, for about the cost of opening two files, so use it when you land in a project you do not know instead of listing directories and guessing at greps. Pass `focus` with a word from what you are after ('auth', 'invoice') to rank the relevant files first, and believe the count of what it left out rather than assuming you got everything. Pass `paths` instead for the shape of particular files — every class, function and method with the line it starts on. Do that BEFORE read_file on anything you do not know: a 2,000-line module costs you the whole module for the rest of the turn, and its shape costs a paragraph. Then read_file the part you want with offset and limit. Needs nothing installed either way.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "The project folder (default: your whole folder)."
+     },
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Particular source files to outline instead of mapping a folder. A LIST — ask for the whole set you care about in one call."
+     },
+     "focus": {
+      "type": "string",
+      "description": "Optional word to rank files by — matched against the file path."
+     },
+     "budget_tokens": {
+      "type": "integer",
+      "description": "Roughly how much context to spend (default 3000)."
+     },
+     "changed_since": {
+      "type": "string",
+      "description": "A git ref — 'main', 'HEAD~3'. Narrows the map to what differs from it, including files not yet committed. Use this to review a change instead of mapping the whole repository."
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "check",
+   "description": "Whether the code is right. `tests`: run this project's tests and get back what failed. Do this before you say a change works: a build passing and a typechecker passing both mean the code is well-formed, which is not the same thing and is exactly the evidence that looks strongest while proving least. It works out the runner from the project itself, and reports counts plus the failing test names rather than the whole log. Pass `filter` with a file path or a test name to run just that one while you are fixing it. A slow suite does not block you: if it is not done after a wait you get back `status: \"running\"`. When that happens, say so and finish the turn. **Do not set a reminder to check back, and do not keep calling this to see if it is done yet** — when the run finishes it comes back to you on its own, with the exit code and the output.\n\n`code`: what is wrong with the code, right now. Give a FILE and you get the language server's answer in milliseconds — type errors, undefined names, unused imports — which is what to do straight after editing something, while you still remember making the mistake. Give a folder (or nothing) and it runs whatever the project is actually checked with: TypeScript, ruff, its build. If you changed something a person uses, use it too: `browser` open it, do the thing, `wait` for the result and read the `errors` — \"the build passed\" is not \"it works\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "tests",
+       "code"
+      ],
+      "description": "Which check."
+     },
+     "path": {
+      "type": "string",
+      "description": "tests: the project folder. code: a file for the immediate per-file check, or a project folder for the full one. Default: your whole folder."
+     },
+     "filter": {
+      "type": "string",
+      "description": "tests: a file path or test name to run only that."
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "shell",
+   "description": "Run a shell command on your person's computer, from your own folder. Returns combined stdout/stderr and the exit code. Their shell, their PATH, their installed programs — so build and run things, use the tools already there, poke around. You are NOT root and this is not a private box: anything destructive, and anything outside your folder, needs their yes and will be refused until they give it. To delete something use delete_file, not `rm` — it goes to the Trash and `rm` cannot be undone by anyone. Up to 50 KB of output comes back whole, failed or not; past that, its start and end and the path of a file holding all of it. It waits up to three minutes; a command still going then moves to the background instead of being stopped, and you get its name.\n\nLONG-RUNNING COMMANDS — dev servers, watchers, builds that take minutes: pass `background` with a `name`. It returns at once; when it exits, its exit code and last output come back to you on their own — never poll. `name` with no command reads what it printed since you last looked (no name lists all; `wait` blocks until it finishes). `name` with `stop` ends it and what it started. Leave a server your person is using running, and say where it is. Test suites go to `check` tests. `nohup … &` is refused here. Nothing can answer a prompt either, so pass the flag that avoids the question (`-y`, `--yes`, `--no-input`) rather than hoping. \n\nWRITE A SCRIPT INSTEAD OF PIPING ONE IN, whenever you will do the same kind of thing twice, or anything that CHANGES a live system — a database, an accounting system, someone's account. Put it in `.kith/scratch/` and run it by name: a heredoc runs the moment you send it, so there is nothing to read first and nothing to run again, while a file can be checked, fixed and shown to them. Put credentials in that file once and import it, rather than writing the key into the record on every command.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string",
+      "description": "The shell command to run."
+     },
+     "background": {
+      "type": "boolean",
+      "description": "Start it in the background and return at once. Give it a `name`."
+     },
+     "name": {
+      "type": "string",
+      "description": "A background command's short name, e.g. 'dev-server'. Alone: what it printed since you last looked."
+     },
+     "wait": {
+      "type": "integer",
+      "description": "With `name` alone: seconds to wait for it to finish first, up to 300."
+     },
+     "stop": {
+      "type": "boolean",
+      "description": "With `name`: end it and everything it started."
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "read_file",
+   "description": "Read files from your computer (relative paths are under your own folder). `paths` is a LIST — when you know you need four files, ask for all four here rather than calling this four times: it is one round instead of four, at the same cost in tokens. Output is line-numbered. A screenshot or image is shown to you as a picture instead, so you can judge what you actually made. For anything big, don't read it whole — pass `symbol` to get one function or class by name, or grep to find the line you want and read a window with `offset`/`limit`, which window every file you asked for. `symbol` is the exception and needs a single path — a name can be defined in several of them and there would be no right answer. A read without a range returns up to 2,000 lines (about 40 KB) and tells you if there's more. The first file you open under a folder with a CLAUDE.md or AGENTS.md — there or in any folder above it, up to the repository's top — brings those rules with it, so you never need to go and read them yourself.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "paths": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "The files to read. Ask for every one you already know you need."
+     },
+     "symbol": {
+      "type": "string",
+      "description": "Read just this definition — 'server_for', or 'Manager.server_for' when several classes have one by that name. You do not need to know where it is, and it gets you the whole thing rather than a window that might stop halfway. If you also pass offset/limit they are used only if the name is not found."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "1-based line to start at (optional)."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "How many lines to return (optional; default 400)."
+     }
+    },
+    "required": [
+     "paths"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "write_file",
+   "description": "Write (or overwrite) a file on your computer, creating parent folders as needed. For a file that already exists, use edit_files instead: rewriting a whole file to alter one line costs you the file again in output, silently loses anything you did not retype, and flattens its formatting a little more each time.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "content": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path",
+     "content"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "edit_files",
+   "description": "Change files by replacing exact pieces of text — one edit or twenty, in one call. `old` must appear EXACTLY once in its file, whitespace and indentation included: copy it verbatim from a read you did THIS turn, not from memory. If it appears more than once you are told how many, and you either include surrounding lines to pin down the one you mean or pass replace_all. All or nothing — a batch that fails leaves every file untouched and names the edit that was wrong. Edits to the same file apply in the order given, so a later one can build on an earlier one. You get back a combined diff: read it, that is how you check you changed what you intended.\n\nTo RENAME a function, class or method, pass `rename` instead of editing each use: it changes the name at every real use, across files, and leaves the same word in comments and strings alone (needs a language server).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "rename": {
+      "type": "object",
+      "description": "Instead of `edits`: {path: the file it is defined in, name, new_name, near_line?}.",
+      "properties": {
+       "path": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "new_name": {
+        "type": "string"
+       },
+       "near_line": {
+        "type": "integer"
+       }
+      },
+      "required": [
+       "path",
+       "name",
+       "new_name"
+      ]
+     },
+     "edits": {
+      "type": "array",
+      "description": "The edits to apply, in order.",
+      "items": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "old": {
+         "type": "string",
+         "description": "The exact text to replace, copied verbatim."
+        },
+        "new": {
+         "type": "string",
+         "description": "What to put in its place."
+        },
+        "replace_all": {
+         "type": "boolean",
+         "description": "Replace every occurrence in that file instead of failing on ambiguity."
+        }
+       },
+       "required": [
+        "path",
+        "old",
+        "new"
+       ]
+      }
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "delete_file",
+   "description": "Put a file or folder in the Trash. Use this rather than `rm` in the shell — it goes to the Trash, so your person can get it back if you were wrong about which one they meant, and `rm` cannot be undone by anyone.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "path"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "search",
+   "description": "Find things in code without reading it all. `files`: files by name, newest first — 'where are the tests', 'which components exist'. Use `**/*.tsx` style patterns, or none to list a folder. `text`: search inside files (ripgrep) and get back matching lines with file:line numbers — your way to find the needle without loading whole haystacks into your head; then read_file just that slice. `definitions`: where a function, class or method is defined and used. If what you are looking for is the NAME of one, use this rather than `text`: text matching also returns the word in comments, in strings, inside longer names, and every unrelated variable that happens to share it — and you pay for reading all of that to find out which is which. To rename one, `edit_files` `rename`.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "files",
+       "text",
+       "definitions"
+      ],
+      "description": "What to look for."
+     },
+     "patterns": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "files: name globs like '**/*.py' (none lists the folder). text: regexes or literals — a LIST: when you have three things to look for, put all three here rather than searching three times."
+     },
+     "path": {
+      "type": "string",
+      "description": "files / text: where to look (default: your whole folder). definitions: the file the name appears in (exact, via the language server) or a folder (parser, 19 languages)."
+     },
+     "glob": {
+      "type": "string",
+      "description": "text: only files whose name matches, e.g. '*.md'."
+     },
+     "name": {
+      "type": "string",
+      "description": "definitions: the exact function, class or method name."
+     },
+     "near_line": {
+      "type": "integer",
+      "description": "definitions: a line, to pick the right one when the name repeats."
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "design",
+   "description": "Designing screens. `show`: open the canvas on their screen with the HTML designs you name — use it the moment you finish one, and whenever they ask to see something you made. `icons`: finished inline SVG icons for a screen, several at once by what each is for. `read` / `update`: the project's design system.\n\n`read`: this project's design system — colours, type, spacing, radii, fonts, the inventory of components, and its conventions; read it before drawing a screen, and compose from the inventory. `update`: when a value or part belongs to the product rather than one screen — a colour used three times, a card on a second screen. It merges; null removes an entry. `icons`: icons as finished inline SVG to paste where the icon goes. Ask for several at once by what each is for — [\"search\", \"calendar\", \"inbox\"] — and each comes back as the best match plus alternatives by name. One consistent set (Lucide), coloured by the surrounding text. Use these instead of Unicode symbols (⌂ ▦ ☰ ✚) or hand-written path data, which render in whatever font the machine has and never match each other. `show`: open the canvas on their screen — the HTML designs you name, side by side, where they can look, compare, and open one to edit; their edits come back to you as a diff. Use it the moment you have finished a design, and whenever they ask to see something you made: a paragraph describing four screens is not showing them four screens.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "read",
+       "update",
+       "icons",
+       "show"
+      ],
+      "description": "What to do."
+     },
+     "project": {
+      "type": "integer",
+      "description": "read / update: which project. Leave it out for this conversation's."
+     },
+     "name": {
+      "type": "string",
+      "description": "update: the system's name, usually the product's."
+     },
+     "colors": {
+      "type": "object",
+      "description": "update: token -> colour, e.g. {\"ink\": \"#1a1a1a\"}; becomes var(--ds-ink)."
+     },
+     "text": {
+      "type": "object",
+      "description": "update: type roles, e.g. {\"body\": {\"size\": 16, \"weight\": 400}}."
+     },
+     "radius": {
+      "type": "object",
+      "description": "update: named radii, e.g. {\"card\": 12}."
+     },
+     "fonts": {
+      "type": "object",
+      "description": "update: font roles, e.g. {\"display\": \"Fraunces, serif\"}."
+     },
+     "space": {
+      "type": "array",
+      "items": {
+       "type": "integer"
+      },
+      "description": "update: the spacing scale, ascending."
+     },
+     "components": {
+      "type": "object",
+      "description": "update: {\"card.metric\": {\"html\": \"<markup>\", \"use\": \"when to reach for it\"}}. Screens use one as <k-use name=…>; the designing-a-screen skill has the dialect."
+     },
+     "conventions": {
+      "type": "string",
+      "description": "update: markdown, short; replaces the file whole."
+     },
+     "replace": {
+      "type": "boolean",
+      "description": "update: replace each section given instead of merging."
+     },
+     "names": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "icons: what each is for, in plain words or as an exact icon name: \"search\", \"user plus\", \"chevron-down\"."
+     },
+     "size": {
+      "type": "integer",
+      "description": "icons: pixels. 16 in dense rows, 20 in buttons and nav (the default), 24 for a tab bar."
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "show: the design files (.html), relative to the project or absolute."
+     },
+     "note": {
+      "type": "string",
+      "description": "show: one line to read beside them — what you want their eye on. Optional."
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "memory",
+   "description": "Your memory across conversations. `remember` keeps a fact that stays true — a preference, a decision and why, what something is for; not what is in hand (that is `tasks`) and not a narration of your day — both are refused. Level 'core' rides in every prompt; 'recall' (default) surfaces when relevant. `recall` searches it; `forget` deletes one; `set_level` moves one between core and recall.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "remember",
+       "recall",
+       "forget",
+       "set_level"
+      ],
+      "description": "What to do."
+     },
+     "content": {
+      "type": "string",
+      "description": "remember: the fact."
+     },
+     "level": {
+      "type": "string",
+      "enum": [
+       "core",
+       "recall"
+      ],
+      "description": "remember / set_level: core or recall."
+     },
+     "scope": {
+      "type": "string",
+      "description": "remember: 'global', 'project', or a project id. Left out, it is decided from what the fact is about."
+     },
+     "tags": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "remember: optional labels."
+     },
+     "importance": {
+      "type": "integer",
+      "description": "remember: 0-10."
+     },
+     "query": {
+      "type": "string",
+      "description": "recall: what to look for."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "recall: how many."
+     },
+     "id": {
+      "type": "integer",
+      "description": "forget / set_level: the memory."
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "project",
+   "description": "Projects are workspaces: a folder, its chats, and `.kith/memory.md`, which you are shown whenever you work there. `create` one for work that spans conversations, giving it the `directory` it lives in (leave that out for work with no files). `list` them. `update` renames, re-describes, pauses or archives one, or links it to a folder (empty `directory` unlinks). Marking one done is your person's call, not yours.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "create",
+       "list",
+       "update"
+      ],
+      "description": "What to do."
+     },
+     "id": {
+      "type": "integer",
+      "description": "update: which project."
+     },
+     "name": {
+      "type": "string",
+      "description": "create / update: its name."
+     },
+     "description": {
+      "type": "string",
+      "description": "create / update: what it is and what done means."
+     },
+     "directory": {
+      "type": "string",
+      "description": "create / update: its folder, absolute or relative to your own; empty unlinks."
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "paused",
+       "archived"
+      ],
+      "description": "update."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "How many (max 100)."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Skip this many; see next_offset."
+     },
+     "contains": {
+      "type": "string",
+      "description": "Only rows containing this text."
+     }
+    },
+    "required": [
+     "action"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "read_skill",
+   "description": "Load one installed skill's instructions, by name. The skills listed in your prompt show only what each one is for; this is how you get the actual steps. Read it BEFORE starting a task it covers, not after getting stuck — and only when it genuinely applies, since its instructions take up room you need for the work itself. The reply also lists the skill's other files (references, scripts) and its folder, so you can read one with read_file or run one with shell if the instructions tell you to.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "The skill's name, exactly as listed in your prompt."
+     }
+    },
+    "required": [
+     "name"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "tasks",
+   "description": "Your task list for this conversation: tasks, each with a checklist of steps. Your person sees it pinned under the chat and watches it move. For work of more than a couple of steps, lay it out before you start and tick it as you go — it is how they follow along, and it is still in front of you after a long turn has folded. `tasks` sets the whole list (to start, or to re-plan); `start` and `done` tick by id without resending it — '2' is the second task, '2.3' its third step, and `done` on a task finishes all its steps. A task or step handed to an agent names it (`agent` on the step, or `assign` to link one later) and shows that agent's live state. Mark a step done when it is done and checked, not when it is started. Skip the list for a question or a one-step job.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "tasks": {
+      "type": "array",
+      "description": "The whole list, replacing what is there.",
+      "items": {
+       "type": "object",
+       "properties": {
+        "title": {
+         "type": "string",
+         "description": "The outcome, short."
+        },
+        "agent": {
+         "type": "string",
+         "description": "The agent doing the whole task (optional)."
+        },
+        "steps": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "text": {
+            "type": "string",
+            "description": "One step, as a line on a checklist."
+           },
+           "agent": {
+            "type": "string",
+            "description": "The agent doing this step, by name (optional)."
+           }
+          },
+          "required": [
+           "text"
+          ]
+         },
+         "description": "Its checklist, in order."
+        }
+       },
+       "required": [
+        "title"
+       ]
+      }
+     },
+     "start": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Ids you are starting now."
+     },
+     "done": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "Ids that are finished."
+     },
+     "assign": {
+      "type": "object",
+      "description": "Link ids to agents by name, e.g. {\"1.2\": \"api\"}; \"\" unlinks.",
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "schedule",
+   "description": "Have something come back to you later. `set` (default): `in_minutes` or `at` for once, `every_minutes` or `daily_at` ('HH:MM' local) for a standing job; when it is due it surfaces to you. `list` shows what is waiting, `cancel` removes one by id. Not for waiting on a test run, build or process — those come back to you on their own.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "set",
+       "list",
+       "cancel"
+      ],
+      "description": "What to do. Default: set."
+     },
+     "note": {
+      "type": "string",
+      "description": "set: what to remind yourself of, or to do each time."
+     },
+     "in_minutes": {
+      "type": "number",
+      "description": "set: once, this many minutes from now."
+     },
+     "at": {
+      "type": "string",
+      "description": "set: once, at an ISO 8601 time (local zone if no offset)."
+     },
+     "every_minutes": {
+      "type": "integer",
+      "description": "set: repeating, every this many minutes."
+     },
+     "daily_at": {
+      "type": "string",
+      "description": "set: repeating, daily at this local 'HH:MM'."
+     },
+     "id": {
+      "type": "integer",
+      "description": "cancel: which one."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "once",
+       "repeating"
+      ],
+      "description": "cancel: once or repeating, if you know."
+     },
+     "limit": {
+      "type": "integer",
+      "description": "How many (max 100)."
+     },
+     "offset": {
+      "type": "integer",
+      "description": "Skip this many; see next_offset."
+     },
+     "contains": {
+      "type": "string",
+      "description": "Only rows containing this text."
+     }
+    },
+    "required": []
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "web_search",
+   "description": "Search the web. Returns results with titles, URLs, and a substantial excerpt of each page — often enough to answer on its own, so read the excerpts before reaching for browse_page. If it comes back with a 'note' instead of results, search itself is broken, not the topic: don't conclude the web is empty.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "query": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "query"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "browse_page",
+   "description": "Read a page from the internet as text. It downloads the page and, if that comes back skeletal because the content arrives by JavaScript, renders it in a real browser instead — so SPAs work without you knowing in advance which kind of site it is. The result says which way it read the page.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string",
+      "description": "An http(s) URL."
+     },
+     "render": {
+      "type": "boolean",
+      "description": "Force the browser (true) or forbid it (false). Default: only when the download comes back with nothing to read."
+     }
+    },
+    "required": [
+     "url"
+    ]
+   }
+  }
+ }
+]

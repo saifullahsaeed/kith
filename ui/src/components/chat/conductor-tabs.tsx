@@ -176,7 +176,7 @@ function SubTab({
         onSelect();
       }}
       className={cn(
-        "flex h-6 max-w-[200px] shrink-0 cursor-default items-center gap-1.5 rounded-md text-[12px] transition-colors",
+        "flex h-6 max-w-[200px] shrink-0 cursor-default items-center gap-1.5 rounded-md text-ui-sm transition-colors",
         onClose ? "ps-2 pe-0.5" : "px-2",
         "focus-visible:ring-kith/60 focus-visible:ring-2 focus-visible:outline-none",
         selected

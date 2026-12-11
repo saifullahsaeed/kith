@@ -255,6 +255,31 @@ class TestItOnlyClaimsARepeatItCanProve:
         assert len(items) == 2
         assert sum(item.wasted for item in items) == 0
 
+    def test_a_merged_tool_s_action_decides_whether_a_repeat_is_waste(self):
+        """`symbols` find twice is the same look read twice; `symbols` rename twice is two changes."""
+
+        def call(action: str) -> list[dict]:
+            return [
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "function": {
+                                "name": "symbols",
+                                "arguments": {"action": action, "name": "calcTotal"},
+                            }
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_name": "symbols", "content": "s" * 2_000},
+            ]
+
+        looks = ledger.itemise([*call("find"), *call("find")], chars_per_token=4.0)
+        renames = ledger.itemise([*call("rename"), *call("rename")], chars_per_token=4.0)
+
+        assert sum(item.wasted for item in looks) > 0
+        assert sum(item.wasted for item in renames) == 0
+
     def test_a_subject_that_is_not_text_still_names_the_call(self):
         """`view_task` takes an `id`, and an id arrives as a number. Left as "not a string" it
         fell through to no-subject, so every task he opened grouped together."""

@@ -71,7 +71,7 @@ export function PermissionsTab() {
               >
                 <span
                   className={cn(
-                    "flex items-center gap-1.5 text-[13px] font-semibold",
+                    "flex items-center gap-1.5 text-ui font-semibold",
                     chosen && "text-kith",
                   )}
                 >
@@ -84,7 +84,7 @@ export function PermissionsTab() {
                   />
                   {MODE_LABELS[one].label}
                 </span>
-                <span className="text-muted-foreground mt-1.5 block text-[11.5px] leading-[1.45]">
+                <span className="text-muted-foreground mt-1.5 block text-ui-sm leading-[1.45]">
                   {MODE_LABELS[one].hint}
                 </span>
               </button>
@@ -95,7 +95,7 @@ export function PermissionsTab() {
         {/* Bypass needs the warning beside it, not in the card's own hint where it reads as one
             more feature of the option. The container that made it safe is gone. */}
         {mode === "bypass" ? (
-          <div className="border-destructive/26 bg-destructive/8 mt-2.5 flex gap-2.5 rounded-xl border p-3 text-[11.5px] leading-[1.5]">
+          <div className="border-destructive/26 bg-destructive/8 mt-2.5 flex gap-2.5 rounded-xl border p-3 text-ui-sm leading-[1.5]">
             <ShieldAlert className="text-destructive mt-px size-4 shrink-0" />
             <p>
               <b className="font-semibold">Bypass checks nothing.</b> It was safe when Kith ran
@@ -106,7 +106,7 @@ export function PermissionsTab() {
         ) : null}
 
         {pending.length > 0 ? (
-          <p className="text-muted-foreground mt-2.5 text-[11.5px]">
+          <p className="text-muted-foreground mt-2.5 text-ui-sm">
             {pending.length === 1
               ? "He is waiting on one answer right now."
               : `He is waiting on ${pending.length} answers right now.`}{" "}

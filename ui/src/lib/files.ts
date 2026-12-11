@@ -101,7 +101,7 @@ export function looksLikeHisFile(text: string): boolean {
 }
 
 /** His home inside the sandbox — stripped so the server's own path anchoring applies. */
-function toSandboxPath(text: string): string {
+export function toSandboxPath(text: string): string {
   return text
     .trim()
     .replace(/^\/home\/kith\//, "")
@@ -231,7 +231,7 @@ export function rawFileUrl(path: string, projectId?: number | null): string {
  * Which of his files is being looked at.
  *
  * A store rather than props because the request can come from anywhere — a path in a
- * chat message, a task deliverable, the file browser — and threading a callback from
+ * chat message, a design on the canvas, the file browser — and threading a callback from
  * the workspace down through the markdown renderer would mean every component in
  * between knowing about file viewing.
  */

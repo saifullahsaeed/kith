@@ -52,7 +52,8 @@ def _run(fake, monkeypatch, db: Path, run_tool=None) -> list[dict]:
     return list(
         agent_loop._run_turn(
             [{"role": "user", "content": "write the screens"}],
-            default_config(),
+            # A capped install: this file is about the cap. The default has none since 2026-12-04.
+            replace(default_config(), num_predict=8192),
             "host",
             db,
             host,

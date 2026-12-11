@@ -23,7 +23,6 @@ import {
   Heart,
   ListChecks,
   Network,
-  NotebookPen,
   Puzzle,
   Search,
   Send,
@@ -31,6 +30,8 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+
+import { legacyCall } from "@/lib/tool-legacy";
 
 /**
  * What kind of thing a tool touched, and the icon for it.
@@ -56,7 +57,6 @@ interface WorkKind {
 
 export const GROUP: Record<string, WorkKind> = {
   memory: { icon: Brain, tone: "text-violet-400/80", noun: "memories", one: "memory" },
-  writing: { icon: NotebookPen, tone: "text-kith/80", noun: "notes", one: "note" },
   reading: { icon: BookOpenText, tone: "text-kith/70", noun: "reads", one: "read" },
   tasks: { icon: ListChecks, tone: "text-blue-400/80", noun: "tasks", one: "task" },
   projects: { icon: FolderKanban, tone: "text-blue-400/70", noun: "projects", one: "project" },
@@ -93,15 +93,23 @@ export const GROUP: Record<string, WorkKind> = {
 export const TOOL: Record<string, { verb: string; of?: string; group: keyof typeof GROUP }> = {
   publish: { verb: "exchanged with the remote", of: "direction", group: "files" },
   check_remote: { verb: "checked the remote", group: "files" },
+  // The project board is gone, and with it the shared board this took tasks in from. Kept, like
+  // every retired tool's phrase, so older transcripts still read as English.
   take_in_shared_tasks: { verb: "took in shared tasks", group: "tasks" },
   // memory and notes
   recall: { verb: "searched his memory for", of: "query", group: "memory" },
   remember: { verb: "remembered", of: "content", group: "memory" },
   forget: { verb: "let go of a memory", group: "memory" },
   set_memory_level: { verb: "re-shelved a memory", group: "memory" },
-  journal: { verb: "wrote in his journal", group: "writing" },
-  read_journal: { verb: "re-read his journal", group: "reading" },
+  // Since 2026-12-06 a family like the four above is one tool with an `action`, and a call reads
+  // as the old tool its action names (`tool-legacy.ts`) — so `memory` + `recall` says "searched his
+  // memory for". The merged tools' own phrases below are for an action that table does not know.
+  memory: { verb: "worked with his memory", group: "memory" },
   // tasks and projects
+  // A conversation's own task list — tasks with steps, replaced, started and finished in one call.
+  tasks: { verb: "updated his task list", group: "tasks" },
+  // The project board's tools. The board is gone — a conversation keeps its own list with `tasks`
+  // — and these phrases stay so older transcripts still render.
   add_task: { verb: "set himself", of: "goal", group: "tasks" },
   list_tasks: { verb: "looked over his tasks", group: "tasks" },
   update_task: { verb: "updated a task", group: "tasks" },
@@ -120,6 +128,7 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   create_project: { verb: "started the project", of: "name", group: "projects" },
   list_projects: { verb: "looked over his projects", group: "projects" },
   update_project: { verb: "updated a project", group: "projects" },
+  project: { verb: "worked on his projects", group: "projects" },
   // Milestones are gone. Their phrases stay, like every retired tool's, so older transcripts
   // still read as English.
   add_milestone: { verb: "added the milestone", of: "title", group: "projects" },
@@ -134,15 +143,12 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   schedule: { verb: "set something to come back to him", of: "note", group: "time" },
   list_schedules: { verb: "checked what he had waiting", group: "time" },
   cancel_schedule: { verb: "cleared something he had set", group: "time" },
-  // reaching out
-  reach_out: { verb: "reached out to you", group: "outreach" },
+  // asking you
   // Present tense, alone in this table, and deliberately: every other phrase describes
   // something already done, while this one is still happening — the turn is parked on it
   // until you answer.
   ask: { verb: "is asking you", group: "outreach" },
-  // knowledge and the web
-  search_sources: { verb: "searched your sources for", of: "query", group: "search" },
-  read_source: { verb: "read a source you gave him", group: "reading" },
+  // the web
   web_search: { verb: "searched the web for", of: "query", group: "search" },
   fetch_url: { verb: "read", of: "url", group: "web" },
   browse_page: { verb: "opened", of: "url", group: "web" },
@@ -153,7 +159,11 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   shell: { verb: "ran", of: "command", group: "shell" },
   read_design_system: { verb: "read the design system", group: "files" },
   update_design_system: { verb: "changed the design system", group: "files" },
+  design_system: { verb: "read the design system", group: "files" },
   find_icons: { verb: "found icons", group: "files" },
+  // `design` took in the four above and `show_canvas` on 2026-12-06; each action reads as the old
+  // tool it was (`tool-legacy.ts`). This is for a call whose action that table does not know.
+  design: { verb: "worked on the design", group: "files" },
   read_file: { verb: "read", of: "paths", group: "files" },
   write_file: { verb: "wrote", of: "path", group: "files" },
   edit_file: { verb: "edited", of: "path", group: "files" },
@@ -162,9 +172,14 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   commit: { verb: "saved a point in history", of: "message", group: "files" },
   check_code: { verb: "checked the code", of: "path", group: "shell" },
   run_tests: { verb: "ran the tests in", of: "path", group: "shell" },
+  // `check` is the two above, by action; this is for a call naming neither.
+  check: { verb: "checked his work", group: "shell" },
   start_process: { verb: "started", of: "name", group: "shell" },
   check_process: { verb: "checked on", of: "name", group: "shell" },
   stop_process: { verb: "stopped", of: "name", group: "shell" },
+  // `process` became `shell` itself: a `shell` call with `background`, a bare `name` or `stop` reads
+  // as the process tool it replaced (`tool-legacy.ts`).
+  process: { verb: "looked after", of: "name", group: "shell" },
   outline: { verb: "read the shape of", of: "paths", group: "reading" },
   repo_map: { verb: "got his bearings in", of: "paths", group: "reading" },
   find_symbol: { verb: "traced every use of", of: "name", group: "search" },
@@ -173,11 +188,15 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   references: { verb: "found everywhere that uses", of: "symbol", group: "search" },
   definition: { verb: "looked up where to find", of: "symbol", group: "search" },
   rename_symbol: { verb: "renamed", of: "symbol", group: "files" },
+  symbols: { verb: "traced every use of", of: "name", group: "search" },
   glob: { verb: "looked for files matching", of: "pattern", group: "search" },
   history: { verb: "looked back through his history", group: "reading" },
   delete_file: { verb: "put in the Trash", of: "path", group: "files" },
   list_files: { verb: "looked through", of: "path", group: "files" },
   grep: { verb: "searched files for", of: "patterns", group: "search" },
+  // `glob`, `grep` and `symbols` became `search`, whose actions read as those tools did; this is
+  // for a call naming none — and for the guesses at a `search` tool from before there was one.
+  search: { verb: "searched the code", group: "search" },
   // his own tools and skills
   read_skill: { verb: "opened the skill", of: "name", group: "skills" },
   plugin_state: { verb: "read what the plugin is holding", of: "plugin", group: "skills" },
@@ -189,6 +208,7 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   stop_agents: { verb: "stopped", of: "agents", group: "agents" },
   close_agents: { verb: "closed", of: "agents", group: "agents" },
   wait_for_agents: { verb: "waited for his agents", group: "agents" },
+  agents: { verb: "worked with his agents", group: "agents" },
 };
 
 /** What each plural argument used to be called, for reading back old tool calls. */
@@ -386,6 +406,9 @@ export function describeCall(
     };
   }
 
+  // A merged tool's call reads as the tool its action used to be: `process` + `check` is
+  // `check_process`, word for word. See `tool-legacy.ts`.
+  ({ name, args } = legacyCall(name, args));
   const entry = TOOL[name];
   const group = entry ? GROUP[entry.group] : undefined;
   // Fall back to the singular the plural tools used to take. Old calls are replayed out of

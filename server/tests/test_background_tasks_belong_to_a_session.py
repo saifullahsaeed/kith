@@ -29,11 +29,10 @@ def a_clean_registry(tmp_path, monkeypatch):
     monkeypatch.setattr(process_service, "_LOG_DIR", tmp_path / "processes", raising=False)
     process_service.processes._running.clear()
     yield
-    for name in list(process_service.processes._running):
-        try:
-            process_service.processes.stop(name)
-        except Exception:
-            pass
+    # `stop_all`, not `stop` per key: the keys are `conversation\x00name`, which `stop` (a name)
+    # never matched — so every `sleep 30` here outlived its test, and since each start has an
+    # end-watcher thread, `test_the_suite_does_not_start_loops` saw them all.
+    process_service.processes.stop_all()
     process_service.processes._running.clear()
 
 

@@ -79,7 +79,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
             <div className="min-w-0 flex-1">
               <DialogTitle className="text-[15px] leading-snug">{o?.title ?? ""}</DialogTitle>
               {o?.description ? (
-                <DialogDescription className="mt-1.5 text-[13px] leading-relaxed">
+                <DialogDescription className="mt-1.5 text-ui leading-relaxed">
                   {o.description}
                 </DialogDescription>
               ) : null}
@@ -99,7 +99,7 @@ export function PromptProvider({ children }: { children: ReactNode }) {
                   onFocus={(event) => event.currentTarget.select()}
                   placeholder={o?.placeholder}
                   aria-label={o?.title ?? "Value"}
-                  className="border-border/60 bg-background/60 focus-visible:border-ring focus-visible:ring-ring/40 w-full rounded-lg border px-3 py-2 text-[13px] outline-none focus-visible:ring-2"
+                  className="border-border/60 bg-background/60 focus-visible:border-ring focus-visible:ring-ring/40 w-full rounded-lg border px-3 py-2 text-ui outline-none focus-visible:ring-2"
                 />
                 {/* Enter submits. The button below is outside the form, so this is what carries it. */}
                 <button type="submit" className="hidden" aria-hidden />

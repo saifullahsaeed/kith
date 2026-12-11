@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
-import { Maximize2, Minimize2, Plus, X, type LucideIcon } from "lucide-react";
+import { Activity, FolderTree, Globe, Maximize2, Minimize2, Palette, Plus, X, type LucideIcon } from "lucide-react";
 
-import { fetchWorkingOn } from "@/components/assistant-ui/working-on";
 import { fetchProcesses } from "@/components/chat/background-tasks";
 import { useLayout } from "@/components/shell/layout/store";
+import { IconButton } from "@/components/ui/icon-button";
 import { tabKey, type TabRef } from "@/components/shell/layout/tree";
 import { fetchConversation, fetchLiveTurns } from "@/lib/backend";
+import { useFilePanel } from "@/lib/file-panel";
 import type { ActivityItem } from "@/lib/backend/activity";
 import { subscribe } from "@/lib/backend/events";
 import { useBoardOverlay, type OpenBoard } from "@/lib/design/board-overlay";
 import { indexSettled, pluginSurfaces, watchPluginSurfaces, type PluginSurface } from "@/lib/plugin-index";
 import { keys } from "@/lib/query-keys";
-import { pathForTab } from "@/lib/router";
 import { cn } from "@/lib/utils";
 
 /**
@@ -32,9 +31,10 @@ import { cn } from "@/lib/utils";
  *
  * A tab is shown by *attaching* its surface — the same `attach` the header button and the store's
  * `open` use — so what a tab draws is still `workspace.surfaceBody`, the one switch every surface
- * goes through, and nothing here renders a surface of its own. Canvas and Files are the exception
- * and say so: neither has a body that fits a column (the board is a window-sized canvas, the file
- * list a control-panel page), so those two tabs open their screen instead of filling this one.
+ * goes through, and nothing here renders a surface of its own. Canvas is the exception and says
+ * so: the board is a window-sized canvas with no body that fits a column, so its tab opens the
+ * board instead of filling this one. Files used to be the second exception — it opened the control
+ * panel's page of his whole folder — and is a column now: the chat's project folder, and only that.
  *
  * **Deliberately not a second tiling tree.** No nesting, no drag-to-split. The outer tree already
  * answers "two things side by side", and answering it twice, differently, in two places, is how a
@@ -124,6 +124,7 @@ function slotOf(key: string): Slot | null {
   if (key === "work" || key.startsWith("work@")) return "activity";
   if (key === "context" || key.startsWith("context@")) return "context";
   if (key === "browser" || key.startsWith("browser@")) return "browser";
+  if (key === "files" || key.startsWith("files@")) return "files";
   const plugin = /^plugin:([^/@#]+)\/([^/@#]+)/.exec(key);
   if (plugin) return `plugin:${plugin[1]}/${plugin[2]}`;
   return null;
@@ -219,6 +220,17 @@ export function Companions({
     const arrived = panels.filter((one) => !before.has(one.key));
     setSeen(present);
     if (arrived.length) setPicked(arrived[arrived.length - 1].key);
+  }
+  /* A file opened from anywhere in this tab — a reply, a tool card, the folder — asks for the
+   * Files tab, and gets it even when the panel was already attached behind Activity: arrival
+   * alone would miss that, and the click would look like it did nothing. Counted rather than
+   * flagged, so opening the file that is already in front still brings the tab forward. */
+  const asked = useFilePanel((state) => state.hosts[tabKey({ surface: "chat", conversationId: memo })]?.asked ?? 0);
+  const [answered, setAnswered] = useState(asked);
+  if (answered !== asked) {
+    setAnswered(asked);
+    const files = panels.find((one) => slotOf(one.key) === "files");
+    if (files) setPicked(files.key);
   }
   useEffect(() => {
     if (picked) PICKED.set(memo, picked);
@@ -319,7 +331,7 @@ export function Companions({
     ...panels
       .filter((one) => {
         const slot = slotOf(one.key);
-        return slot !== "activity" && slot !== "context" && slot !== "browser";
+        return slot !== "activity" && slot !== "context" && slot !== "browser" && slot !== "files";
       })
       .map((one): Tab => {
         const slot = slotOf(one.key) ?? "";
@@ -327,7 +339,14 @@ export function Companions({
         return { id: one.key, label: one.title, panel: one, closable: true, ...(plugin ? { plugin } : {}) };
       }),
     { id: "canvas", label: "Canvas" },
-    { id: "files", label: "Files" },
+    /* The project's folder. Attached like Browser, so it fills the column rather than leaving the
+     * chat for a page about every project at once. */
+    {
+      id: "files",
+      label: "Files",
+      panel: bySlot("files"),
+      attach: bound ? { surface: "files", conversationId } : undefined,
+    },
   ];
   /** What "+" offers: every enabled plugin surface about a chat that is not open here yet. */
   const more: Tab[] = bound
@@ -488,25 +507,25 @@ type RowProps = {
   about?: string;
 };
 
-/** The last board opened in this window, for a chat's Canvas tab when the chat is on no task of
- *  its own. One slot for the window, because the board overlay is one for the window. */
+/** The last board opened in this window, for the Canvas tab. One slot for the window, because the
+ *  board overlay is one for the window. (A chat's tab used to open the board of the task it was
+ *  working; tasks went with the project board, and a board now comes with its designs.) */
 let lastBoard: OpenBoard | null = null;
 useBoardOverlay.subscribe((state) => {
   if (state.open) lastBoard = state.open;
 });
 
 /**
- * The row, with what is live in it and the two tabs that open a screen instead.
+ * The row, with what is live in it and the one tab that opens a screen instead.
  *
  * Split from `TabRow` because this is the half that reads the server. A column with no chat to
  * belong to has nothing to ask about, and rendering one — a test's, say — should not need a
- * query client and a router to draw five buttons.
+ * query client to draw five buttons.
  */
 function LiveRow({
   conversationId,
   ...row
 }: RowProps & { conversationId: string }) {
-  const navigate = useNavigate();
   const showBoard = useBoardOverlay((state) => state.show);
 
   // Every one of these is a key something else on screen already holds — the Activity cards, the
@@ -515,10 +534,6 @@ function LiveRow({
   const { data: processes = [] } = useQuery({
     queryKey: keys.processes(conversationId),
     queryFn: () => fetchProcesses(conversationId),
-  });
-  const { data: task = null } = useQuery({
-    queryKey: keys.workingOn(conversationId),
-    queryFn: () => fetchWorkingOn(conversationId),
   });
   // The chat's own record, for its title when the column is full width. A cache read only — see
   // the same lookup in `WorkPanel` for why this key must never be fetched from here.
@@ -554,9 +569,7 @@ function LiveRow({
   const turnLive = liveTurns.includes(conversationId);
   const activity: Live = turnLive || processes.some((one) => one.alive) ? "working" : null;
 
-  const canvas: OpenBoard | null = task
-    ? { taskId: task.id, projectId: null, title: task.goal }
-    : lastBoard;
+  const canvas: OpenBoard | null = lastBoard;
 
   const tabs = row.tabs.map((tab): Tab => {
     switch (tab.id) {
@@ -568,18 +581,12 @@ function LiveRow({
         return canvas
           ? {
               ...tab,
-              // `projectId: null` so the overlay anchors the board to the *task's* project once
-              // it has read the task — a write against a guessed project makes a second board file.
               act: () => showBoard(canvas),
-              title: `Open the canvas for ${canvas.title ?? `task ${canvas.taskId}`}`,
+              title: canvas.title ? `Open the canvas: ${canvas.title}` : "Open the last canvas",
             }
-          : { ...tab, disabled: true, title: "No designs to show — the canvas opens on a task with designs" };
+          : { ...tab, disabled: true, title: "No designs to show yet — the canvas opens once he shows you some" };
       case "files":
-        return {
-          ...tab,
-          act: () => navigate(pathForTab("workspace")),
-          title: "Open his workspace files",
-        };
+        return { ...tab, title: "This chat's project files" };
       default:
         return tab.plugin ? { ...tab, live: using.has(tab.plugin) && turnLive ? "working" : null } : tab;
     }
@@ -587,6 +594,15 @@ function LiveRow({
 
   return <TabRow {...row} tabs={tabs} about={detail?.title || undefined} />;
 }
+
+/** Each core tab's icon — the same glyph its surface wears elsewhere, so the row can be read at a
+ *  glance rather than word by word. A plugin's tab has none: it is named, not drawn. */
+const TAB_ICONS: Record<string, LucideIcon> = {
+  activity: Activity,
+  browser: Globe,
+  canvas: Palette,
+  files: FolderTree,
+};
 
 function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onCloseAll, about }: RowProps) {
   const [adding, setAdding] = useState(false);
@@ -617,7 +633,7 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
   };
 
   return (
-    <div className="flex h-11 shrink-0 items-center gap-0.5 border-b border-foreground/7 px-2">
+    <div className="border-border flex h-bar shrink-0 items-center gap-1 border-b px-2">
       <div
         ref={list}
         role="tablist"
@@ -628,6 +644,7 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
         {tabs.map((tab) => {
           const selected = !!tab.panel && tab.panel.key === shown;
           const inert = tab.disabled || (!tab.panel && !tab.attach && !tab.act);
+          const Icon = TAB_ICONS[tab.id];
           const button = (
             <button
               key={tab.id}
@@ -640,16 +657,15 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
                 if (!inert) onPick(tab);
               }}
               className={cn(
-                "flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-[12px] whitespace-nowrap transition-colors",
-                "focus-visible:ring-kith/60 focus-visible:ring-2 focus-visible:outline-none",
-                selected
-                  ? "bg-accent text-foreground font-semibold dark:bg-muted"
-                  : "text-muted-foreground",
+                "flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-ui-sm whitespace-nowrap transition-colors",
+                "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                selected ? "bg-accent text-foreground font-medium" : "text-muted-foreground",
                 !selected && !inert && "hover:bg-accent/60 hover:text-foreground cursor-pointer",
                 inert && "cursor-default opacity-50",
                 tab.closable && "pe-7",
               )}
             >
+              {Icon ? <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden /> : null}
               {tab.label}
               {tab.live ? (
                 <span
@@ -704,7 +720,7 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
               onPointerDown={(event) => event.stopPropagation()}
               className="border-border bg-popover text-popover-foreground absolute start-0 top-full z-50 mt-1.5 flex min-w-44 flex-col rounded-xl border p-1 shadow-xl"
             >
-              <span className="text-muted-foreground/75 px-2.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-[0.12em] uppercase">
+              <span className="text-muted-foreground/75 px-2.5 pt-1.5 pb-1 text-ui-2xs font-semibold tracking-[0.12em] uppercase">
                 Plugins
               </span>
               {more.map((tab) => (
@@ -716,7 +732,7 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
                     setAdding(false);
                     onPick(tab);
                   }}
-                  className="hover:bg-accent/60 flex h-8 items-center rounded-lg px-2.5 text-start text-[12.5px]"
+                  className="hover:bg-accent/60 flex h-8 items-center rounded-lg px-2.5 text-start text-ui"
                 >
                   {tab.label}
                 </button>
@@ -726,36 +742,27 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
         </div>
       ) : null}
       {expanded && about ? (
-        <span className="text-muted-foreground/80 ms-3 min-w-0 truncate border-s border-foreground/9 ps-3 text-[12px]">
+        <span className="text-muted-foreground/80 ms-3 min-w-0 truncate border-s border-foreground/9 ps-3 text-ui-sm">
           of <span className="text-muted-foreground">{about}</span>
         </span>
       ) : null}
       <span className="min-w-2 flex-1" />
       {expanded ? (
-        <span className="text-muted-foreground/80 me-1 hidden shrink-0 text-[11px] sm:inline">
+        <span className="text-muted-foreground/80 me-1 hidden shrink-0 text-ui-xs sm:inline">
           Esc puts it back
         </span>
       ) : null}
-      <button
-        type="button"
+      <IconButton
+        label={expanded ? "Put it back beside the chat" : `Open ${label} full width`}
+        pressed={expanded}
         onClick={onExpand}
-        aria-label={expanded ? "Put it back beside the chat" : `Open ${label} full width`}
-        aria-pressed={expanded}
-        title={expanded ? "Put it back beside the chat (Esc)" : `Open ${label} full width`}
-        className="text-muted-foreground/80 hover:text-foreground hover:bg-accent focus-visible:ring-kith/60 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] transition-colors focus-visible:ring-2 focus-visible:outline-none"
       >
-        {expanded ? <Minimize2 className="size-[13px]" /> : <Maximize2 className="size-[13px]" />}
-      </button>
+        {expanded ? <Minimize2 /> : <Maximize2 />}
+      </IconButton>
       {expanded ? (
-        <button
-          type="button"
-          onClick={onCloseAll}
-          aria-label="Close the column"
-          title="Close the column"
-          className="text-muted-foreground/80 hover:text-foreground hover:bg-accent focus-visible:ring-kith/60 flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[7px] transition-colors focus-visible:ring-2 focus-visible:outline-none"
-        >
-          <X className="size-3.5" />
-        </button>
+        <IconButton label="Close the column" onClick={onCloseAll}>
+          <X />
+        </IconButton>
       ) : null}
     </div>
   );

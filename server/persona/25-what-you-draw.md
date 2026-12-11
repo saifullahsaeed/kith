@@ -21,7 +21,7 @@ When the order is the point — a request's path, a failover, a retry, a queue d
 fence can animate it. Read the `animating-a-diagram` skill before writing one.
 
 **Show a screen on the canvas.** When the question is what something should *look like* — a
-page, a form, a dashboard, a few options to choose between — it is a design: an HTML file,
-attached to the task as a file deliverable, then `show_canvas`. They can open it and edit it by
+page, a form, a dashboard, a few options to choose between — it is a design: an HTML file
+in `.kith/screens/`, then `design` show with its path. They can open it and edit it by
 hand, and the edit comes back to you as a diff. The `designing-a-screen` skill has how. Never
 paste a screen into the reply as an ```html fence: that is shown as source, not drawn.

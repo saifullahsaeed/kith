@@ -13,6 +13,10 @@ The kinds of thing it was used for each have a better home, and all of them alre
   conversation that has the context rather than on a card somebody has to notice;
 * **evidence that it is done** — the checklist and the deliverables.
 
+The board those comments sat on went too, on 2026-12-06, with the working files, checklists and
+deliverables above. Narration is the conversation itself now, and a conversation's own task list
+(`tasks`) is how its progress shows.
+
 The 620 rows are not deleted. `task_comments` stays in the schema, unread: "get rid of that feature"
 is not "destroy the history", and dropping the table later is one migration. What goes is every way
 to write a new one and every surface that displayed them.
@@ -22,7 +26,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from kith.infra.db import repositories as repo
 from kith.tools import registry
 
 
@@ -46,21 +49,6 @@ class TestTheToolsAreGone:
         assert "comment_on_task" not in offered
         assert "ask_on_task" not in offered
         assert "ask" in offered
-
-
-class TestTheTaskNoLongerCarriesThem:
-    def test_task_detail_has_no_comments(self, db: Path):
-        task = repo.tasks.add_task(db, "Do it")
-        detail = repo.tasks.task_detail(db, int(task["id"]))
-        assert detail is not None
-        assert "comments" not in detail
-
-    def test_it_still_carries_what_replaced_them(self, db: Path):
-        task = repo.tasks.add_task(db, "Do it")
-        detail = repo.tasks.task_detail(db, int(task["id"]))
-        assert detail is not None
-        for kept in ("plan", "checklist", "deliverables"):
-            assert kept in detail
 
 
 class TestTheHistoryIsKept:

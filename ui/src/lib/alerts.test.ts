@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { groupAlerts, readAlert, type Alert } from "./alerts";
 import type { KithMessage } from "./backend/messages";
 
-/** The real sentences, taken from the templates in server/kith/tools/tasks.py. Inventing
+/** The real sentences, taken from the templates the board's tools wrote (server/kith/tools/
+ *  tasks.py, gone with the board — the rows they wrote are still in his database). Inventing
  *  approximations here would test the regex against itself. */
 const SENTENCES = {
   note: "New note on “Restore CI compatibility after the domain import migration” (task #79): Pushed b432a34 to origin/main successfully.",
@@ -60,9 +61,9 @@ describe("readAlert", () => {
     expect(alert.subject).toBeNull();
   });
 
-  it("takes the task number from the link rather than the prose", () => {
-    expect(readAlert(message(SENTENCES.note)).taskId).toBe(79);
-    expect(readAlert(message(SENTENCES.bare, { link: "/chat/3" })).taskId).toBeNull();
+  it("keeps the link as it was sent, an old task's included — the router decides where it lands", () => {
+    expect(readAlert(message(SENTENCES.note)).link).toBe("/tasks/79");
+    expect(readAlert(message(SENTENCES.bare, { link: "/chat/3" })).link).toBe("/chat/3");
   });
 });
 

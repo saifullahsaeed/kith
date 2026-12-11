@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-def itself(name: str) -> str:
+def itself(name: str, arguments: dict | None = None) -> str:
     """The default `dispatched`: a name is its own tool. What a caller with no tool layer —
     a test, a script — gets, and what the behaviour was before the merges."""
     return name
@@ -33,8 +33,7 @@ def itself(name: str) -> str:
 class ToolHost:
     """The two questions a turn asks of the tool layer."""
 
-    #: What to declare this round. `only` narrows to a phase's set — the landing reserve is
-    #: the one caller that uses it — and `mcp` is the turn's frozen server snapshot, passed
+    #: What to declare this round. `only` narrows to a caller's set, and `mcp` is the turn's frozen server snapshot, passed
     #: rather than fetched so the tools block stays byte-identical across the turn and the
     #: prompt cache survives. See `services/mcp/manager.snapshot`.
     schemas: Callable[..., list[dict[str, Any]]]
@@ -51,7 +50,7 @@ class ToolHost:
     #: what is a poll rather than a stall — has to ask about the tool that runs, or one retired
     #: name de-batches every call around it. Here rather than looked up in the loop, because
     #: `kith.tools` is an adapter and `services` may not import upward.
-    dispatched: Callable[[str], str] = itself
+    dispatched: Callable[..., str] = itself
 
     #: Which of the declared names came from an MCP server, and which he built himself.
     #:

@@ -101,7 +101,6 @@ class TestOneSilentRound:
         assert nudge["content"] == agent_loop._EMPTY_ROUND_DIRECTIVE
         assert "no answer and no tool call" in nudge["content"]
         assert nudge["content"] != agent_loop._ROUND_FAILED_DIRECTIVE
-        assert nudge["content"] != agent_loop._LANDING_DIRECTIVE
 
 
 class TestTwoInARow:
@@ -197,6 +196,10 @@ def test_the_counter_resets_on_a_round_that_spoke(db: Path, monkeypatch, streak:
     )
 
 
+#: Any harness directive; this one is the old landing nudge, the case the test was written for.
+_A_DIRECTIVE = "(You're near the end of this turn's tool budget, so stop gathering.)"
+
+
 class TestTheNudgeLeavesATrace:
     """A directive used to happen and leave nothing behind.
 
@@ -227,10 +230,10 @@ class TestTheNudgeLeavesATrace:
         from kith.services import conversations
 
         conversations.record_event("nudged-1", "message", {"role": "user", "content": "go"})
-        conversations.record_event("nudged-1", "directive", {"text": agent_loop._LANDING_DIRECTIVE})
+        conversations.record_event("nudged-1", "directive", {"text": _A_DIRECTIVE})
         conversations.record_event("nudged-1", "message", {"role": "assistant", "content": "done"})
 
         replayed = conversations.full_messages("nudged-1")
 
         assert [m["role"] for m in replayed] == ["user", "assistant"]
-        assert not any(agent_loop._LANDING_DIRECTIVE in str(m.get("content")) for m in replayed)
+        assert not any(_A_DIRECTIVE in str(m.get("content")) for m in replayed)

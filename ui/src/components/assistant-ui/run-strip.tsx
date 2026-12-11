@@ -27,6 +27,8 @@ import {
   type ToolCallMessagePartComponent,
 } from "@assistant-ui/react";
 import { Check, ChevronDown, CornerDownRight, Lightbulb, X } from "lucide-react";
+import { WokenNotice } from "@/components/assistant-ui/woken-notice";
+import { isHarnessLine } from "@/lib/harness-lines";
 import { useMemo, useState, type FC, type MouseEvent, type ReactNode } from "react";
 
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
@@ -41,6 +43,7 @@ import { TurnStatus, type TurnUsage } from "@/components/assistant-ui/turn-usage
 import { STEER_PART, TURN_TIMING, USAGE_PART, type TurnTiming } from "@/lib/backend/adapter";
 import { useProjectRoot } from "@/lib/project-root";
 import { callText, describeCall, summariseRun, summaryLine } from "@/lib/tool-language";
+import { legacyName } from "@/lib/tool-legacy";
 import { outcomeOf } from "@/lib/tool-row";
 import {
   formatClock,
@@ -102,17 +105,21 @@ export const ThoughtPart: ReasoningMessagePartComponent = ({ text, status }) => 
  */
 export const SteeredIn: FC<{ text: string }> = ({ text }) => (
   <div className="border-kith/30 bg-kith-soft/40 my-1 rounded-lg border px-3 py-2">
-    <div className="text-kith mb-0.5 flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.1em] uppercase">
+    <div className="text-kith mb-0.5 flex items-center gap-1.5 text-ui-2xs font-semibold tracking-[0.1em] uppercase">
       <CornerDownRight className="size-3" aria-hidden />
       You, mid-turn
     </div>
-    <p className="text-foreground/90 text-[13px] wrap-break-word whitespace-pre-wrap">{text}</p>
+    <p className="text-foreground/90 text-ui wrap-break-word whitespace-pre-wrap">{text}</p>
   </div>
 );
 
 const SteerPart: DataMessagePartComponent<{ text?: string }> = ({ data }) => {
   const said = data?.text ?? "";
-  return said ? <SteeredIn text={said} /> : null;
+  if (!said) return null;
+  // A reminder or a finished job that arrived while he was working comes in as a steer too —
+  // the harness's words, not yours, so not under "You, mid-turn". See `lib/harness-lines`.
+  if (isHarnessLine(said)) return <WokenNotice text={said} className="my-1" />;
+  return <SteeredIn text={said} />;
 };
 
 /** The usage part is metadata about the turn, drawn in the footer — never in the body. */
@@ -209,7 +216,9 @@ function useCallFacts(calls: readonly number[]): CallFacts {
     for (const index of key ? key.split(",").map(Number) : []) {
       const part = parts[index];
       if (!part || part.type !== "tool-call") continue;
-      out.names.push(part.toolName);
+      // By the old name a merged tool's action stands for: `symbols` + `rename` counts as a file,
+      // `symbols` + `find` as a search, as `rename_symbol` and `find_symbol` did.
+      out.names.push(legacyName(part.toolName, part.args));
       if (part.toolName === "ask") {
         const questions = (part.args as { questions?: unknown[] } | undefined)?.questions;
         out.asked += Array.isArray(questions) ? questions.length : 1;
@@ -236,7 +245,13 @@ function useCallFacts(calls: readonly number[]): CallFacts {
       let fixed = false;
       for (let later = index + 1; later < parts.length; later++) {
         const next = parts[later];
-        if (next?.type !== "tool-call" || next.toolName !== part.toolName || next.result === undefined) continue;
+        if (
+          next?.type !== "tool-call" ||
+          legacyName(next.toolName, next.args) !== legacyName(part.toolName, part.args) ||
+          next.result === undefined
+        ) {
+          continue;
+        }
         fixed = outcomeOf(next.toolName, next.result).state === "done";
         break;
       }
@@ -405,7 +420,7 @@ export function RunStrip({
         type="button"
         aria-expanded={expanded}
         onClick={() => setAsked(!expanded)}
-        className="text-foreground hover:bg-muted/30 flex h-10 w-full items-center gap-2.5 px-3.5 text-left text-[13px] transition-colors"
+        className="text-foreground hover:bg-muted/30 flex h-10 w-full items-center gap-2.5 px-3.5 text-left text-ui transition-colors"
       >
         <StateGlyph state={state} />
         <span
@@ -479,7 +494,7 @@ function StateGlyph({ state }: { state: StripState }) {
   if (state === "working") return <Spin />;
   if (state === "waiting") {
     return (
-      <span className="bg-kith-soft text-kith flex size-[18px] shrink-0 items-center justify-center rounded-full text-[11px] font-bold">
+      <span className="bg-kith-soft text-kith flex size-[18px] shrink-0 items-center justify-center rounded-full text-ui-xs font-bold">
         ?
       </span>
     );
@@ -563,7 +578,7 @@ function BeatRow({
           if (!isOwnClick(event)) toggle();
         }}
         className={cn(
-          "group/beat flex items-start gap-2.5 rounded-[9px] px-2 py-[7px] text-[13px] leading-[1.45] transition-colors",
+          "group/beat flex items-start gap-2.5 rounded-[9px] px-2 py-[7px] text-ui leading-[1.45] transition-colors",
           hasBody && "cursor-pointer",
           open ? "bg-muted/70" : hasBody && "hover:bg-muted/35",
           live ? "text-foreground" : "text-foreground/85",
@@ -585,7 +600,7 @@ function BeatRow({
             <span className="text-foreground/85">{label}</span>
           )}
         </div>
-        <span className="text-muted-foreground/75 flex shrink-0 items-center gap-1.5 pt-0.5 text-[11px] whitespace-nowrap">
+        <span className="text-muted-foreground/75 flex shrink-0 items-center gap-1.5 pt-0.5 text-ui-xs whitespace-nowrap">
           <BeatMeta facts={facts} running={live} repeats={beat.head === null ? label : ""} />
           {hasBody ? (
             <button
@@ -689,7 +704,7 @@ function BeatSentence({
     <div
       data-slot="aui_assistant-message-content"
       className={cn(
-        "wrap-break-word [&_.aui-md]:leading-[1.45] [&_h1]:text-[13px] [&_h2]:text-[13px] [&_h3]:text-[13px] [&_h4]:text-[13px] [&_li]:leading-[1.45] [&_p]:my-0 [&_p]:leading-[1.45] [&_p+p]:mt-1.5",
+        "wrap-break-word [&_.aui-md]:leading-[1.45] [&_h1]:text-ui [&_h2]:text-ui [&_h3]:text-ui [&_h4]:text-ui [&_li]:leading-[1.45] [&_p]:my-0 [&_p]:leading-[1.45] [&_p+p]:mt-1.5",
         // Two lines at most, open or folded. The strip holds the work — the calls and the
         // thinking — and a sentence here is the step's heading, not the place he says things;
         // the answer is drawn below the strip at full size.
@@ -739,7 +754,7 @@ export function FlatTurn({
           <div
             data-slot="aui_assistant-message-indicator"
             aria-label="He is working"
-            className="text-muted-foreground flex items-center gap-2 text-[13px]"
+            className="text-muted-foreground flex items-center gap-2 text-ui"
           >
             <Spin />
             <span className="text-foreground font-semibold">Working</span>

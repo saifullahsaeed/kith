@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  boardPath,
   EMPTY,
   extent,
   FRAME_H,
@@ -18,9 +19,21 @@ import {
   layout,
   readBoard,
   writeBoard,
+  taskBoard,
   ZOOM_RANGE,
 } from "@/lib/design/board";
 import { PRESETS } from "@/lib/design/frame";
+
+describe("where a board's arrangement is kept", () => {
+  it("is named by the board, and an old task's board is the file it always was", () => {
+    expect(boardPath("chat-c1")).toBe("boards/chat-c1.board.json");
+    expect(boardPath(taskBoard(12))).toBe("boards/task-12.board.json");
+  });
+
+  it("refuses a name that would put the file somewhere else", () => {
+    expect(boardPath("../../etc/x")).toBe("boards/board.board.json");
+  });
+});
 
 describe("reading a board someone else wrote", () => {
   it("round-trips what it wrote", () => {

@@ -127,33 +127,25 @@ class TestWhatPublishes:
 
         assert any(e["kind"] == "turn" for e in _drain(subscription))
 
-    def test_filing_a_task_says_so(self, db):
-        from kith.infra.db import repositories as repo
+    def test_changing_a_conversations_task_list_says_so(self, db):
+        """The one you watch while he works — the card under the chat listens for it rather than
+        waiting for its next poll. Since the board went it is the conversation's own list, so the
+        event says which conversation."""
+        import uuid
 
+        from kith.services import task_list
+
+        chat = f"test-{uuid.uuid4().hex[:10]}"
         subscription = _listen()
-        repo.tasks.add_task(db, "Do it")
+        try:
+            task_list.apply(chat, {"tasks": [{"title": "Do it", "steps": [{"text": "step one"}]}]})
+            task_list.apply(chat, {"done": ["1.1"]})
+        finally:
+            task_list.forget(chat)
 
-        assert any(e["kind"] == "task" for e in _drain(subscription))
-
-    def test_changing_a_task_says_so(self, db):
-        from kith.infra.db import repositories as repo
-
-        task = repo.tasks.add_task(db, "Do it")
-        subscription = _listen()
-        repo.tasks.update_task(db, int(task["id"]), status="working")
-
-        assert any(e["kind"] == "task" for e in _drain(subscription))
-
-    def test_ticking_a_checklist_item_says_so(self, db):
-        """The one you watch while he works — it is what the working-task card counts through."""
-        from kith.infra.db import repositories as repo
-
-        task = repo.tasks.add_task(db, "Do it")
-        item = repo.tasks.add_checklist_item(db, int(task["id"]), "step one")
-        subscription = _listen()
-        repo.tasks.set_checklist_item(db, int(item["id"]), done=True)
-
-        assert any(e["kind"] == "task" for e in _drain(subscription))
+        heard = [e for e in _drain(subscription) if e["kind"] == "task"]
+        assert len(heard) == 2, heard
+        assert all(e["conversation"] == chat for e in heard), heard
 
     def test_a_new_message_says_so(self, db):
         from kith.infra.db import repositories as repo

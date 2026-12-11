@@ -16,6 +16,7 @@ So a call's signature carries a write epoch, and anything that changes files mov
 
 from __future__ import annotations
 
+from kith import tools
 from kith.services import agent_loop
 
 
@@ -65,8 +66,22 @@ class TestTheGuardItself:
 class TestWaitingForAgentsIsNotAStall:
     def test_the_same_wait_can_be_made_once_per_report(self):
         """A handler waits once per report, with the same arguments every time. Refusing the
-        third sent the first real tree counting `minutes` down to dodge the guard."""
-        assert agent_loop._is_repeat("wait_for_agents", seen=10) is False
+        third sent the first real tree counting `minutes` down to dodge the guard.
+
+        The guard is asked with the key the loop builds — `tools.dispatched(name, arguments)` —
+        so the merged call and the old name it still answers to must land on the same key."""
+        for name, arguments in (
+            ("agents", {"action": "wait", "minutes": 5}),
+            ("wait_for_agents", {"minutes": 5}),
+        ):
+            key = tools.dispatched(name, arguments)
+            assert key == "agents.wait", key
+            assert agent_loop._is_repeat(key, seen=10) is False
+
+    def test_the_rest_of_the_agents_tool_is_not_a_poll(self):
+        """Only waiting is. Messaging the same agent the same thing a third time is a loop."""
+        key = tools.dispatched("agents", {"action": "message", "messages": [{"agent": "a", "text": "x"}]})
+        assert agent_loop._is_repeat(key, seen=2) is True
 
 
 class TestAWriteIsNeverAStall:
@@ -82,7 +97,19 @@ class TestAWriteIsNeverAStall:
         assert agent_loop._is_repeat("edit_files", seen=5) is False
 
     def test_including_the_design_system_which_is_also_a_write(self):
-        assert agent_loop._is_repeat("update_design_system", seen=5) is False
+        for name, arguments in (
+            ("design", {"action": "update", "colors": {"ink": "#111111"}}),
+            ("design_system", {"action": "update", "colors": {"ink": "#111111"}}),
+            ("update_design_system", {"colors": {"ink": "#111111"}}),
+        ):
+            key = tools.dispatched(name, arguments)
+            assert key == "design.update", key
+            assert agent_loop._is_repeat(key, seen=5) is False
+
+    def test_but_reading_the_design_system_is_a_read(self):
+        """The default action is the read, and a read repeated with nothing changed is a stall."""
+        key = tools.dispatched("design_system", {})
+        assert agent_loop._is_repeat(key, seen=2) is True
 
     def test_a_repeated_read_is_still_caught(self):
         assert agent_loop._is_repeat("grep", seen=2) is True

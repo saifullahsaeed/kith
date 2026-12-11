@@ -20,6 +20,7 @@ from kith.domain.tooling import ToolHost
 from kith.infra import permissions
 from kith.services import touched, tuning
 from kith.tools import (  # noqa: F401 - imported for their registration side effect
+    actions,
     agents,
     aliases,
     asking,
@@ -27,14 +28,12 @@ from kith.tools import (  # noqa: F401 - imported for their registration side ef
     code,
     computer,
     design,
-    journal,
     memory,
-    outreach,
+    output,
     plugins,
     projects,
     semantics,
     skills,
-    sources,
     tasks,
     time,
     web,
@@ -103,23 +102,31 @@ def _any_plugin_holds_state() -> bool:
 
 
 def run_tool(name: str, arguments: dict, agent_db_path: Path, allow: set[str] | None = None) -> dict:
+    """Execute a tool call, and hand back what it returned under the one size rule.
+
+    Every built-in, plugin and MCP result comes through here, so this is where `tools.output`
+    applies: up to 50 KiB arrives whole, past that the start and the end with the whole saved
+    to a file. Before the result is recorded, so the window, the transcript and a replay agree.
+    """
+    return output.fit(_dispatch(name, arguments, agent_db_path, allow), name)
+
+
+def _dispatch(name: str, arguments: dict, agent_db_path: Path, allow: set[str] | None = None) -> dict:
     """Execute a tool call. Always returns a dict, never raises — a failed tool
     should inform the model, not crash the stream.
 
     ``allow`` is the set of tools permitted in this context, and it is enforced *here*
     because here is where execution happens. It used to be enforced nowhere.
 
-    Every allow-list in the codebase — the
-    landing reserve that takes work tools away for the last rounds, the narrower set a
-    worker is given — was only ever passed to `tool_schemas(only=...)`, which decides what the
+    Every allow-list the codebase has had — the landing reserve that once took work tools away
+    for a turn's last rounds, the narrower set a worker was given — was only ever passed to `tool_schemas(only=...)`, which decides what the
     model is *shown*. This function resolved any name against the whole registry and ran it.
     Measured: in `breakout` mode, which offers six tools, calling `remember` and `add_task`
     both succeeded.
 
     So the lists were advisory, and a model that named a tool anyway — because the persona
     mentions it, because a skill it just read names it, because it saw the tool earlier in
-    the same conversation — got it. The landing reserve exists to stop a turn gathering
-    forever, and it could be ignored by simply calling `web_search` again.
+    the same conversation — got it.
 
     ``None`` means no restriction, which is the ordinary case and what every caller that
     does not scope its tools passes.
@@ -133,12 +140,13 @@ def run_tool(name: str, arguments: dict, agent_db_path: Path, allow: set[str] | 
     # that still exists and still works — which is exactly what happened, and it took out a
     # fifth of the suite in one commit.
     gone = aliases.retired(name)
-    if gone is not None and get(name) is None and get(gone.now) is not None:
-        answer = run_tool(gone.now, aliases.translate(gone, arguments or {}), agent_db_path, allow)
+    now = gone.lands_on(arguments) if gone is not None else ""
+    if gone is not None and get(name) is None and get(now) is not None:
+        answer = run_tool(now, aliases.translate(gone, arguments or {}), agent_db_path, allow)
         # Said in the result rather than kept quiet. The call worked, so this is not an error —
         # but a model that never hears the new name goes on paying a translation for ever, and
         # the note is what lets it stop.
-        note = f"`{name}` is now `{gone.now}` — same job, so this ran as that."
+        note = f"`{name}` is now `{now}` — same job, so this ran as that."
         if isinstance(answer.get("result"), dict):
             existing = answer["result"].get("note")
             answer["result"] = {**answer["result"], "note": " ".join(filter(None, (existing, note)))}
@@ -197,7 +205,7 @@ def run_tool(name: str, arguments: dict, agent_db_path: Path, allow: set[str] | 
         # that is not there is the reason not to try again.
         #
         # The result goes with it because only the result knows how much of a file came back:
-        # `read_file` windows to 400 lines by default, and the arguments of a complete read of
+        # `read_file` windows to 2,000 lines by default, and the arguments of a complete read of
         # a short file are identical to those of a quarter read of a long one.
         touched.record(agent_db_path, name, arguments or {}, answer.get("result"))
         return answer
@@ -316,6 +324,8 @@ def _hint(name: str, agent_db_path: Path) -> str:
     round and often guesses wrong again. Aliases cover the cases where spelling
     distance cannot help (`run_command` and `shell` share no letters).
     """
+    if name in aliases.REMOVED:
+        return " " + aliases.REMOVED[name]
     known = names()
     guess = suggest(name)
     near = [guess] if guess else difflib.get_close_matches(name, known, n=3, cutoff=0.45)
@@ -324,17 +334,28 @@ def _hint(name: str, agent_db_path: Path) -> str:
     return f" Did you mean: {', '.join(near)}?"
 
 
-def dispatched(name: str) -> str:
+def dispatched(name: str, arguments: dict | None = None) -> str:
     """The tool a name will actually run, which is what a policy keyed on names must ask.
 
     A registered name is itself. An unregistered one that `RETIRED` covers is the tool that
     took its job — so `fetch_url` answers `browse_page`, and the loop's `_PARALLEL_SAFE` and
     `_POLL_TOOLS` stop being blind to every retired spelling.
+
+    Given the call's arguments, a merged tool answers with its action too — `process.check`,
+    `agents.wait` — because the policy differs inside one tool: checking on a process is
+    polling and starting one is not. A retired name's arguments are translated first, so
+    `check_process` and `process(action="check")` land on the same key.
     """
-    if get(name) is not None:
-        return name
-    gone = aliases.retired(name)
-    return gone.now if gone else name
+    tool, spelled = aliases.resolve(name, arguments, lambda one: get(one) is not None)
+    if spelled is None:
+        return tool
+    if tool in actions.MODES:
+        mode = actions.MODES[tool](spelled)
+        return f"{tool}.{mode}" if mode else tool
+    if tool not in actions.MERGED:
+        return tool
+    chosen = str(spelled.get("action") or actions.DEFAULTS.get(tool, "")).strip()
+    return f"{tool}.{chosen}" if chosen else tool
 
 
 def host(

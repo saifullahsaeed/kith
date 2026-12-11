@@ -13,6 +13,14 @@ export default defineConfig({
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
+    // One copy of each, where the app's own dependency is newer than a nested one.
+    //  - katex: `rehype-katex` and `mermaid` each nest their own 0.16 while the app's stylesheet
+    //    comes from the top-level 0.18, so maths was laid out by one version and styled by
+    //    another — and shipped twice. Same API (`renderToString`) across both.
+    //  - markdown-it: `prosemirror-markdown` nests 14 for a default parser the composer never
+    //    uses (it parses with its own 15 and only borrows the serializer), and that copy, with
+    //    its own `entities` and `linkify-it`, sat in the entry chunk beside ours.
+    dedupe: ["katex", "markdown-it"],
   },
   server: {
     host: "127.0.0.1",

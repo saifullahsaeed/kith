@@ -25,25 +25,23 @@ import type { KithMessage } from "@/lib/backend/messages";
  * curly quotes, optionally the task number, then a colon or a dash.
  *
  * Every one of his message templates is this shape — "New note on", "I need your input on",
- * "I couldn't finish", "I've left … with you —", "Finished something on" — so one pattern
- * covers them without a list that would go stale the next time he learns to say something.
+ * "I couldn't finish", "I've left … with you —" — so one pattern covers them without a list
+ * that would go stale the next time he learns to say something. (The `(task #N)` is from when
+ * alerts were about board tasks; older rows still carry it, so it is still read past.)
  * The bounded lead-in is what keeps it honest: a message that merely happens to quote
  * something halfway through a sentence does not match, and comes through untouched.
  */
 const SUBJECT =
   /^[^“”"]{0,48}[“"]([^“”"]{1,240})[”"]\s*(?:\(task #\d+\))?\s*(?:with you\s*)?(?::|—)\s*/u;
 
-const TASK_LINK = /^\/tasks\/(\d+)\b/;
-
 /** One alert, with the repeated part lifted out of its text. */
 export interface Alert {
   id: number;
   kind: string;
-  /** What it is about — a task's goal, usually. Null when he wrote a bare sentence. */
+  /** What it is about. Null when he wrote a bare sentence. */
   subject: string | null;
   /** The message with the subject clause removed, which is the part you have not read. */
   body: string;
-  taskId: number | null;
   link: string | null;
   createdAt: string;
   /** Was it unread when the panel was opened. Kept for the viewing, not the truth now. */
@@ -60,7 +58,6 @@ export interface AlertThread {
   key: string;
   subject: string | null;
   link: string | null;
-  taskId: number | null;
   /** The kind they share. A thread is only ever formed from one kind. */
   kind: string;
   items: Alert[];
@@ -73,15 +70,13 @@ export function readAlert(message: KithMessage, unread = false): Alert {
   const found = SUBJECT.exec(body);
   const rest = found ? body.slice(found[0].length).trim() : "";
   const link = message.link ?? null;
-  const task = link ? TASK_LINK.exec(link) : null;
   return {
     id: message.id,
     kind: message.kind,
-    // A message that is *only* its lead-in ("Finished something on “X”:" and nothing after)
+    // A message that is *only* its lead-in ("New note on “X”:" and nothing after)
     // would otherwise render as an empty row, so in that case the sentence stays whole.
     subject: found && rest ? found[1].trim() : null,
     body: found && rest ? rest : body,
-    taskId: task ? Number(task[1]) : null,
     link,
     createdAt: message.created_at,
     unread,
@@ -119,7 +114,6 @@ export function groupAlerts(alerts: Alert[], groupable: (alert: Alert) => boolea
         key: `t${alert.id}`,
         subject: alert.subject,
         link: alert.link,
-        taskId: alert.taskId,
         kind: alert.kind,
         items: [alert],
         unread: alert.unread,

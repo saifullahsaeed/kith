@@ -127,8 +127,8 @@ function UploadRow({
         <FileUp />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-px">
-        <span className="text-foreground truncate text-[13px]">{item.name}</span>
-        <span className="text-muted-foreground/80 truncate text-[11.5px] tabular-nums">{line}</span>
+        <span className="text-foreground truncate text-ui">{item.name}</span>
+        <span className="text-muted-foreground/80 truncate text-ui-sm tabular-nums">{line}</span>
       </span>
       {item.state === "sending" ? (
         <span className="text-muted-foreground w-9 shrink-0 text-right text-xs tabular-nums">{percent}%</span>
@@ -175,7 +175,7 @@ export function DropTarget({ folder, active, onPick }: { folder: string; active:
       type="button"
       onClick={onPick}
       className={cn(
-        "mx-4 mt-auto mb-3 flex h-[60px] shrink-0 items-center justify-center gap-2 rounded-xl border border-dashed text-[12.5px] transition-colors",
+        "mx-4 mt-auto mb-3 flex h-[60px] shrink-0 items-center justify-center gap-2 rounded-xl border border-dashed text-ui transition-colors",
         active
           ? "border-kith/50 bg-kith/10 text-foreground"
           : "text-muted-foreground/80 hover:text-foreground border-[color-mix(in_oklab,var(--foreground)_14%,transparent)]",

@@ -18,7 +18,7 @@ import pytest
 
 from kith.infra import workspace as ws
 from kith.services import conversations, touched
-from kith.tools import registry
+from kith.tools import aliases, registry
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +58,7 @@ class TestCheckCodeNeverClaimsCleanWithoutChecking:
         (workspace_root / "pkg").mkdir()
         (workspace_root / "pkg" / "mod.py").write_text("import os\nprint(undefined_name)\n")
 
-        out = run("check_code", db, path="pkg/mod.py")
+        out = run("check", db, action="code", path="pkg/mod.py")
 
         assert out.get("ran"), f"nothing was run: {out}"
         assert out.get("clean") is not True, "a file with two real errors is not clean"
@@ -66,7 +66,7 @@ class TestCheckCodeNeverClaimsCleanWithoutChecking:
     def test_no_checker_at_all_says_so_rather_than_clean(self, db, workspace_root):
         (workspace_root / "notes.txt").write_text("nothing to check here\n")
 
-        out = run("check_code", db, path=".")
+        out = run("check", db, action="code", path=".")
 
         assert out.get("clean") is not True, out
         assert out.get("checked") is False
@@ -109,7 +109,7 @@ class TestFindSymbolDoesNotNarrowSilently:
         """`path` as a file meant "search that file's folder", so a caller one directory over
         came back as no callers — under a plain `engine: "parser"` with nothing saying the
         scope had been cut to one directory."""
-        out = run("find_symbol", db, name="target", path="pkg/target.py")
+        out = run("search", db, action="definitions", name="target", path="pkg/target.py")
 
         assert out["definitions"], out
         assert out["references"], "the caller in other/ was not found"
@@ -128,31 +128,44 @@ class TestFindSymbolDoesNotNarrowSilently:
             if name.startswith("kith.") and isinstance(getattr(module, "manager", None), Manager):
                 monkeypatch.setattr(module, "manager", one, raising=False)
 
-        out = run("find_symbol", db, name="target", path="pkg/target.py")
+        out = run("search", db, action="definitions", name="target", path="pkg/target.py")
 
         assert out["engine"] == "parser", out
         assert "searched" in out, "the scope has to be in the answer to read the answer"
         one.shutdown()
 
     def test_a_folder_search_is_unchanged(self, db):
-        out = run("find_symbol", db, name="target")
+        out = run("search", db, action="definitions", name="target")
 
         assert len(out["definitions"]) == 1
         assert len(out["references"]) == 1
 
 
 class TestChangesKeepsItsPath:
+    """`changes` is a git command line run with `shell` now (`aliases._git_changes`). The line is
+    asserted and then run, so what is checked is what executes. Commits are made with
+    `ws.commit_all`, which carries its own git identity."""
+
+    @staticmethod
+    def _as_shell(old: str, **args) -> str:
+        tool, spelled = aliases.resolve(old, args, lambda one: one == "shell")
+        assert tool == "shell", tool
+        return spelled["command"]
+
     def test_a_scoped_history_is_scoped(self, db, workspace_root):
         """`commits` threw `path` away, so the history of one folder came back as the history
         of everything — read as that folder's, with nothing to reveal the swap."""
         ws.ensure_repo()
         (workspace_root / "inside").mkdir()
         (workspace_root / "inside" / "a.txt").write_text("a\n")
-        run("commit", db, message="touched inside")
+        assert ws.commit_all("touched inside")
         (workspace_root / "outside.txt").write_text("b\n")
-        run("commit", db, message="touched outside")
+        assert ws.commit_all("touched outside")
 
-        scoped = str(run("changes", db, path="inside", commits=10))
+        command = self._as_shell("changes", path="inside", commits=10)
+        assert command.endswith("-- inside"), command
+
+        scoped = run("shell", db, command=command)["output"]
 
         assert "touched inside" in scoped
         assert "touched outside" not in scoped, "the path was dropped"
@@ -160,11 +173,15 @@ class TestChangesKeepsItsPath:
     def test_a_nonsense_count_falls_back_rather_than_raising(self, db, workspace_root):
         ws.ensure_repo()
         (workspace_root / "a.txt").write_text("a\n")
-        run("commit", db, message="one")
+        assert ws.commit_all("one")
 
-        out = run("changes", db, commits="twenty")
+        command = self._as_shell("changes", commits="twenty")
+        assert command == "git log -n 20 --stat"
 
-        assert "one" in str(out), out
+        out = run("shell", db, command=command)
+
+        assert out["exitCode"] == 0, out
+        assert "    one\n" in out["output"], out
 
 
 class TestRetiredCallsThatQuietlyDidNothing:
@@ -172,10 +189,10 @@ class TestRetiredCallsThatQuietlyDidNothing:
         """`link_folder` with no folder meant "unlink". Translated, it produced no `directory`
         key at all — and `update_project` gates on the key being present, so the call reported
         success with the folder still linked and its write grant still live."""
-        project = run("create_project", db, name="The App", description="an app")
+        project = run("project", db, action="create", name="The App", description="an app")
         codebase = tmp_path / "elsewhere" / "the-app"
         codebase.mkdir(parents=True)
-        run("update_project", db, id=project["id"], directory=str(codebase))
+        run("project", db, action="update", id=project["id"], directory=str(codebase))
 
         from kith import tools
 
@@ -201,7 +218,7 @@ class TestRetiredCallsThatQuietlyDidNothing:
 class TestUpdateProjectKeepsWhatItWasHanded:
     @pytest.fixture
     def linked(self, db, tmp_path):
-        project = run("create_project", db, name="The App", description="an app")
+        project = run("project", db, action="create", name="The App", description="an app")
         codebase = tmp_path / "elsewhere" / "the-app"
         codebase.mkdir(parents=True)
         return {"id": int(project["id"]), "dir": str(codebase)}
@@ -211,8 +228,9 @@ class TestUpdateProjectKeepsWhatItWasHanded:
         `name`, `description` and `status` — all advertised on the same schema with only `id`
         required and no hint that they were exclusive."""
         run(
-            "update_project",
+            "project",
             db,
+            action="update",
             id=linked["id"],
             directory=linked["dir"],
             name="Renamed",
@@ -228,7 +246,7 @@ class TestUpdateProjectKeepsWhatItWasHanded:
 
     def test_the_human_only_completion_backstop_still_fires(self, db, linked):
         """`status='done'` alongside a directory skipped the guard entirely and returned ok."""
-        out = run("update_project", db, id=linked["id"], directory=linked["dir"], status="done")
+        out = run("project", db, action="update", id=linked["id"], directory=linked["dir"], status="done")
 
         assert "error" in out, out
         assert "person" in out["error"]
@@ -289,7 +307,7 @@ class TestListSchedulesCannotHideAKind:
             run("schedule", db, note=f"reminder {i}", in_minutes=60 + i)
         run("schedule", db, note="the daily briefing", daily_at="09:00")
 
-        shown = str(run("list_schedules", db, limit=10))
+        shown = str(run("schedule", db, action="list", limit=10))
 
         assert "the daily briefing" in shown, "a whole kind fell off the first page"
 

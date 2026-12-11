@@ -4,6 +4,7 @@ import { TURN_TIMING } from "@/lib/backend/adapter";
 import { USAGE_PART, type ContextLedger, type StoredTurn } from "@/lib/backend";
 import { servedBy } from "@/lib/served-by";
 import { SENT_BY, withoutHeading } from "@/lib/agents";
+import { isHarnessLine } from "@/lib/harness-lines";
 
 /**
  * A stored conversation, rebuilt as the thread saw it.
@@ -136,9 +137,18 @@ export function toThreadMessages(timeline: StoredTurn[]): ThreadMessageLike[] {
       at && !Number.isNaN(at.getTime()) &&
       ended && !Number.isNaN(ended.getTime()) &&
       ended.getTime() >= at.getTime();
+    // A wake recorded as the person's (the steer path writes every steer as `user`) is drawn as
+    // the harness's own line, like every other wake — see `lib/harness-lines`. Only when it is
+    // one text part and nothing else: assistant-ui throws on a `system` message of any other
+    // shape, and a crashed thread is a worse way to show it than the bubble was.
+    const only = content.length === 1 ? (content[0] as { type?: string; text?: string }) : null;
+    const role =
+      turn.role === "user" && !from && only?.type === "text" && isHarnessLine(only.text ?? "")
+        ? "system"
+        : turn.role;
     if (content.length) {
       out.push({
-        role: turn.role,
+        role,
         content,
         ...(at && !Number.isNaN(at.getTime()) ? { createdAt: at } : {}),
         ...(timed

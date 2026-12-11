@@ -117,7 +117,7 @@ export function TurnFooterStats({ usage, title }: { usage: TurnUsage; title?: st
   return (
     <span
       data-slot="kith_turn-usage"
-      className="text-muted-foreground/75 flex min-w-0 items-center gap-2 ps-1.5 text-[11px] tabular-nums select-none"
+      className="text-muted-foreground/75 flex min-w-0 items-center gap-2 ps-1.5 text-ui-xs tabular-nums select-none"
       title={tooltip || undefined}
     >
       {clauses.length ? <span className="truncate">{clauses.join(" · ")}</span> : null}

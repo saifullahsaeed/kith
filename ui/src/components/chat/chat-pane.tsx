@@ -13,7 +13,7 @@ import { CheckpointsProvider } from "@/components/assistant-ui/checkpoints-conte
 import { ConversationProvider } from "@/lib/conversation";
 import { ProjectRootProvider } from "@/lib/project-root";
 import { SessionBar } from "@/components/chat/session-bar";
-import { AgentFooter } from "@/components/chat/agent-footer";
+import { AgentBanner } from "@/components/chat/agent-banner";
 import { ThreadSkeleton } from "@/components/chat/thread-skeleton";
 import { ErrorBoundary } from "@/components/shell/error-boundary";
 import { useLayout } from "@/components/shell/layout/store";
@@ -33,6 +33,7 @@ import {
   fetchConversation,
   resumeTurn,
   setConversationProject,
+  type ConversationDetail,
   type StoredTurn,
 } from "@/lib/backend";
 
@@ -268,8 +269,8 @@ export function ChatPane({
     adapters: { attachments },
   });
 
-  /* A first message posted for this tab from outside it — the Control Panel's "Request changes"
-   * and "Ask about this" (see `lib/outbox`). Sent through this runtime's own `append`, which is
+  /* A first message posted for this tab from outside it — once the Control Panel's "Request
+   * changes" and "Ask about this", both since removed (see `lib/outbox`). Sent through this runtime's own `append`, which is
    * where a typed message ends up too, so the project binding, the id the stream reports and the
    * turn claim are the ordinary ones rather than a second implementation of them.
    *
@@ -655,8 +656,15 @@ export function ChatPane({
           onProject={(next) => {
             setProjectId(next);
             if (!idRef.current) pendingProject.current = next;
-            else
+            else {
               void setConversationProject(idRef.current, next).catch(() => {});
+              /* The record the column beside this reads its project from — Files, and the Work
+               * panel's short paths. Only ever read from the cache, so nothing else would tell it
+               * the chat had just been put in a project. */
+              cache.setQueryData<ConversationDetail>(keys.conversation(idRef.current), (was) =>
+                was ? { ...was, projectId: next } : was,
+              );
+            }
           }}
         />
         {/* The thread gets its own box with a definite height rather than sitting straight in
@@ -692,7 +700,7 @@ export function ChatPane({
                       type="button"
                       onClick={() => void loadEarlier()}
                       disabled={loadingEarlier}
-                      className="border-border/60 bg-card text-muted-foreground hover:text-foreground hover:border-border pointer-events-auto rounded-full border px-3 py-1 text-[11px] shadow-sm transition-colors disabled:opacity-60"
+                      className="border-border/60 bg-card text-muted-foreground hover:text-foreground hover:border-border pointer-events-auto rounded-full border px-3 py-1 text-ui-xs shadow-sm transition-colors disabled:opacity-60"
                     >
                       {loadingEarlier
                         ? "Loading earlier…"
@@ -716,7 +724,7 @@ export function ChatPane({
                 <div className="relative min-h-0 flex-1">
                   <Thread
                     conversationId={id}
-                    readOnly={agent ? <AgentFooter conversationId={id} name={agent} /> : undefined}
+                    agent={agent ? <AgentBanner conversationId={id} name={agent} /> : undefined}
                   />
                   {loading ? (
                     <div className="bg-background absolute inset-0 z-20">
@@ -841,14 +849,14 @@ function KeepTheDraft({
        * over this composer's `send` — which stops working the moment this pane does. Left alone
        * the poll ran its twenty minutes and then delivered into nothing: not sent, not shown, not
        * held. Taken back here, it is simply a draft again, with the mark to say so. */
-      const waiting = uid ? rescueHeld(conversationId) : "";
-      if (waiting) {
+      const waiting = uid ? rescueHeld(conversationId) : null;
+      if (uid && waiting && (waiting.text || waiting.files.length)) {
         hold(uid, {
           conversationId,
           projectId,
-          text: waiting,
+          text: waiting.text,
           quote: undefined,
-          attachments: [],
+          attachments: [...waiting.files],
         });
       }
     };

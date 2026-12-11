@@ -11,7 +11,7 @@ Everything said between two sessions goes through :func:`post`, as a row in `age
 
 - downward, a ``task`` (what an agent was started with) or a ``message`` (anything after);
 - upward, a ``report`` (an agent's turn ended and nothing under it is still busy), a ``question``
-  (`ask` inside an agent), or a ``note`` (`reach_out` inside an agent).
+  (`ask` inside an agent), or a ``note`` (`agents` message to its handler, by name).
 
 :func:`deliver` hands mail to its recipient: taken at the next round boundary of a turn already
 running — the hook steering uses — or as the opening of a new turn when the recipient is idle.
@@ -124,11 +124,38 @@ def root_of(conversation_id: str) -> str:
     return str(found[0]["id"]) if found else conversation_id
 
 
-def find_child(handler_id: str, name: str) -> dict | None:
+def find_child(handler_id: str, name: str, *, closed: bool = False) -> dict | None:
     wanted = str(name or "").strip().casefold()
     return next(
-        (one for one in children(handler_id) if str(one.get("agent_name") or "").casefold() == wanted), None
+        (
+            one
+            for one in children(handler_id, closed=closed)
+            if str(one.get("agent_name") or "").casefold() == wanted
+        ),
+        None,
     )
+
+
+def state_of(found: dict) -> str:
+    """Where an agent is, in one word: working, asking, queued, waiting, reported, stopped, closed.
+
+    The live checks come first because the stored state lags them: a turn that has started is
+    `working` before anything is written, and a parked question is not a state the row records.
+    """
+    child_id = str(found["id"])
+    if asking(child_id):
+        return "asking"
+    if live_turns.current(child_id) is not None:
+        return "working"
+    if turns.is_queued(child_id):
+        return "queued"
+    return {
+        WORKING: "working",
+        WAITING: "waiting",
+        DONE: "reported",
+        STOPPED: "stopped",
+        CLOSED: "closed",
+    }.get(str(found.get("agent_state") or ""), str(found.get("agent_state") or "") or "reported")
 
 
 def asking(conversation_id: str) -> bool:
@@ -471,9 +498,10 @@ _HEADINGS = {
     "message": "From {who}",
     "report": "Report from your agent “{who}”",
     "question": "Question from your agent “{who}” — it is waiting for your answer. Reply with "
-    "`message_agents`; answer it yourself if you can, and `ask` up the chain only if you cannot",
+    "`agents` message; answer it yourself if you can, and `ask` up the chain only if you cannot",
     "note": "Note from your agent “{who}”",
     "resume": "Kith",
+    "person": "From your person",
 }
 
 
@@ -674,6 +702,9 @@ def _last_said(conversation_id: str) -> str:
 class _Asked:
     event: threading.Event
     answer: str | None = None
+    #: Who answered, when it was not the handler the question went to — the person, writing to
+    #: the agent directly.
+    by: str = ""
 
 
 _asking: dict[str, _Asked] = {}
@@ -708,7 +739,7 @@ def ask_up(conversation_id: str, questions: list) -> dict:
             }
         if asked.answer is None:
             return {"ok": True, "answered": False, "note": "You were stopped before this was answered."}
-        return {"ok": True, "answered": True, "from": handler, "answer": asked.answer}
+        return {"ok": True, "answered": True, "from": asked.by or handler, "answer": asked.answer}
     finally:
         with _asking_lock:
             if _asking.get(conversation_id) is asked:
@@ -749,8 +780,97 @@ def release(conversation_id: str) -> None:
     _wake(conversation_id)
 
 
+def answer(conversation_id: str, text: str, *, by: str = "") -> bool:
+    """Answer the question an agent is parked on. False if it is not waiting on one.
+
+    ``by`` names who answered when it was not its handler, so the agent reads whose answer it is.
+    """
+    said = str(text or "").strip()
+    if not said:
+        return False
+    with _asking_lock:
+        asked = _asking.get(conversation_id)
+    if asked is None or asked.event.is_set():
+        return False
+    asked.answer, asked.by = said, by
+    asked.event.set()
+    return True
+
+
+# --------------------------------------------------------------------------- #
+# The person, writing to an agent directly
+# --------------------------------------------------------------------------- #
+
+#: How an agent is told who answered its question, when it was the person and not its handler.
+PERSON = "your person"
+
+#: The `from` a message the person wrote to an agent is recorded with, so the window labels it as
+#: theirs rather than drawing an unexplained bubble on the person's side.
+PERSON_FROM = {"id": "", "name": "you", "kind": "person"}
+
+
+def from_person(conversation_id: str, text: str) -> tuple[str, dict | None]:
+    """What the person said, as an agent reads and records it: headed, with a `from`.
+
+    Headed because nothing else would mark it as theirs. "No heading" cannot mean the person: the
+    harness writes unheaded messages into an agent too — a background process finishing is one —
+    and an agent's handler is its person in every other respect. In a chat of the person's own the
+    words are returned unchanged, with no `from`.
+    """
+    found = row(conversation_id) or {}
+    if not found.get("parent_id"):
+        return text, None
+    return f"[{_HEADINGS['person']}]\n\n{text}", {"from": dict(PERSON_FROM)}
+
+
+def refuses_person(conversation_id: str) -> str:
+    """Why the person cannot write to this agent, or "" when they can.
+
+    Only a closed agent refuses: its worktree and branch are gone, so a turn would start in a
+    folder that no longer exists. A stopped or finished one is started again, the way a message
+    from its handler starts it.
+    """
+    found = row(conversation_id) or {}
+    if found.get("agent_state") == CLOSED:
+        return "This agent is closed for good — its worktree is gone. Start a new one from its conductor."
+    return ""
+
+
+def reopen(conversation_id: str) -> None:
+    """Mark an idle agent working again, as a turn the person starts in it is about to."""
+    found = row(conversation_id) or {}
+    if not found.get("parent_id"):
+        return
+    # A stop its handler made while it was mid-turn would otherwise keep the turn the person is
+    # starting from reporting: `turn_ended` reads the flag as "this one was stopped".
+    _quiet.discard(conversation_id)
+    if found.get("agent_state") != WORKING:
+        repo.conversations.set_agent(AGENT_DB_PATH, conversation_id, agent_state=WORKING)
+        changes.publish("agents", root_of(conversation_id))
+
+
+def person_said(conversation_id: str, text: str, *, answered: bool = False) -> None:
+    """Tell an agent's handler that the person wrote to the agent directly.
+
+    Without it the handler's picture of its own agent goes stale: it would go on steering work the
+    person has just redirected. Left as a note from the agent and **not delivered** — an idle
+    handler is not started just to read it. A handler that is running takes it at its next step (a
+    wait for its agents wakes for it); one that is idle reads it with whatever starts it next,
+    which is usually this agent's report.
+    """
+    found = row(conversation_id) or {}
+    handler_id = str(found.get("parent_id") or "")
+    said = str(text or "").strip()
+    if not handler_id or not said:
+        return
+    how = "answered my question directly" if answered else "wrote to me directly"
+    repo.agent_mail.post(AGENT_DB_PATH, handler_id, conversation_id, "note", f"Your person {how}:\n\n{said}")
+    changes.publish("agents", handler_id)
+    _wake(handler_id)
+
+
 def note_up(conversation_id: str, text: str) -> dict:
-    """`reach_out`, inside an agent: tell its handler, without waiting for anything back."""
+    """An agent telling its handler something, without waiting for anything back."""
     found = row(conversation_id) or {}
     handler_id = str(found.get("parent_id") or "")
     if not handler_id or not str(text or "").strip():
@@ -772,11 +892,7 @@ def message(handler_id: str, name: str, text: str) -> dict:
     if not str(text or "").strip():
         return {"agent": name, "error": "nothing to say"}
     child_id = str(child["id"])
-    with _asking_lock:
-        asked = _asking.get(child_id)
-    if asked is not None and not asked.event.is_set():
-        asked.answer = str(text).strip()
-        asked.event.set()
+    if answer(child_id, str(text)):
         return {"agent": name, "delivered": "answered the question it was waiting on"}
     if child.get("agent_state") == STOPPED:
         repo.conversations.set_agent(AGENT_DB_PATH, child_id, agent_state=WORKING)
@@ -971,8 +1087,13 @@ def directive(conversation_id: str) -> str:
         )
     return (
         f"You are working as an agent: “{me}”, started by {handler} (the chain is {line} → you). "
-        f"You cannot talk to the person — {handler} is your person here. Its messages are your "
-        f"instructions. `ask` sends your question to {handler} and waits for the answer. When your "
+        f"{handler} is your handler: its messages, headed with its name, are your instructions. "
+        "Your person — the human the whole tree works for — can also write to you directly. Their "
+        f"words arrive headed [From your person], and they come first; {handler} is told when they "
+        "do. Your person reads your replies in this conversation, and your report still goes to "
+        f"{handler}. To tell {handler} something before then without stopping, `agents` message "
+        f"{handler} by name. "
+        f"`ask` sends your question to {handler} and waits for the answer. When your "
         f"turn ends, your last message goes to {handler} as your report — so end with what you did, "
         "what you checked and how, and what is still open. If you start agents of your own, they "
         "report to you, and your report goes up once they have.\n\n"
@@ -982,9 +1103,18 @@ def directive(conversation_id: str) -> str:
         f"{handler}. A guess dressed as a decision costs the whole task.\n"
         "3. A condition you state is a condition you check. 'I still need to confirm Y' is your "
         "next action, not something to put in the report.\n"
-        "4. The project board belongs to the conductor's conversation: do not create projects or "
-        "tasks unless your task says to."
+        "4. Projects belong to the person's conversation: do not create or change one unless your "
+        "task says to. Your `tasks` list is your own."
     )
+
+
+#: How `state_of` reads in the `[Your agents]` block, where a word alone would leave him guessing.
+_SAID = {
+    "asking": "waiting for your answer",
+    "queued": "queued — it starts when a turn slot frees",
+    "waiting": "waiting on its own agents",
+    "reported": "reported, idle",
+}
 
 
 def agents_block(conversation_id: str) -> str:
@@ -994,22 +1124,10 @@ def agents_block(conversation_id: str) -> str:
     kids = children(conversation_id)
     if not kids:
         return ""
-    lines = ["[Your agents — `message_agents` to talk to them; their reports arrive on their own]"]
+    lines = ["[Your agents — `agents` message to talk to them; their reports arrive on their own]"]
     for child in kids:
         child_id = str(child["id"])
-        if asking(child_id):
-            state = "waiting for your answer"
-        elif live_turns.current(child_id) is not None:
-            state = "working"
-        elif turns.is_queued(child_id):
-            state = "queued — it starts when a turn slot frees"
-        else:
-            state = {
-                WORKING: "working",
-                WAITING: "waiting on its own agents",
-                DONE: "reported, idle",
-                STOPPED: "stopped",
-            }.get(str(child.get("agent_state") or ""), str(child.get("agent_state") or ""))
+        state = _SAID.get(state_of(child), state_of(child))
         line = f"- {child.get('agent_name')}: {state}"
         if child.get("agent_branch"):
             line += f", branch `{child['agent_branch']}`"

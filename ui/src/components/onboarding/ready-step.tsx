@@ -32,7 +32,7 @@ export function ReadyStep({
         <p className="mt-0.5 font-medium">{providerLabel}</p>
         <p className="mt-2 font-mono text-sm break-all">{model}</p>
         {chosenModel ? (
-          <p className="text-muted-foreground mt-1 font-mono text-[11px]">
+          <p className="text-muted-foreground mt-1 font-mono text-ui-xs">
             {formatPrice(chosenModel.promptPerMTok)} in ·{" "}
             {formatPrice(chosenModel.completionPerMTok)} out /Mtok ·{" "}
             {formatContext(chosenModel.context)} context
@@ -79,7 +79,7 @@ function CheckRow({ check }: { check: ReadinessCheck }) {
             <AlertTriangle className="mt-px size-3 shrink-0" />
             {/* A one-line remedy is nearly always a command, and reads better as one. */}
             {isCommand(check.remedy) ? (
-              <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-[11px]">
+              <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-ui-xs">
                 {check.remedy}
               </code>
             ) : (

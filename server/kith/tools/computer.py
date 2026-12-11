@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
+import re
 import time
 from pathlib import Path
 
 from kith.domain.tooling import many
+from kith.engine.run import processes as process_service
 from kith.infra import workspace as sandbox
-from kith.tools.params import INT, LIST_STR, STR
+from kith.infra.workspace import base as limits
+from kith.kernel import session_context
+from kith.tools import actions, output
+from kith.tools.params import BOOL, INT, LIST_STR, STR
 from kith.tools.registry import tool
 
 
@@ -22,57 +28,208 @@ def _shell(command: str) -> dict:
 
     Said after the command has already run, for the same reason the post-edit note is: this is
     an observation about what happened, and it must not turn a working command into a failure.
+
+    The command may outlive the wait (`may_keep_running`). Then it is put in the background
+    rather than stopped, and the result says where to follow it. ``running`` is read with
+    `getattr` because the result is sometimes a stand-in with only the two fields every
+    `run_command` result has.
     """
     from kith.domain import secrets
 
-    result = sandbox.run_command(command)
-    out = {"exitCode": result.exit_code, "output": result.output}
+    with sandbox.shell.may_keep_running():
+        result = sandbox.run_command(command)
+    running = getattr(result, "running", None)
+    if running is not None:
+        out = _handed_over(command, running, result.output)
+    else:
+        out = {"exitCode": result.exit_code, **_shown(result.output, result.exit_code)}
     if secrets.carries_a_secret(command):
         out["note"] = secrets.ADVICE
     return out
 
 
+def _shown(text: str, exit_code: int | None) -> dict:
+    """``{"output": …}`` under the one size rule (`tools.output`), plus ``outputFile`` when the
+    whole of it had to be saved.
+
+    Fitted here as well as in `run_tool` for the one thing only this tool adds: ``outputFile``,
+    which the interface's command card links to. The second fitting is a no-op.
+    """
+    shown, saved = output.fit_text(text, "shell")
+    return {"output": shown, "outputFile": saved} if saved else {"output": shown}
+
+
+def _handed_over(command: str, running: limits.StillRunning, so_far: str) -> dict:
+    """The result for a command still running at the wait: in the background, and how to follow it.
+
+    No ``exitCode``: there is none yet, and any number here would be read as one.
+    """
+    name = _adopt(command, running)
+    seconds = int(time.time() - running.started)
+    # What it printed before the wait, under the same rule — its whole log is already a file.
+    shown = so_far
+    if len(so_far) > output.INLINE_CHARS:
+        shown = limits._head_and_tail(
+            so_far, output._HEAD, output._TAIL, f"the whole output is in {running.log}"
+        )
+    shown += (
+        f"\n\n[Still running after {seconds}s, so it was moved to the background as `{name}` "
+        f"instead of being stopped. Nothing was lost and nothing needs running again. "
+        f"`shell` with name '{name}' (and `wait`) waits for it and shows what it prints from "
+        f"here; `shell` with name '{name}' and `stop` stops it. If you end the turn instead, it "
+        f"reports back here when it finishes.]"
+    )
+    return {"running": True, "process": name, "outputFile": str(running.log), "output": shown}
+
+
+def _adopt(command: str, running: limits.StillRunning) -> str:
+    """Put a command the shell left running into the background-process registry. Returns its name.
+
+    From then on it is the same as one `start_process` started: `check_process` reads what it
+    prints after what the shell already showed, `stop_process` stops its whole group, it is
+    listed for this conversation alone, and when it ends the conversation is told.
+
+    This belongs in `Processes` as an `adopt` beside `start`, and is here only because
+    `processes.py` has uncommitted edits from another session. It uses the registry's own lock,
+    key and `Background` record, so moving it there is a cut and paste.
+
+    Adopted even when `MAX_RUNNING` are already going. That cap stops a loop from starting
+    servers; this command was started already, and stopping it would throw away the very
+    work this exists to keep. `start_process` will refuse the next start until one is stopped.
+    """
+    chat = session_context.current()
+    name = f"shell-{running.process.pid}"
+    try:
+        pgid = os.getpgid(running.process.pid)
+    except OSError:
+        pgid = running.process.pid  # its own group's leader, by `start_new_session`
+    registry = process_service.processes
+    with registry._lock:
+        registry._reap()
+        registry._running[process_service._key(chat, name)] = process_service.Background(
+            name=name,
+            command=command,
+            cwd=running.cwd,
+            process=running.process,
+            log=running.log,
+            started=running.started,
+            pgid=pgid,
+            read_to=running.read_to,
+            conversation_id=chat,
+        )
+    # The other session's edit makes the panel hear a process end the moment it does. Looked up
+    # rather than imported, so this keeps working whether or not that edit lands; without it the
+    # scheduler's thirty-second check reports the end instead.
+    announce = getattr(process_service, "_announce_when_it_ends", None)
+    if callable(announce):
+        announce(running.process, name, chat)
+    process_service._changed(chat)
+    return name
+
+
 @tool(
     "shell",
-    "Run a shell command on your person's computer, from your own folder. Returns combined "
-    "stdout/stderr and the exit code. Their shell, their PATH, their installed programs — so "
-    "build and run things, use the tools already there, poke around. You are NOT root and "
-    "this is not a private box: anything destructive, and anything outside your folder, needs "
-    "their yes and will be refused until they give it. To delete something use delete_file, "
-    "not `rm` — it goes to the Trash and `rm` cannot be undone by anyone. "
-    "This WAITS for the command to finish, so only use it for things that finish: a server or "
-    "a watcher goes to start_process, and a test suite to run_tests. Don't reach for "
-    "`nohup … &` — it is refused here, because it would hand you a pid and nothing else. "
-    "Nothing can answer a prompt either, so pass the flag that avoids the question "
-    "(`-y`, `--yes`, `--no-input`) rather than hoping. "
-    "\n\n"
-    "WRITE A SCRIPT INSTEAD OF PIPING ONE IN, whenever you will do the same kind of thing twice, "
-    "or anything that CHANGES a live system — a database, an accounting system, someone's "
-    "account. Put it in `.kith/scratch/` and run it by name: a heredoc runs the moment you send "
-    "it, so there is nothing to read first and nothing to run again, while a file can be checked, "
-    "fixed and shown to them. Put credentials in that file once and import it, rather than "
-    "writing the key into the record on every command.",
-    {"command": {**STR, "description": "The shell command to run."}},
-    required=("command",),
+    (
+        "Run a shell command on your person's computer, from your own folder. Returns combined "
+        "stdout/stderr and the exit code. Their shell, their PATH, their installed programs — so "
+        "build and run things, use the tools already there, poke around. You are NOT root and "
+        "this is not a private box: anything destructive, and anything outside your folder, needs "
+        "their yes and will be refused until they give it. To delete something use delete_file, "
+        "not `rm` — it goes to the Trash and `rm` cannot be undone by anyone. Up to 50 KB of "
+        "output comes back whole, failed or not; past that, its start and end and the path of a "
+        "file holding all of it. It waits up to three minutes; a command still going then moves "
+        "to the background instead of being stopped, and you get its name.\n\nLONG-RUNNING "
+        "COMMANDS — dev servers, watchers, builds that take minutes: pass `background` with a "
+        "`name`. It returns at once; when it exits, its exit code and last output come back to "
+        "you on their own — never poll. `name` with no command reads what it printed since you "
+        "last looked (no name lists all; `wait` blocks until it finishes). `name` with `stop` "
+        "ends it and what it started. Leave a server your person is using running, and say where "
+        "it is. Test suites go to `check` tests. `nohup … &` is refused here. Nothing can answer a prompt either, so "
+        "pass the flag that avoids the question (`-y`, `--yes`, `--no-input`) rather than hoping. "
+        "\n\nWRITE A SCRIPT INSTEAD OF PIPING ONE IN, whenever you will do the same kind of thing "
+        "twice, or anything that CHANGES a live system — a database, an accounting system, "
+        "someone's account. Put it in `.kith/scratch/` and run it by name: a heredoc runs the "
+        "moment you send it, so there is nothing to read first and nothing to run again, while a "
+        "file can be checked, fixed and shown to them. Put credentials in that file once and "
+        "import it, rather than writing the key into the record on every command."
+    ),
+    {
+        "command": {**STR, "description": "The shell command to run."},
+        "background": {
+            **BOOL,
+            "description": "Start it in the background and return at once. Give it a `name`.",
+        },
+        "name": {
+            **STR,
+            "description": "A background command's short name, e.g. 'dev-server'. Alone: what it printed since you last looked.",
+        },
+        "wait": {
+            **INT,
+            "description": "With `name` alone: seconds to wait for it to finish first, up to 300.",
+        },
+        "stop": {**BOOL, "description": "With `name`: end it and everything it started."},
+    },
+    required=(),
 )
 def shell(path: Path, args: dict):
-    return _shell(args["command"])
+    """One tool for a command, however long it runs.
+
+    `process` was a second tool for the same thing — a command, given a name — and the line
+    between them was a guess made *before* running: will this end in three minutes? When the
+    guess was wrong the shell already handed the command to the background registry (`_adopt`),
+    so the registry, the panel that reads it, and the report when it ends were always the same
+    either way. The flag says up front what the hand-over decided afterwards. Following a named
+    one and stopping it are the same registry's `check` and `stop`, so the group kill and the
+    "since you last looked" read stay exactly what they were.
+    """
+    from kith.tools import code
+
+    command = str(args.get("command") or "").strip()
+    name = str(args.get("name") or "").strip()
+    if args.get("stop"):
+        if not name:
+            return {"error": "Say which one to stop: its `name`."}
+        return code.stop_process(path, {"name": name})
+    if command and args.get("background"):
+        return code.start_process(path, {"command": command, "name": name or _name_for(command)})
+    if command:
+        return _shell(command)
+    return code.check_process(path, {"name": name, "wait": args.get("wait")})
+
+
+def _name_for(command: str) -> str:
+    """A handle for a background command that was not given one: its first words, slugged."""
+    words = re.sub(r"[^a-z0-9]+", "-", command.lower()).strip("-")
+    return words[:24].rstrip("-") or "job"
+
+
+def _shell_mode(args: dict) -> str:
+    if args.get("stop"):
+        return "stop"
+    if str(args.get("command") or "").strip():
+        return "background" if args.get("background") else ""
+    return "follow"
+
+
+actions.MODES["shell"] = _shell_mode
 
 
 @tool(
     "read_file",
-    "Read files from your computer (relative paths are under your own folder). `paths` is a "
-    "LIST — when you know you need four files, ask for all four here rather than calling this "
-    "four times: it is one round instead of four, at the same cost in tokens. Output is "
-    "line-numbered. A screenshot or image is shown to you as a picture instead, so you can "
-    "judge what you actually made. For anything big, don't read it whole — pass `symbol` to "
-    "get one function or class by name, or grep to find the line you want and read a window "
-    "with `offset`/`limit`, which window every file you asked for. `symbol` is the exception "
-    "and needs a single path — a name can be defined in several of them and there would be no "
-    "right answer. A read without a range returns the first 400 lines and tells you if there's "
-    "more. The first file you open under a folder with a CLAUDE.md or AGENTS.md — there or in "
-    "any folder above it, up to the repository's top — brings those rules with it, so you never "
-    "need to go and read them yourself.",
+    (
+        "Read files from your computer (relative paths are under your own folder). `paths` is a "
+        "LIST — when you know you need four files, ask for all four here rather than calling this "
+        "four times: it is one round instead of four, at the same cost in tokens. Output is "
+        "line-numbered. A screenshot or image is shown to you as a picture instead, so you can "
+        "judge what you actually made. For anything big, don't read it whole — pass `symbol` to "
+        "get one function or class by name, or grep to find the line you want and read a window "
+        "with `offset`/`limit`, which window every file you asked for. `symbol` is the exception "
+        "and needs a single path — a name can be defined in several of them and there would be no "
+        "right answer. A read without a range returns up to 2,000 lines (about 40 KB) and tells "
+        "you if there's more. The first file you open under a folder with a CLAUDE.md or "
+        "AGENTS.md — there or in any folder above it, up to the repository's top — brings those "
+        "rules with it, so you never need to go and read them yourself."
+    ),
     {
         "paths": {
             **LIST_STR,
@@ -81,10 +238,11 @@ def shell(path: Path, args: dict):
         "symbol": {
             **STR,
             "description": (
-                "Read just this definition — 'server_for', or 'Manager.server_for' when several "
-                "classes have one by that name. You do not need to know where it is, and it "
-                "gets you the whole thing rather than a window that might stop halfway. If you "
-                "also pass offset/limit they are used only if the name is not found."
+                "Read just this definition — 'server_for', or 'Manager.server_for' when "
+                "several classes have one by that name. You do not need to know where it is, "
+                "and it gets you the whole thing rather than a window that might stop "
+                "halfway. If you also pass offset/limit they are used only if the name is not "
+                "found."
             ),
         },
         "offset": {**INT, "description": "1-based line to start at (optional)."},
@@ -278,10 +436,12 @@ def _read_symbol(wanted: str, symbol: str, offset=None, limit=None) -> str:
 
 @tool(
     "write_file",
-    "Write (or overwrite) a file on your computer, creating parent folders as needed. For a "
-    "file that already exists, use edit_files instead: rewriting a whole file to alter one "
-    "line costs you the file again in output, silently loses anything you did not retype, "
-    "and flattens its formatting a little more each time.",
+    (
+        "Write (or overwrite) a file on your computer, creating parent folders as needed. For a "
+        "file that already exists, use edit_files instead: rewriting a whole file to alter one "
+        "line costs you the file again in output, silently loses anything you did not retype, and "
+        "flattens its formatting a little more each time."
+    ),
     {"path": STR, "content": STR},
     required=("path", "content"),
 )
@@ -367,15 +527,31 @@ _EDIT = {
 
 @tool(
     "edit_files",
-    "Change files by replacing exact pieces of text — one edit or twenty, in one call. `old` "
-    "must appear EXACTLY once in its file, whitespace and indentation included: copy it "
-    "verbatim from a read you did THIS turn, not from memory. If it appears more than once you "
-    "are told how many, and you either include surrounding lines to pin down the one you mean "
-    "or pass replace_all. All or nothing — a batch that fails leaves every file untouched and "
-    "names the edit that was wrong. Edits to the same file apply in the order given, so a later "
-    "one can build on an earlier one. You get back a combined diff: read it, that is how you "
-    "check you changed what you intended.",
+    (
+        "Change files by replacing exact pieces of text — one edit or twenty, in one call. `old` "
+        "must appear EXACTLY once in its file, whitespace and indentation included: copy it "
+        "verbatim from a read you did THIS turn, not from memory. If it appears more than once "
+        "you are told how many, and you either include surrounding lines to pin down the one you "
+        "mean or pass replace_all. All or nothing — a batch that fails leaves every file "
+        "untouched and names the edit that was wrong. Edits to the same file apply in the order "
+        "given, so a later one can build on an earlier one. You get back a combined diff: read "
+        "it, that is how you check you changed what you intended.\n\nTo RENAME a function, class "
+        "or method, pass `rename` instead of editing each use: it changes the name at every real "
+        "use, across files, and leaves the same word in comments and strings alone (needs a "
+        "language server)."
+    ),
     {
+        "rename": {
+            "type": "object",
+            "description": "Instead of `edits`: {path: the file it is defined in, name, new_name, near_line?}.",
+            "properties": {
+                "path": {"type": "string"},
+                "name": {"type": "string"},
+                "new_name": {"type": "string"},
+                "near_line": {"type": "integer"},
+            },
+            "required": ["path", "name", "new_name"],
+        },
         "edits": {
             "type": "array",
             "description": "The edits to apply, in order.",
@@ -384,9 +560,9 @@ _EDIT = {
                 "properties": dict(_EDIT),
                 "required": ["path", "old", "new"],
             },
-        }
+        },
     },
-    required=("edits",),
+    required=(),
 )
 def edit_files(path: Path, args: dict):
     """One tool for one edit and for twenty, and it accepts either shape.
@@ -404,6 +580,12 @@ def edit_files(path: Path, args: dict):
     and once beside it — to describe a shape nothing is ever shown. That duplication was the
     whole of the merge's token saving, spent on a second way to say the same thing.
     """
+    if isinstance(args.get("rename"), dict):
+        # Measured 2026-12-06: offered as `search` rename it was used 0 times in 15; the model
+        # reached for this tool instead, because renaming is changing files.
+        from kith.tools import semantics
+
+        return semantics._rename(path, args["rename"])
     raw = args.get("edits")
     if raw is None and args.get("path"):
         raw = [{key: args[key] for key in _EDIT if key in args}]
@@ -439,9 +621,11 @@ def edit_files(path: Path, args: dict):
 
 @tool(
     "delete_file",
-    "Put a file or folder in the Trash. Use this rather than `rm` in the shell — it goes "
-    "to the Trash, so your person can get it back if you were wrong about which one they "
-    "meant, and `rm` cannot be undone by anyone.",
+    (
+        "Put a file or folder in the Trash. Use this rather than `rm` in the shell — it goes to "
+        "the Trash, so your person can get it back if you were wrong about which one they meant, "
+        "and `rm` cannot be undone by anyone."
+    ),
     {"path": STR},
     required=("path",),
 )
@@ -454,25 +638,6 @@ def delete_file(path: Path, args: dict):
     return {"trashed": args["path"], "where": sandbox.remove(args["path"])}
 
 
-@tool(
-    "check_code",
-    "What is wrong with the code, right now. Give a FILE and you get the language server's "
-    "answer in milliseconds — type errors, undefined names, unused imports — which is what to "
-    "do straight after editing something, while you still remember making the mistake. Give a "
-    "folder (or nothing) and it runs whatever the project is actually checked with: "
-    "TypeScript, ruff, its build. It works out what to run from what is in the folder, so you "
-    "do not have to know. The project check is the one to run before you say a job is done. "
-    "If you changed something a person uses, use it too: `browser` open it, do the thing, `wait` "
-    'for the result and read the `errors` — "the build passed" is not "it works".',
-    {
-        "path": {
-            **STR,
-            "description": "A file for the immediate per-file check, or a project folder for "
-            "the full one (default: your whole folder).",
-        }
-    },
-    required=(),
-)
 def check_code(path: Path, args: dict):
     """Per-file and whole-project are the same question over two scopes.
 
@@ -500,20 +665,6 @@ def check_code(path: Path, args: dict):
     return sandbox.check_code(str(wanted))
 
 
-@tool(
-    "glob",
-    "Find files by name, newest first — 'where are the tests', 'which components exist'. Use "
-    "`**/*.tsx` style patterns, or omit the pattern to just list a folder. grep searches inside "
-    "files; this searches their names.",
-    {
-        "pattern": {
-            **STR,
-            "description": "A glob like '**/*.py' or 'test_*.py'. Omit to list the folder.",
-        },
-        "path": {**STR, "description": "Folder to search under (default: your whole folder)."},
-    },
-    required=(),
-)
 def glob(path: Path, args: dict):
     """Listing a directory is a glob with no pattern, so it is not a second tool.
 
@@ -533,127 +684,6 @@ def glob(path: Path, args: dict):
     return sandbox.glob(pattern, where)
 
 
-@tool(
-    "changes",
-    "What has changed in your folder. By default the diff of everything since your last "
-    "`commit` — check it before you claim something is done: it catches the edit you made and "
-    "forgot, and if it is longer than you expected you have work you have not recorded. Pass a "
-    "path to narrow it, or `commits` for the last N recorded points instead, which is how you "
-    "pick up where you left off.",
-    {
-        "path": {**STR, "description": "Optional file or folder to limit the diff to."},
-        "commits": {
-            **INT,
-            "description": "Show the last N recorded commits instead of the uncommitted diff.",
-        },
-    },
-    required=(),
-)
-def changes(path: Path, args: dict):
-    """Uncommitted and committed are one question — "what changed here" — asked over two
-    windows, so they are one tool with an argument rather than `changes` and `history`."""
-    raw = args.get("commits")
-    if raw:
-        # A bad number is the default, not a `ValueError` in the model's face.
-        try:
-            many = int(raw)
-        except (TypeError, ValueError):
-            many = 20
-        # `path` is declared on this tool, so dropping it here answered a question about one
-        # folder with the history of the whole repository — confidently, with nothing in the
-        # result to say the scope had been thrown away.
-        return sandbox.log(many, args.get("path") or None)
-    return sandbox.diff(args.get("path") or None)
-
-
-@tool(
-    "publish",
-    "Send your committed work to where the project came from, and bring down what other people "
-    "have pushed. Do this after a commit somebody else needs, and before picking up work in a "
-    "project other people touch — nothing arrives on its own, so a board that looks quiet may "
-    "only be unfetched. 'check' only asks the remote what it has: it fetches without merging, "
-    "so it is the one that is safe mid-job and the one that works with a dirty tree.",
-    {
-        "direction": {
-            **STR,
-            "enum": ["out", "in", "both", "check"],
-            "description": "'out' pushes, 'in' pulls, 'both' pulls then pushes, 'check' only fetches.",
-        }
-    },
-    required=(),
-)
-def publish(path: Path, args: dict):
-    """Pulling before pushing, when both are asked for: a push from behind is rejected, and
-    being told to pull afterwards is a round spent learning what the order already knew.
-
-    **'check' is here because reading the remote is separate from taking it in.** What the
-    system prompt tells him about a project's folder is read locally — the commit count comes
-    from refs the last fetch left on disk, so a repository nobody has fetched in a week reports
-    "level with the remote" and is nothing of the kind. `workspace.standing` says how long it
-    has been precisely because of that. `pull` cannot serve here: it refuses outright when the
-    tree is dirty, which is the state somebody mid-job is always in, so "has anything arrived"
-    would mean putting the work down first. It was its own tool, `check_remote`, and a fourth
-    direction on the tool that already owns talking to the remote is the same thing without a
-    second schema or a second decision.
-    """
-    which = str(args.get("direction") or "both").strip().lower()
-    if which == "check":
-        return {"remote": sandbox.fetch()}
-    said = {}
-    if which in ("in", "both"):
-        said["in"] = sandbox.pull()
-    if which in ("out", "both"):
-        said["out"] = sandbox.push()
-    return said
-
-
-@tool(
-    "commit",
-    "Save a point in your folder's history, with a message saying what you did. Do this when "
-    "something works — a feature finished, a bug fixed, a checker passing — not on every step "
-    "and not mid-change. A commit is a claim that this is a coherent point worth coming back "
-    "to, so make it when that is true: it is how you can undo a wrong turn, and how your "
-    "person can review what you did while they were away. Check `changes` first if you are not "
-    "sure what you are about to record.",
-    {
-        "message": {
-            **STR,
-            "description": "What this change does, in one line. Written for someone reading "
-            "the history later, not for you now.",
-        }
-    },
-    required=("message",),
-)
-def commit(path: Path, args: dict):
-    summary = sandbox.commit_all(args.get("message") or "")
-    if not summary:
-        return {"committed": False, "note": "Nothing had changed, so there was nothing to record."}
-    return {"committed": True, "changed": summary}
-
-
-@tool(
-    "grep",
-    "Search files for a pattern (ripgrep) and get back matching lines with "
-    "file:line numbers — your way to find the needle without loading whole "
-    "haystacks into your head. Then read_file just that slice. Supports a glob "
-    "filter like '*.py'. "
-    "If the thing you are looking for is the NAME of a function, class or method, use "
-    "find_symbol instead: this matches characters, so it also returns the word in comments, "
-    "in strings, inside longer names, and every unrelated variable that happens to share it — "
-    "and you pay for reading all of that to find out which is which.",
-    {
-        "patterns": {
-            **LIST_STR,
-            "description": (
-                "Regexes or literals to search for. A LIST — when you have three things to "
-                "look for, put all three here rather than grepping three times."
-            ),
-        },
-        "path": {**STR, "description": "File or directory to search (default: your whole folder)."},
-        "glob": {**STR, "description": "Optional filename filter, e.g. '*.md'."},
-    },
-    required=("patterns",),
-)
 def grep(path: Path, args: dict):
     wanted = many(args, "patterns", "pattern")
     if not wanted:
@@ -663,3 +693,68 @@ def grep(path: Path, args: dict):
         return sandbox.grep(wanted[0], where, only)
     # Headed and joined, for the same reason `_read_several` joins: one shape out of one tool.
     return "\n\n".join(f"===== {one} =====\n{sandbox.grep(one, where, only)}" for one in wanted)
+
+
+def _files(path: Path, args: dict):
+    wanted = many(args, "patterns", "pattern")
+    if len(wanted) <= 1:
+        return glob(path, {"pattern": wanted[0] if wanted else "", "path": args.get("path")})
+    return {one: glob(path, {"pattern": one, "path": args.get("path")}) for one in wanted}
+
+
+def _definitions(path: Path, args: dict):
+    from kith.tools import semantics
+
+    return semantics._find(path, args)
+
+
+_SEARCH_ACTIONS = {
+    "files": (_files, ()),
+    "text": (grep, ("patterns",)),
+    "definitions": (_definitions, ("name",)),
+}
+actions.MERGED.add("search")
+
+
+@tool(
+    "search",
+    (
+        "Find things in code without reading it all. `files`: files by name, newest first — "
+        "'where are the tests', 'which components exist'. Use `**/*.tsx` style patterns, or none "
+        "to list a folder. `text`: search inside files (ripgrep) and get back matching lines with "
+        "file:line numbers — your way to find the needle without loading whole haystacks into "
+        "your head; then read_file just that slice. `definitions`: where a function, class or "
+        "method is defined and used. If what you are looking for is the NAME of one, use this "
+        "rather than `text`: text matching also returns the word in comments, in strings, inside "
+        "longer names, and every unrelated variable that happens to share it — and you pay for "
+        "reading all of that to find out which is which. To rename one, `edit_files` `rename`."
+    ),
+    {
+        "action": actions.action(_SEARCH_ACTIONS, "What to look for."),
+        "patterns": {
+            **LIST_STR,
+            "description": (
+                "files: name globs like '**/*.py' (none lists the folder). text: regexes or "
+                "literals — a LIST: when you have three things to look for, put all three here "
+                "rather than searching three times."
+            ),
+        },
+        "path": {
+            **STR,
+            "description": (
+                "files / text: where to look (default: your whole folder). definitions: the file "
+                "the name appears in (exact, via the language server) or a folder (parser, 19 "
+                "languages)."
+            ),
+        },
+        "glob": {**STR, "description": "text: only files whose name matches, e.g. '*.md'."},
+        "name": {**STR, "description": "definitions: the exact function, class or method name."},
+        "near_line": {
+            **INT,
+            "description": "definitions: a line, to pick the right one when the name repeats.",
+        },
+    },
+    required=("action",),
+)
+def search(path: Path, args: dict):
+    return actions.dispatch("search", path, args, _SEARCH_ACTIONS)

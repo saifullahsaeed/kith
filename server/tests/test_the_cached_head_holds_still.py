@@ -31,10 +31,13 @@ from kith import tools
 from kith.config import default_config
 from kith.infra.db import repositories as repo
 from kith.kernel import clock
+from kith.services import task_list
 from kith.services.turn.prompt import _build_messages
 
 WINTER_MORNING = datetime(2026, 1, 5, 9, 0, tzinfo=UTC)
 SUMMER_MIDNIGHT = datetime(2031, 7, 19, 23, 59, tzinfo=UTC)
+#: The conversation the builds below are for, so its task list is part of what changes between them.
+CHAT = "test-cached-head"
 
 
 @contextlib.contextmanager
@@ -77,15 +80,22 @@ def _the_clock_reads(moment: datetime):
         yield
 
 
+@pytest.fixture(autouse=True)
+def no_list_held_over():
+    """The task list is cached per conversation in the process; each test starts without one."""
+    task_list.forget(CHAT)
+    yield
+    task_list.forget(CHAT)
+
+
 def _he_gets_on_with_things() -> None:
     """One of everything the present-state block reports, added between two builds of the head."""
     db = kith.settings.AGENT_DB_PATH
     project = repo.projects.add_project(db, "Launch", "the thing he is working on")
     repo.memories.add_memory(db, "His person prefers terse answers.", level="core")
     repo.memories.add_memory(db, "The launch is on Friday.", project_id=project["id"])
-    repo.tasks.add_task(db, "Write the release notes")
+    task_list.apply(CHAT, {"tasks": [{"title": "Write the release notes", "steps": [{"text": "Draft"}]}]})
     repo.reminders.add_reminder(db, "2031-07-20T08:00:00+00:00", "Ship it")
-    repo.journal.add_journal(db, "Started on the release notes.")
 
 
 class TestThePersonaHeadHoldsStill:
@@ -110,10 +120,10 @@ class TestThePersonaHeadHoldsStill:
         prompt builder, so the present-state block is assembled — clock and all — and must land
         somewhere other than here."""
         with _the_clock_reads(WINTER_MORNING):
-            first = _build_messages([{"role": "user", "content": "morning"}], default_config(), "")[0]
+            first = _build_messages([{"role": "user", "content": "morning"}], default_config(), CHAT)[0]
         _he_gets_on_with_things()
         with _the_clock_reads(SUMMER_MIDNIGHT):
-            later = _build_messages([{"role": "user", "content": "still there?"}], default_config(), "")[0]
+            later = _build_messages([{"role": "user", "content": "still there?"}], default_config(), CHAT)[0]
         assert first["role"] == "system"
         assert json.dumps(first, sort_keys=True) == json.dumps(later, sort_keys=True)
 

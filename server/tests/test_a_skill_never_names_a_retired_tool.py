@@ -95,10 +95,12 @@ def _one_edit_apart(word: str, name: str) -> bool:
 class TestTheGuardItself:
     def test_it_would_catch_the_one_that_shipped(self):
         """The regression, pinned. `check_remote` sat in `running-a-project` after it became
-        `publish` — and the milestone tools that shipped beside it are gone altogether."""
+        `publish` — which has since become a git command run with `shell` itself — and the
+        milestone tools that shipped beside it are gone altogether."""
         stale = _retired()
         assert "check_remote" in stale
-        assert "publish" in stale["check_remote"]
+        assert "shell" in stale["check_remote"]
+        assert "publish" in stale, "the tool it became was retired in turn"
         assert "add_milestone" in stale
 
     def test_it_does_not_flag_a_library_call(self):

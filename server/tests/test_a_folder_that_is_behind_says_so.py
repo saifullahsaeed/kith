@@ -100,7 +100,7 @@ class TestReadingItLocally:
         _run("fetch", "-q", cwd=mine)
         git._standing_cache.clear()
 
-        assert "publish" in git.standing(mine)
+        assert "git pull" in git.standing(mine)
 
     def test_unpushed_work_here_is_counted_too(self, clone):
         mine, _ = clone

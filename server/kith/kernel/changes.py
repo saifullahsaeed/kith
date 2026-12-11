@@ -43,6 +43,8 @@ from kith.kernel import events
 #: still does not trust.
 KINDS = (
     "turn",
+    # A conversation's task list changed — see `services/task_list`. It meant a board task until
+    # the board went on 2026-12-06; the conversation is now always the one whose list it is.
     "task",
     "project",
     "message",

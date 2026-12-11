@@ -1,6 +1,6 @@
 """What each editable kind of thing is, in one table.
 
-The UI edits Kith's mind generically: ``DELETE /api/brain/task/12``,
+The UI edits Kith's mind generically: ``DELETE /api/brain/memory/12``,
 ``POST /api/brain/note``. That keeps the frontend small, but it needs the server to
 turn a *string* into the right repository call — and that used to be three functions
 of ``if kind == "…"``, 38 branches in total, each one repeating the same shape.
@@ -54,18 +54,6 @@ class Kind:
         if found is None:
             raise ValueError(f"cannot {action} a {self.name}")
         return found
-
-
-def _task_edit(path, task_id, data: dict):
-    """Update a task from the panel — a card dragged between columns, or a field edited."""
-    return repo.tasks.update_task(
-        path,
-        task_id,
-        data.get("status"),
-        data.get("goal"),
-        data.get("priority"),
-        data.get("description"),
-    )
 
 
 def _make_reminder(path, data: dict) -> dict:
@@ -132,40 +120,12 @@ KINDS: dict[str, Kind] = {
             add=_memory_add,
             edit=_memory_edit,
         ),
-        Kind("journal", remove=repo.journal.delete_journal),
-        Kind(
-            "task",
-            remove=repo.tasks.delete_task,
-            add=lambda p, d: repo.tasks.add_task(
-                p,
-                d.get("goal", ""),
-                d.get("priority") or "normal",
-                d.get("description") or "",
-                d.get("status") or "planning",
-                "user",
-                d.get("project_id"),
-            ),
-            edit=_task_edit,
-        ),
         Kind(
             "project",
             remove=repo.projects.delete_project,
             add=lambda p, d: repo.projects.add_project(p, d.get("name", ""), d.get("description") or ""),
             edit=lambda p, k, d: repo.projects.update_project(
                 p, k, d.get("status"), d.get("name"), d.get("description")
-            ),
-        ),
-        Kind(
-            "checklist_item",
-            remove=repo.tasks.delete_checklist_item,
-            add=lambda p, d: repo.tasks.add_checklist_item(p, int(d["task_id"]), d.get("text", "")),
-            edit=lambda p, k, d: repo.tasks.set_checklist_item(p, k, d.get("done"), d.get("text")),
-        ),
-        Kind(
-            "deliverable",
-            remove=repo.tasks.delete_deliverable,
-            add=lambda p, d: repo.tasks.add_deliverable(
-                p, int(d["task_id"]), d.get("kind") or "text", d.get("title", ""), d.get("content", "")
             ),
         ),
         Kind(
@@ -184,7 +144,6 @@ KINDS: dict[str, Kind] = {
             remove=repo.messages.delete_message,
             add=lambda p, d: repo.messages.add_message(p, d.get("body", ""), "user"),
         ),
-        Kind("source", remove=repo.sources.delete_source),
         Kind(
             "schedule",
             remove=repo.schedules.delete_schedule,

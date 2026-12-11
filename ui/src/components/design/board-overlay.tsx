@@ -1,23 +1,32 @@
 /**
  * The board, over the conversation that produced it.
  *
- * Opened from a tool result in the thread, because that is where the designs arrive. The task it
- * belongs to is looked up here rather than passed in — a deliverable result carries its
- * `task_id` and nothing else, and every other fact the board needs (which files, what they are
- * called, which project anchors their paths) is one request away.
+ * Opened from the thread — a `show_canvas` result, a design thumbnail — or by him, through the
+ * showing state. Every opener hands it everything it needs: which board (and so which
+ * arrangement file), the designs on it, and the project their paths are anchored to. It used to
+ * look a task up here for the list of designs; there are no tasks any more, and the designs come
+ * with the request.
  *
  * Covering the pane rather than splitting it: a board is for comparing six things at 34%, and a
  * 400px column would make that the same unreadable strip the editor already was.
  */
-import { RefreshCw, X } from "lucide-react";
-import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { X } from "lucide-react";
+import { Suspense, useEffect } from "react";
 
-import { DesignBoardPage } from "@/components/design/design-board-page";
-import { fetchTaskDetail } from "@/lib/backend/brain";
 import { useBoardOverlay } from "@/lib/design/board-overlay";
+import { lazyScreen } from "@/lib/lazy-screen";
 import { looksLikeADesign } from "@/lib/design/detect";
 import { useShowing } from "@/lib/design/use-showing";
+
+/**
+ * The board and its editor, fetched when a board first opens (or when the window is idle — it is
+ * on the workspace's warm list). It was in the entry chunk: the arrangement canvas, the editor,
+ * the inspector and `html-to-image`, parsed on every launch for a screen most launches never
+ * open. The *preview* of a design (`DesignView`) stays eager — it draws inline in the thread.
+ */
+export const DesignBoardPage = lazyScreen(() =>
+  import("@/components/design/design-board-page").then((m) => m.DesignBoardPage),
+);
 
 export function BoardOverlay() {
   // He can open this himself — `show_canvas` sets a small piece of state and this is what
@@ -37,36 +46,9 @@ export function BoardOverlay() {
     return () => removeEventListener("keydown", escape);
   }, [open, hide]);
 
-  const task = useQuery({
-    queryKey: ["task", open?.taskId],
-    queryFn: () => fetchTaskDetail(open!.taskId),
-    enabled: !!open,
-  });
-
   if (!open) return null;
 
-  /* Nothing renders until the task has answered.
-   *
-   * The board writes its arrangement to a path anchored against a project, and both entry points
-   * open with `projectId: null` because a deliverable result carries only a task id. Reads
-   * tolerate a wrong anchor — the workspace route searches by name — but writes never do. So a
-   * write landing before this query resolved would create a second `task-N.board.json` at the
-   * workspace root, and from then on the two would take turns being found. */
-  /* The task query is still how the *list* of designs is found, but the project no longer waits
-   * on it: a deliverable carries its own, so a board opened from the thread can anchor its file
-   * before anything else answers. */
-  if (task.isPending && open.projectId == null) {
-    return (
-      <div className="absolute inset-0 z-40 flex items-center justify-center gap-2 bg-background text-sm text-muted-foreground">
-        <RefreshCw className="size-4 animate-spin" />
-        Opening the canvas…
-      </div>
-    );
-  }
-
-  const designs = (task.data?.deliverables ?? [])
-    .filter((one) => looksLikeADesign(one.kind, one.content))
-    .map((one) => ({ file: one.content, title: one.title }));
+  const designs = open.designs.filter((one) => looksLikeADesign("file", one.file));
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col bg-background">
@@ -76,7 +58,7 @@ export function BoardOverlay() {
           bar." This one did not, and the lights sat on top of the design's title. */}
       <div className="window-drag-region window-controls-gap flex shrink-0 items-center gap-3 border-b border-border/70 px-4 py-2">
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-medium">{task.data?.goal ?? open.title ?? "Designs"}</div>
+          <div className="truncate text-sm font-medium">{open.title || "Canvas"}</div>
           <div className="truncate text-xs text-muted-foreground">
             {designs.length} design{designs.length === 1 ? "" : "s"} · Esc to close
           </div>
@@ -92,11 +74,11 @@ export function BoardOverlay() {
       </div>
 
       <div className="min-h-0 flex-1">
-        <DesignBoardPage
-          taskId={open.taskId}
-          projectId={task.data?.project_id ?? open.projectId}
-          designs={designs}
-        />
+        {/* Keyed by the board, so opening another one starts from its own file rather than
+            carrying an arrangement in progress across — and writing it to the wrong path. */}
+        <Suspense fallback={<div className="text-muted-foreground flex h-full items-center justify-center text-ui">Opening the canvas…</div>}>
+          <DesignBoardPage key={open.board} board={open.board} projectId={open.projectId} designs={designs} />
+        </Suspense>
       </div>
     </div>
   );

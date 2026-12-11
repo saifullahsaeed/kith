@@ -49,7 +49,7 @@ export function UpdatePill({ onOpen }: { onOpen: () => void }) {
       size="sm"
       onClick={onOpen}
       title={`Kith ${data.latest} is out — you are on ${data.current}`}
-      className="bg-kith-soft text-kith hover:bg-kith-soft hover:text-kith ring-kith/20 h-7 gap-1.5 rounded-full px-2.5 text-[11px] ring-1"
+      className="bg-kith-soft text-kith hover:bg-kith-soft hover:text-kith ring-kith/20 h-7 gap-1.5 rounded-full px-2.5 text-ui-xs ring-1"
     >
       <ArrowUpCircle className="size-3.5" />
       {data.latest}
@@ -74,7 +74,9 @@ export function UpdateFooter() {
   };
 
   return (
-    <div className="border-border/60 mt-4 border-t px-2.5 pt-3">
+    // `shrink-0` and its own bottom padding: it is the last thing in a full-height nav, and with
+    // neither the version line sat on the window's bottom edge, half cut off on a short window.
+    <div className="border-border/60 shrink-0 border-t px-5 pt-2.5 pb-3">
       {data?.newer ? (
         <a
           href={data.download || data.page}
@@ -84,15 +86,15 @@ export function UpdateFooter() {
         >
           <ArrowUpCircle className="size-4 shrink-0" />
           <span className="min-w-0 flex-1">
-            <span className="block text-[12px] font-medium">Kith {data.latest} is out</span>
-            <span className="block text-[10px] opacity-70">
+            <span className="block text-ui-sm font-medium">Kith {data.latest} is out</span>
+            <span className="block text-ui-2xs opacity-70">
               {data.download ? "Download the disk image" : "Open the release"}
             </span>
           </span>
         </a>
       ) : null}
 
-      <div className="text-muted-foreground/60 mt-2 flex items-baseline gap-2 px-0.5 text-[10px]">
+      <div className="text-muted-foreground/60 mt-2 flex items-baseline gap-2 px-0.5 text-ui-2xs first:mt-0">
         <span className="font-mono tabular-nums">{version(data)}</span>
         <button
           type="button"
@@ -113,7 +115,7 @@ export function UpdateFooter() {
           to date" are different facts, and a screen that renders them identically will
           eventually tell someone they are current when nothing has looked in a month. */}
       {data?.error ? (
-        <p className="text-muted-foreground/50 mt-1 px-0.5 text-[10px] leading-snug">
+        <p className="text-muted-foreground/50 mt-1 px-0.5 text-ui-2xs leading-snug">
           Could not check for updates.
         </p>
       ) : null}

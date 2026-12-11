@@ -19,7 +19,7 @@
  *   request. Both are spelled out for him when the message is sent (`expandCommand`).
  */
 
-import { DESIGN_PROMPT } from "@/lib/commands";
+import { DESIGN_PROMPT, LEGACY_DESIGN_PROMPTS } from "@/lib/commands";
 
 export type SlashKind = "action" | "prefix";
 
@@ -108,8 +108,8 @@ export function expandCommand(text: string): string {
 /** The token a sent message opened with, so its bubble can draw it the way the box did — from the
  *  word as typed, or from the spelled-out text a transcript read back from the server holds. */
 export function commandChip(text: string): { label: string; rest: string } | null {
-  if (text.startsWith(DESIGN_PROMPT)) {
-    return { label: "/design", rest: text.slice(DESIGN_PROMPT.length) };
+  for (const prompt of [DESIGN_PROMPT, ...LEGACY_DESIGN_PROMPTS]) {
+    if (text.startsWith(prompt)) return { label: "/design", rest: text.slice(prompt.length) };
   }
   const spelled = text.match(SKILL_SPELLED);
   if (spelled) return { label: `/${spelled[1]}`, rest: text.slice(spelled[0].length) };

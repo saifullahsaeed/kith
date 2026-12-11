@@ -921,7 +921,7 @@ function TabButton({
       {state ? (
         <span
           className={cn(
-            "shrink-0 text-[10px] tracking-[0.02em] uppercase",
+            "shrink-0 text-ui-2xs tracking-[0.02em] uppercase",
             STATE_INK[state.tone],
             inBar &&
               !pinned &&

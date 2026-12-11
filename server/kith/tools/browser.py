@@ -182,7 +182,18 @@ FRONTEND_SUFFIXES = (
 
 #: The longest each text argument may be — held here rather than in the schema, which every
 #: request carries: the limits are the same, and a call past one is told which and by how much.
-LIMITS = {"url": 1000, "text": 1000, "code": 8000, "script": 4000, "selector": 200, "into": 200, "path": 300, "name": 120, "login": 40, "key": 40}
+LIMITS = {
+    "url": 1000,
+    "text": 1000,
+    "code": 8000,
+    "script": 4000,
+    "selector": 200,
+    "into": 200,
+    "path": 300,
+    "name": 120,
+    "login": 40,
+    "key": 40,
+}
 #: The most of a list argument.
 MOST = {"files": 10, "sizes": 4}
 
@@ -207,15 +218,48 @@ MOST = {"files": 10, "sizes": 4}
     ),
     {
         "act": {"type": "string", "enum": list(ACTS)},
-        **{key: STR for key in (
-            "url", "login", "name", "path", "tab", "text", "selector", "ref", "into", "key",
-            "code", "id", "action", "geolocation", "locale", "timezone", "level", "filter",
-            "ratio", "script",
-        )},
-        **{key: {"type": "boolean"} for key in (
-            "new_tab", "private", "gone", "slowly", "accept", "reduced_motion", "reset", "all",
-            "full", "labels", "reload", "whole",
-        )},
+        **{
+            key: STR
+            for key in (
+                "url",
+                "login",
+                "name",
+                "path",
+                "tab",
+                "text",
+                "selector",
+                "ref",
+                "into",
+                "key",
+                "code",
+                "id",
+                "action",
+                "geolocation",
+                "locale",
+                "timezone",
+                "level",
+                "filter",
+                "ratio",
+                "script",
+            )
+        },
+        **{
+            key: {"type": "boolean"}
+            for key in (
+                "new_tab",
+                "private",
+                "gone",
+                "slowly",
+                "accept",
+                "reduced_motion",
+                "reset",
+                "all",
+                "full",
+                "labels",
+                "reload",
+                "whole",
+            )
+        },
         **{key: {"type": "number"} for key in ("x", "y", "by")},
         **{key: INT for key in ("count", "hold", "cpu", "status", "width", "height")},
         "button": {"type": "string", "enum": ["left", "right", "middle"]},
@@ -238,7 +282,14 @@ def browser(path: Path, args: dict):
     for key, most in MOST.items():
         if isinstance(args.get(key), list) and len(args[key]) > most:
             return {"error": f"{key} takes at most {most}."}
-    for key, (low, high) in {"count": (1, 3), "hold": (0, 10_000), "cpu": (1, 20), "status": (0, 599), "width": (200, 3840), "height": (200, 2160)}.items():
+    for key, (low, high) in {
+        "count": (1, 3),
+        "hold": (0, 10_000),
+        "cpu": (1, 20),
+        "status": (0, 599),
+        "width": (200, 3840),
+        "height": (200, 2160),
+    }.items():
         if isinstance(args.get(key), int | float) and not low <= args[key] <= high:
             return {"error": f"{key} is {low}–{high}."}
     if act not in ACTS:
@@ -272,7 +323,9 @@ def browser(path: Path, args: dict):
     # again on every later round of the turn.
     for key in ("text", "console", "requests", "request", "value"):
         if isinstance(answer.get(key), str) and len(answer[key]) > MAX_TEXT_CHARS:
-            answer[key] = f"{answer[key][:MAX_TEXT_CHARS]}… [{len(answer[key]) - MAX_TEXT_CHARS:,} more characters]"
+            answer[key] = (
+                f"{answer[key][:MAX_TEXT_CHARS]}… [{len(answer[key]) - MAX_TEXT_CHARS:,} more characters]"
+            )
     return _trimmed(act, answer)
 
 
@@ -480,7 +533,9 @@ _served: dict[tuple[str, str], str] = {}
 def served_url(output: str) -> str:
     """The address a server's output says it is on, preferring the line that says "Local"."""
     clean = _ANSI.sub("", output)
-    found = [(line, match.group(0)) for line in clean.splitlines() for match in [_LOCAL_URL.search(line)] if match]
+    found = [
+        (line, match.group(0)) for line in clean.splitlines() for match in [_LOCAL_URL.search(line)] if match
+    ]
     if not found:
         return ""
     _, url = next(((line, url) for line, url in found if "local" in line.lower()), found[0])
@@ -622,13 +677,20 @@ def _arguments(act: str, args: dict) -> dict | str:
         if not text and not selector and not ref and len(point) < 2:
             return "drag needs what to drag: a ref, its text, a selector, or x and y."
         to = args.get("to")
-        if not isinstance(to, dict) or not any(to.get(key) not in (None, "") for key in ("ref", "text", "selector", "x", "by_x", "by_y")):
+        if not isinstance(to, dict) or not any(
+            to.get(key) not in (None, "") for key in ("ref", "text", "selector", "x", "by_x", "by_y")
+        ):
             return "drag needs `to`: where to drop it — {ref}, {text}, {selector}, {x, y} or {by_x, by_y}."
         return {"text": text, "selector": selector, "ref": ref, **point, "to": to}
     if act == "type":
         if "text" not in args:
             return "type needs the text to type."
-        return {"text": text, "into": str(args.get("into") or ""), "ref": ref, "slowly": args.get("slowly") is True}
+        return {
+            "text": text,
+            "into": str(args.get("into") or ""),
+            "ref": ref,
+            "slowly": args.get("slowly") is True,
+        }
     if act == "press":
         key = str(args.get("key") or "").strip()
         if not key:
@@ -649,7 +711,16 @@ def _arguments(act: str, args: dict) -> dict | str:
     if act == "emulate":
         wanted = {
             key: args[key]
-            for key in ("color_scheme", "reduced_motion", "network", "cpu", "reset", "geolocation", "locale", "timezone")
+            for key in (
+                "color_scheme",
+                "reduced_motion",
+                "network",
+                "cpu",
+                "reset",
+                "geolocation",
+                "locale",
+                "timezone",
+            )
             if args.get(key) is not None
         }
         if not wanted:
@@ -659,16 +730,26 @@ def _arguments(act: str, args: dict) -> dict | str:
             )
         return wanted
     if act == "console":
-        return {"all": args.get("all") is True, **({"level": str(args["level"])} if args.get("level") else {})}
+        return {
+            "all": args.get("all") is True,
+            **({"level": str(args["level"])} if args.get("level") else {}),
+        }
     if act == "network":
-        return {"all": args.get("all") is True, "ref": ref, **({"filter": str(args["filter"])} if args.get("filter") else {})}
+        return {
+            "all": args.get("all") is True,
+            "ref": ref,
+            **({"filter": str(args["filter"])} if args.get("filter") else {}),
+        }
     if act == "downloads":
         return {"id": str(args.get("id") or "").strip(), "path": str(args.get("path") or "").strip()}
     if act == "webmcp":
         payload = args.get("input")
         if payload is not None and not isinstance(payload, dict):
             return "webmcp's input is an object of the tool's arguments, as its input schema says."
-        return {"name": str(args.get("name") or "").strip(), **({"input": payload} if payload is not None else {})}
+        return {
+            "name": str(args.get("name") or "").strip(),
+            **({"input": payload} if payload is not None else {}),
+        }
     if act == "playwright":
         code = str(args.get("code") or "").strip()
         target = str(args.get("path") or "").strip()
@@ -698,7 +779,13 @@ def _arguments(act: str, args: dict) -> dict | str:
             url = str(args.get("url") or "").strip()
             if not url:
                 return 'mock needs url: the address, or a part of it — "/api/orders" — and status, text.'
-            out.update({"url": url, "status": int(args["status"]) if isinstance(args.get("status"), int | float) else 200, "text": str(args.get("text") or "")})
+            out.update(
+                {
+                    "url": url,
+                    "status": int(args["status"]) if isinstance(args.get("status"), int | float) else 200,
+                    "text": str(args.get("text") or ""),
+                }
+            )
             if isinstance(args.get("hold"), int | float) and args["hold"] > 0:
                 out["hold"] = int(args["hold"])
         if action == "clear" and args.get("id"):
@@ -779,7 +866,13 @@ def _upload_files(args: dict, text: str, selector: str, ref: str) -> dict | str:
         resolved.append(str(target))
     if not resolved:
         return "upload needs files: paths of files in your folder."
-    return {"files": resolved, "text": text, "selector": selector, "ref": ref, "into": str(args.get("into") or "")}
+    return {
+        "files": resolved,
+        "text": text,
+        "selector": selector,
+        "ref": ref,
+        "into": str(args.get("into") or ""),
+    }
 
 
 def _pdf(wanted: dict) -> dict:
@@ -821,7 +914,9 @@ def _downloads(wanted: dict) -> dict:
         return {"downloads": answer.get("downloads") or "nothing has been downloaded"}
     held = answer.get("download") or {}
     if not target:
-        return {"download": f"{held.get('id')} {held.get('name')} — {held.get('state')}, {held.get('bytes')} bytes, from {held.get('url')}. Give a path to keep it."}
+        return {
+            "download": f"{held.get('id')} {held.get('name')} — {held.get('state')}, {held.get('bytes')} bytes, from {held.get('url')}. Give a path to keep it."
+        }
     if held.get("state") != "done":
         return {"error": f"{held.get('name')} is {held.get('state')}, so there is nothing whole to keep."}
     # A `blob:` or `data:` download — what most "Export" buttons make — has no host of its own; it
@@ -863,7 +958,9 @@ def _storage(wanted: dict) -> dict:
             sandbox.write_file(path, str(answer.get("state") or ""))
         except Exception as refused:
             return {"error": f"The state was read but not saved: {refused}"}
-        out["saved"] = f"{path} — it holds this site's logins; treat it like a password, and keep it out of git"
+        out["saved"] = (
+            f"{path} — it holds this site's logins; treat it like a password, and keep it out of git"
+        )
     return out
 
 
@@ -926,10 +1023,14 @@ def _playwright(wanted: dict) -> dict:
 
     if wanted.get("path"):
         test = wanted["path"]
-        result = sandbox.run_command(f"npx --no-install playwright test {shlex_quote(test)} --reporter=line", timeout=300)
+        result = sandbox.run_command(
+            f"npx --no-install playwright test {shlex_quote(test)} --reporter=line", timeout=300
+        )
         said = str(getattr(result, "output", "") or "")
         if getattr(result, "exit_code", 1) != 0 and "could not determine executable" in said.lower():
-            return {"error": "@playwright/test is not installed in this project — npm i -D @playwright/test && npx playwright install chromium"}
+            return {
+                "error": "@playwright/test is not installed in this project — npm i -D @playwright/test && npx playwright install chromium"
+            }
         return {"ran": test, "passed": getattr(result, "exit_code", 1) == 0, "output": said[-6_000:]}
 
     now = _browse_raw("tabs") or {}
@@ -939,13 +1040,27 @@ def _playwright(wanted: dict) -> dict:
         _gate("playwright", {})
         got = _browse_raw("storage", {"action": "save"}) or {}
         state = str(got.get("state") or "")
-    viewport = now.get("viewport") if isinstance(now.get("viewport"), dict) else {"width": 1280, "height": 800}
+    viewport = (
+        now.get("viewport") if isinstance(now.get("viewport"), dict) else {"width": 1280, "height": 800}
+    )
     run_id = tokens.token_hex(4)
     job_path = f".kith/scratch/playwright-{run_id}.json"
     script_path = f".kith/scratch/playwright-{run_id}.cjs"
     answer_path = Path(sandbox.resolve(f".kith/scratch/playwright-{run_id}.out.json"))
     fallback = str(_KITH_PLAYWRIGHT) if _KITH_PLAYWRIGHT.exists() else ""
-    sandbox.write_file(job_path, json.dumps({"code": wanted["code"], "url": url, "state": state, "viewport": viewport, "fallback": fallback, "answer": str(answer_path)}))
+    sandbox.write_file(
+        job_path,
+        json.dumps(
+            {
+                "code": wanted["code"],
+                "url": url,
+                "state": state,
+                "viewport": viewport,
+                "fallback": fallback,
+                "answer": str(answer_path),
+            }
+        ),
+    )
     sandbox.write_file(script_path, _RUNNER)
     try:
         result = sandbox.run_command(f"node {script_path} {job_path}", timeout=120)
@@ -1016,7 +1131,9 @@ def _record(wanted: dict) -> dict:
         return {"error": "The recording has no frames — nothing was captured."}
     ffmpeg = _ffmpeg()
     if not ffmpeg:
-        return {"error": f"ffmpeg is not installed, so the {frames} frames were not made into a video. They are in {folder}."}
+        return {
+            "error": f"ffmpeg is not installed, so the {frames} frames were not made into a video. They are in {folder}."
+        }
     target = wanted["path"]
     gif = target.lower().endswith(".gif")
     suffix = ".gif" if gif else ".mp4"
@@ -1027,13 +1144,28 @@ def _record(wanted: dict) -> dict:
     )
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch) / f"recording{suffix}"
-        command = [ffmpeg, "-y", "-loglevel", "error", "-framerate", "2/3", "-i", str(Path(folder) / "frame-%04d.png"), "-vf", filters]
+        command = [
+            ffmpeg,
+            "-y",
+            "-loglevel",
+            "error",
+            "-framerate",
+            "2/3",
+            "-i",
+            str(Path(folder) / "frame-%04d.png"),
+            "-vf",
+            filters,
+        ]
         command += ([] if gif else ["-c:v", "libx264", "-r", "30", "-movflags", "+faststart"]) + [str(out)]
         made = subprocess.run(command, capture_output=True, text=True, timeout=180)
         if made.returncode != 0 or not out.exists():
-            return {"error": f"ffmpeg could not make the recording: {made.stderr.strip()[-300:]}. The frames are in {folder}."}
+            return {
+                "error": f"ffmpeg could not make the recording: {made.stderr.strip()[-300:]}. The frames are in {folder}."
+            }
         try:
-            saved = sandbox.copy_in(str(out), target if target.lower().endswith(suffix) else f"{target}{suffix}")
+            saved = sandbox.copy_in(
+                str(out), target if target.lower().endswith(suffix) else f"{target}{suffix}"
+            )
         except Exception as refused:
             return {"error": f"The recording was made but not saved: {refused}"}
     return {
@@ -1133,7 +1265,11 @@ def _trimmed(act: str, answer: dict) -> dict:
             only = shots[0]
             answer = {
                 **answer,
-                **{key: only.get(key) for key in ("width", "height", "same", "changed", "note") if only.get(key)},
+                **{
+                    key: only.get(key)
+                    for key in ("width", "height", "same", "changed", "note")
+                    if only.get(key)
+                },
             }
             if only.get("png"):
                 answer = {**answer, **_picture(str(only["png"]))}

@@ -215,9 +215,8 @@ def snapshot() -> dict:
 def apply(updates: dict[str, Any]) -> dict[str, Any]:
     """Validate and store a batch of changes, returning their effective values.
 
-    A batch rather than one at a time because related knobs constrain each other —
-    raising the rounds per turn and the landing reserve together should be one save,
-    not a moment where the reserve exceeds the budget.
+    A batch rather than one at a time because related knobs can constrain each other, and
+    a change to two of them should be one save rather than a moment where they disagree.
     """
     if not updates:
         return {}

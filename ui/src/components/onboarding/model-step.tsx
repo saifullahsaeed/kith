@@ -144,14 +144,14 @@ export function ModelStep({
                 "best" means a different model depending on the answer, and picking one
                 on your behalf is what made this a list rather than a leaderboard. */}
             <div className="mt-2.5 flex flex-wrap items-center gap-1">
-              <span className="text-muted-foreground/60 me-1 text-[11px]">Rank by</span>
+              <span className="text-muted-foreground/60 me-1 text-ui-xs">Rank by</span>
               {RANKINGS.map((option) => (
                 <button
                   key={option.key}
                   type="button"
                   onClick={() => setRanking(option)}
                   className={cn(
-                    "rounded-md px-2 py-1 text-[11px] transition-colors",
+                    "rounded-md px-2 py-1 text-ui-xs transition-colors",
                     option.key === ranking.key
                       ? "bg-kith-soft text-kith font-medium"
                       : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
@@ -161,7 +161,7 @@ export function ModelStep({
                 </button>
               ))}
             </div>
-            <p className="text-muted-foreground/70 mt-1.5 text-[11px] leading-relaxed">
+            <p className="text-muted-foreground/70 mt-1.5 text-ui-xs leading-relaxed">
               {ranking.hint}
             </p>
           </>
@@ -172,7 +172,7 @@ export function ModelStep({
             and any number can. Making them look alike is how a person learns the wrong thing
             about which are exclusive. */}
         <div className="mt-2.5 flex flex-wrap items-center gap-1">
-          <span className="text-muted-foreground/60 me-1 text-[11px]">Must</span>
+          <span className="text-muted-foreground/60 me-1 text-ui-xs">Must</span>
           {FILTERS.map((one) => {
             const on = required.has(one.key);
             return (
@@ -183,7 +183,7 @@ export function ModelStep({
                 aria-pressed={on}
                 onClick={() => toggle(one.key)}
                 className={cn(
-                  "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                  "rounded-md border px-2 py-1 text-ui-xs transition-colors",
                   on
                     ? "border-kith/40 bg-kith-soft text-kith font-medium"
                     : "text-muted-foreground hover:text-foreground hover:bg-accent/60 border-transparent",
@@ -197,21 +197,21 @@ export function ModelStep({
             <button
               type="button"
               onClick={() => setRequired(new Set())}
-              className="text-muted-foreground/60 hover:text-foreground ms-1 text-[11px] underline underline-offset-2"
+              className="text-muted-foreground/60 hover:text-foreground ms-1 text-ui-xs underline underline-offset-2"
             >
               clear
             </button>
           ) : null}
         </div>
         {required.size > 0 ? (
-          <p className="text-muted-foreground/70 mt-1.5 text-[11px]">
+          <p className="text-muted-foreground/70 mt-1.5 text-ui-xs">
             {filtered.capable} of {models.length} models do all of that.
           </p>
         ) : null}
 
         <div className="mt-2 overflow-hidden rounded-md border">
           {measured ? (
-            <div className="text-muted-foreground/50 bg-muted/40 flex items-center gap-3 border-b px-3 py-1.5 text-[10px] font-medium tracking-wide uppercase">
+            <div className="text-muted-foreground/50 bg-muted/40 flex items-center gap-3 border-b px-3 py-1.5 text-ui-2xs font-medium tracking-wide uppercase">
               <span className="w-6 shrink-0" />
               <span className="min-w-0 flex-1">Model</span>
               <span className="w-10 shrink-0 text-right">code</span>
@@ -255,7 +255,7 @@ export function ModelStep({
             ) : null}
           </div>
         </div>
-        <p className="text-muted-foreground/70 mt-2 text-[11px]">
+        <p className="text-muted-foreground/70 mt-2 text-ui-xs">
           Scores are Artificial Analysis and Design Arena, carried in OpenRouter's catalogue. Prices
           are per million tokens, from the provider.
         </p>
@@ -310,7 +310,7 @@ function PickCard({
         {model.openWeights ? <Badge>open weights</Badge> : null}
       </span>
 
-      <span className="text-muted-foreground/85 mt-2 flex-1 text-[11px] leading-relaxed">
+      <span className="text-muted-foreground/85 mt-2 flex-1 text-ui-xs leading-relaxed">
         {pick.reason}
       </span>
     </button>
@@ -332,7 +332,7 @@ function PickCard({
  */
 export function Prices({ model }: { model: ModelOption }) {
   return (
-    <span className="text-muted-foreground mt-0.5 flex flex-wrap font-mono text-[11px] leading-relaxed">
+    <span className="text-muted-foreground mt-0.5 flex flex-wrap font-mono text-ui-xs leading-relaxed">
       <span className="whitespace-nowrap">
         {formatPrice(model.promptPerMTok)}
         <span className="text-muted-foreground/60"> in</span>
@@ -383,7 +383,7 @@ function Badge({ children, title }: { children: React.ReactNode; title?: string 
   return (
     <span
       title={title}
-      className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-[10px]"
+      className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 font-mono text-ui-2xs"
     >
       {children}
     </span>
@@ -422,14 +422,14 @@ function Row({
           onClick={onSelect}
           className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left"
         >
-          <span className="text-muted-foreground/40 w-6 shrink-0 text-right font-mono text-[11px] tabular-nums">
+          <span className="text-muted-foreground/40 w-6 shrink-0 text-right font-mono text-ui-xs tabular-nums">
             {place ?? ""}
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate" title={option.id}>
               {option.name || option.id}
             </span>
-            <span className="text-muted-foreground/50 flex items-center gap-1.5 text-[10px]">
+            <span className="text-muted-foreground/50 flex items-center gap-1.5 text-ui-2xs">
               <span className="truncate font-mono">{option.id}</span>
               {/* What it can be given and what it can do, on the row rather than one model at a
                   time behind the chevron. The catalogue has carried all of this since before the
@@ -538,20 +538,20 @@ function Detail({
   return (
     <div className="bg-muted/25 space-y-2.5 border-t px-3 py-2.5">
       {option.description ? (
-        <p className="text-muted-foreground text-[11px] leading-relaxed">{option.description}</p>
+        <p className="text-muted-foreground text-ui-xs leading-relaxed">{option.description}</p>
       ) : null}
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
         {facts.map(([label, fact]) => (
           <div key={label} className="flex items-baseline justify-between gap-2">
-            <dt className="text-muted-foreground/60 text-[10px]">{label}</dt>
-            <dd className="font-mono text-[11px] tabular-nums">{fact}</dd>
+            <dt className="text-muted-foreground/60 text-ui-2xs">{label}</dt>
+            <dd className="font-mono text-ui-xs tabular-nums">{fact}</dd>
           </div>
         ))}
       </dl>
 
       {option.arena ? (
-        <p className="text-muted-foreground flex items-center gap-1.5 text-[11px]">
+        <p className="text-muted-foreground flex items-center gap-1.5 text-ui-xs">
           <Trophy className="size-3 shrink-0 text-orange-400" />
           Design Arena: ranked #{option.arena.rank} at {option.arena.category}
           {option.arena.winRate !== null
@@ -577,7 +577,7 @@ function Detail({
         onClick={onSelect}
         disabled={active}
         className={cn(
-          "rounded-md border px-2 py-1 text-[11px] transition-colors",
+          "rounded-md border px-2 py-1 text-ui-xs transition-colors",
           active
             ? "border-kith/40 text-kith cursor-default"
             : "hover:border-kith/50 hover:bg-card text-muted-foreground hover:text-foreground",

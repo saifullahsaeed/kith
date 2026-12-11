@@ -5,7 +5,7 @@
  * renderer or the kind table. It was one 1,073-line module for exactly that reason; the
  * seams inside it were real, the single entry point was too.
  */
-export { FileViewer } from "./viewer";
+export { FileDocument, FileViewer, KindIcon } from "./viewer";
 export { Markdown, MarkdownInline } from "./markdown";
 export { CodeBlock } from "./code-block";
 export { skipTextRead } from "./kinds";

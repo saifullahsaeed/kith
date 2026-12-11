@@ -298,7 +298,7 @@ def run(path: str = ".", filter_: str = "", wait: float | None = None) -> dict[s
             raise TestingError(
                 f"Already running a different test run ({existing.get('command')!r}, "
                 f"started {existing.get('for')} ago). Wait for it to finish, or check it "
-                f"with check_process('{_PROCESS_NAME}'), before starting another."
+                f"with `process` check, name '{_PROCESS_NAME}', before starting another."
             ) from None
     else:
         try:

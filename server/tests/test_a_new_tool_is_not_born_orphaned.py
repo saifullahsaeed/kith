@@ -19,14 +19,14 @@ import pytest
 from kith import tools
 
 #: Tools whose whole value is that something *else* suggests them. A person asks for a shell
-#: command directly; nobody asks for a plan by name, so if the board tools do not mention one,
-#: one is never made. Listed rather than inferred, because "would he think of this unprompted"
+#: command directly; nobody asks for a task list by name, so if nothing else mentions it, one is
+#: never made. Listed rather than inferred, because "would he think of this unprompted"
 #: is a judgement and the list is where that judgement is written down.
 #:
 #: `start_agents` is deliberately not here. What puts it in front of him is the agent strategy,
 #: which rides whole in every session's prompt — a stronger pointer than any tool description.
 MUST_BE_SUGGESTED = {
-    "plan_work": "the board tools it replaces a dozen calls of",
+    "tasks": "`memory`, which sends where-things-stand to it instead of to memory",
 }
 
 
@@ -35,6 +35,17 @@ def _descriptions() -> dict[str, str]:
     for schema in tools.tool_schemas():
         fn = schema.get("function", schema)
         out[fn["name"]] = fn.get("description", "")
+    return out
+
+
+def _actions() -> dict[str, set[str]]:
+    """Each merged tool's own action names. `memory`'s `remember` is an action of the tool
+    that took the retired `remember`'s job, not a pointer at the retired tool."""
+    out = {}
+    for schema in tools.tool_schemas():
+        fn = schema.get("function", schema)
+        action = ((fn.get("parameters") or {}).get("properties") or {}).get("action") or {}
+        out[fn["name"]] = set(action.get("enum") or [])
     return out
 
 
@@ -59,10 +70,11 @@ def test_no_tool_description_names_a_retired_tool():
     from kith.tools.aliases import RETIRED
 
     live = set(tools.names())
+    own = _actions()
     wrong = []
     for name, text in _descriptions().items():
         for sentence in re.split(r"(?<=[.!?])\s+", text):
-            gone = {w for w in RETIRED if re.search(rf"\b{w}\b", sentence)}
+            gone = {w for w in RETIRED if re.search(rf"\b{w}\b", sentence)} - own[name]
             if gone and any(re.search(rf"\b{t}\b", sentence) for t in live):
                 wrong += [f"{name} says `{w}` (now `{RETIRED[w].now}`)" for w in sorted(gone)]
     # `read_skill` legitimately says "references" about a skill's own files, which is the word

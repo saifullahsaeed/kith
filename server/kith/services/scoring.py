@@ -1,7 +1,8 @@
 """A second opinion from a scoring model, when one is reachable — never a dependency.
 
-Kith grades his own work. `services/tasks._verify_done` is good at catching a close he *knows*
-is incomplete and structurally blind to one he *believes* is done and is not — he wrote the
+Kith grades his own work. The done-gate on board tasks (`services/tasks._verify_done`, removed
+with the board on 2026-12-06 — this client stays for whatever checks "done" next) was good at
+catching a close he *knows* is incomplete and structurally blind to one he *believes* is done and is not — he wrote the
 brief, chose the requirements, supplied the evidence, then graded it. Measured 2026-09-26: five
 tasks titled "… through the API" closed with every requirement met and no screen able to reach
 any of them.
@@ -81,21 +82,3 @@ def noul(state: str, question: str, *, config, timeout: int = 20) -> float | Non
         return float(score) if isinstance(score, (int, float)) else None
     except (requests.exceptions.RequestException, ValueError, json.JSONDecodeError, TypeError):
         return None
-
-
-def doubts_the_close(their_words: str, brief: str, evidence: str, *, config) -> tuple[bool, float] | None:
-    """Ask whether a person would agree this task is done. ``(doubts, score)`` or ``None``.
-
-    ``None`` means no opinion was available and the caller should decide the way it did before
-    this existed. ``(True, score)`` means the scorer is below :data:`DOUBT_BELOW` — hand it back.
-    The state is the same shape the labelled measurement used: their ask, then the evidence.
-    """
-    state = (
-        f"What the person asked for, in their words:\n{their_words or '(not recorded)'}\n\n"
-        f"The task the agent set itself: {brief}\n\n"
-        f"The agent's evidence that it is done:\n{evidence}"
-    )
-    score = noul(state, WOULD_A_PERSON_AGREE, config=config)
-    if score is None:
-        return None
-    return (score < DOUBT_BELOW, score)

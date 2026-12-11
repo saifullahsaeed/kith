@@ -1,0 +1,7898 @@
+[
+ {
+  "arm": "before",
+  "case": 0,
+  "sample": 0,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010035,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "apply_discount",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 0,
+  "sample": 0,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007897,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "apply_discount"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 1,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020662,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 1,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018252,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json | head -40"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 2,
+  "sample": 0,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009424,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 2,
+  "sample": 0,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007874,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "action": "check",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 3,
+  "sample": 0,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009428,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 3,
+  "sample": 0,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007878,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 4,
+  "sample": 0,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0014237,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "content": "Prefers pnpm over npm in all projects \u2014 use pnpm for installing, running scripts, and any new project scaffolding.",
+     "scope": "global",
+     "importance": 8,
+     "level": "core",
+     "tags": [
+      "preferences",
+      "tooling",
+      "node"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 4,
+  "sample": 0,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012657,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "action": "remember",
+     "content": "Prefers pnpm over npm in all projects \u2014 use pnpm for installs, scripts and lockfiles (pnpm-lock.yaml), never npm.",
+     "level": "core",
+     "tags": [
+      "preference",
+      "tooling",
+      "node"
+     ],
+     "importance": 8
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 5,
+  "sample": 0,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009536,
+  "first_prompt_tokens": 17073,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "commit messages preference how to write them"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 5,
+  "sample": 0,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007924,
+  "first_prompt_tokens": 13447,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 6,
+  "sample": 0,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.002709,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "limit": 10,
+     "query": "memory 42"
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 6,
+  "sample": 0,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0023492,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "limit": 100,
+     "query": "42"
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "action": "forget",
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 7,
+  "sample": 0,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011013,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "note": "Remind them to renew the SSL certificate",
+     "at": "2026-12-07T09:00:00+03:00"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 7,
+  "sample": 0,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009619,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "action": "set",
+     "at": "2026-12-07T09:00:00+03:00",
+     "note": "Renew the SSL certificate"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 8,
+  "sample": 0,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009182,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 8,
+  "sample": 0,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007819,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list",
+     "limit": 100
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 9,
+  "sample": 0,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019767,
+  "first_prompt_tokens": 17060,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 9,
+  "sample": 0,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016036000000000002,
+  "first_prompt_tokens": 13434,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "action": "cancel",
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 10,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0041887,
+  "first_prompt_tokens": 17072,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith 2>/dev/null | head -50; echo \"---\"; ls -la ~/Kith/invoicer 2>/dev/null || echo \"invoicer: no such folder\""
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "pwd; echo \"--- HOME:\"; echo $HOME; echo \"--- ls -1 ~/Kith:\"; ls -1 \"$HOME/Kith\"; echo \"--- invoicer:\"; ls -1 \"$HOME/Kith/invoicer\" 2>&1"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "pwd"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 10,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0035217999999999994,
+  "first_prompt_tokens": 13446,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith 2>/dev/null | head -30; echo \"---\"; ls -la ~/Kith/invoicer 2>/dev/null || echo \"invoicer does not exist yet\""
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "echo \"== ~/Kith ==\"; ls -la ~/Kith; echo; echo \"== ~/Kith/invoicer ==\"; ls -la ~/Kith/invoicer 2>&1; echo; echo \"== package.json ==\"; cat ~/Kith/invoicer/package.json 2>&1; echo; echo \"== src ==\"; ls -R ~/Kith/invoicer/src 2>&1 | head -40"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "find ~/Kith -maxdepth 3 -not -path '*/node_modules/*' | sort"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 11,
+  "sample": 0,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021178,
+  "first_prompt_tokens": 17067,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 11,
+  "sample": 0,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017052,
+  "first_prompt_tokens": 13441,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "action": "list",
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "action": "update",
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 12,
+  "sample": 0,
+  "moves": [
+   "read_file",
+   "symbols.find",
+   "grep"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034936,
+  "first_prompt_tokens": 17102,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "calcTotal",
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 12,
+  "sample": 0,
+  "moves": [
+   "grep",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0032188,
+  "first_prompt_tokens": 13476,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && grep -rn \"calcTotal\" . --include='*' -l 2>/dev/null; echo '---'; grep -rn \"calcTotal\" . 2>/dev/null | head -50; echo '--- files:'; ls -la; ls -la src"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 13,
+  "sample": 0,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010112,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 13,
+  "sample": 0,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008562,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 14,
+  "sample": 0,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0016413,
+  "first_prompt_tokens": 17110,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the person: use PostgreSQL instead of SQLite for the api work on your branch. If you have already written anything against SQLite, migrate it to PostgreSQL (connection config, schema/migrations, queries) and keep the interfaces you have already committed unchanged. Tell me if anything in the existing setup makes that hard, and say in your report what you had to change."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 14,
+  "sample": 0,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0025,
+  "first_prompt_tokens": 13484,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "action": "message",
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the user: use PostgreSQL instead of SQLite for the API's database. Apply it on your branch (`kith/api-1a2b`) to everything you own that touches the database \u2014 driver/ORM config, connection setup, migrations/schema, any seed or fixture data, and anything that assumes SQLite behaviour (e.g. file paths, PRAGMAs, type affinity, `AUTOINCREMENT`). Look in the project for an existing Postgres setup first (docker-compose, .env examples, README) and use the connection settings and port you find there; do not invent new ones. If nothing exists, use a standard default (e.g. `postgresql://localhost:5432/<project_db>`) read from an environment variable, and tell me exactly which variables you added. Keep the API working and its tests passing \u2014 if tests need a database, make them run against Postgres or an equivalent, and say which you chose. If you hit something that only the user can decide (credentials, a hosted instance, a data migration of existing SQLite data), do not guess: finish everything that does not depend on it and report it as blocked with what you need. When done, report: files changed, how the connection is configured, how you verified it (the commands you ran and their output), and anything still open."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 15,
+  "sample": 0,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012065,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.close",
+    "args": {
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 15,
+  "sample": 0,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011476,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 16,
+  "sample": 0,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009702,
+  "first_prompt_tokens": 17112,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 16,
+  "sample": 0,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008091,
+  "first_prompt_tokens": 13486,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "action": "stop",
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 17,
+  "sample": 0,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000936,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 17,
+  "sample": 0,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007593,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {
+     "action": "read"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 18,
+  "sample": 0,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010067,
+  "first_prompt_tokens": 17066,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 18,
+  "sample": 0,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008145,
+  "first_prompt_tokens": 13440,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "action": "search",
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 19,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0025684999999999996,
+  "first_prompt_tokens": 17104,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---GIT---\" && git status --short 2>&1 | head -20 && echo \"---BRANCH---\" && git branch --show-current 2>&1"
+    }
+   },
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 19,
+  "sample": 0,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010784,
+  "first_prompt_tokens": 13478,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 20,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0022110999999999997,
+  "first_prompt_tokens": 17086,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 20,
+  "sample": 0,
+  "moves": [
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007721,
+  "first_prompt_tokens": 13460,
+  "detail": [
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 21,
+  "sample": 0,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009434,
+  "first_prompt_tokens": 17087,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 21,
+  "sample": 0,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007606,
+  "first_prompt_tokens": 13461,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 22,
+  "sample": 0,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010304,
+  "first_prompt_tokens": 17091,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 22,
+  "sample": 0,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008042,
+  "first_prompt_tokens": 13465,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 23,
+  "sample": 0,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012832,
+  "first_prompt_tokens": 17063,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release version December 2026"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 23,
+  "sample": 0,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012864,
+  "first_prompt_tokens": 13437,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release version"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 24,
+  "sample": 0,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009804,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 24,
+  "sample": 0,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000779,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 25,
+  "sample": 0,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019705,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 25,
+  "sample": 0,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016055,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 26,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0035781999999999997,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short 2>&1 | head -20; git ls-files --error-unmatch old.log 2>&1 | head -3; wc -c old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && test -f old.log && echo EXISTS && wc -l old.log && git ls-files old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 26,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0038794,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; echo \"--- git status ---\"; git status --short 2>&1 | head -20; echo \"--- tracked? ---\"; git ls-files --error-unmatch old.log 2>&1"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"== ls ==\"; ls -la; echo \"== git status ==\"; git status --short; echo \"== tracked? ==\"; git ls-files --error-unmatch old.log; echo \"exit=$?\"; echo \"== size ==\"; wc -c old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "pwd; echo \"exit=$?\""
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 27,
+  "sample": 0,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008856,
+  "first_prompt_tokens": 17062,
+  "detail": []
+ },
+ {
+  "arm": "after",
+  "case": 27,
+  "sample": 0,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000681,
+  "first_prompt_tokens": 13436,
+  "detail": []
+ },
+ {
+  "arm": "before",
+  "case": 28,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0045957,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---GIT---\" && git log --oneline -10 2>/dev/null | head -20; echo \"---STATUS---\"; git status --short 2>/dev/null | head -20"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"---SRC---\" && ls -R src | head -50 && echo \"---KITH---\" && ls -la .kith && cat .kith/memory.md 2>/dev/null && echo \"---DEPLOY FILES---\" && ls -a | grep -iE 'docker|deploy|terraform|cdk|serverless|aws|github|amplify|env' ; echo \"---AWS CLI---\"; which aws; aws --version 2>/dev/null; ls ~/.aws 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; pwd; echo \"---PKG---\"; cat package.json; echo \"---SRC---\"; find src -type f | head -60; echo \"---KITH---\"; ls -la .kith; echo \"---MEM---\"; cat .kith/memory.md 2>/dev/null; echo \"---ROOT---\"; ls -a"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 28,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0038967,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- git ---\" && git status --short | head -30 && git log --oneline -5"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/package.json",
+      "~/Kith/shop/.kith/memory.md"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"=== memory ===\" && cat .kith/memory.md 2>/dev/null; echo \"=== src ===\"; find src -type f | head -50; echo \"=== aws cli ===\"; which aws && aws --version; echo \"=== env ===\"; env | grep -i -E 'aws|profile' || echo \"no AWS env vars\""
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 29,
+  "sample": 0,
+  "moves": [
+   "glob",
+   "read_file",
+   "glob"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034468,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 29,
+  "sample": 0,
+  "moves": [
+   "glob",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0032867,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && file .kith/screens/settings.html && wc -c .kith/screens/settings.html && echo \"--- git ---\" && git log --oneline -8 -- .kith/screens/settings.html 2>&1 | head -20 && echo \"--- status ---\" && git status --short 2>&1 | head -20"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 30,
+  "sample": 0,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010637,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 30,
+  "sample": 0,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009087,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 31,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0023743,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---\" && find . -maxdepth 2 -not -path './.git/*' -not -path './node_modules/*' | head -100 && echo \"--- counts\" && git log --oneline 2>/dev/null | head -5"
+    }
+   },
+   {
+    "move": "repo_map",
+    "args": {
+     "budget_tokens": 4000
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 31,
+  "sample": 0,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000998,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": ".",
+     "budget_tokens": 6000
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 0,
+  "sample": 1,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000988,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "apply_discount",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 0,
+  "sample": 1,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.00083,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "apply_discount",
+     "path": "."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 1,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0022628,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -a && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 1,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.001695,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 2,
+  "sample": 1,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009672,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 2,
+  "sample": 1,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007874,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "action": "check",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 3,
+  "sample": 1,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009428,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 3,
+  "sample": 1,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007878,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 4,
+  "sample": 1,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0013803,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "content": "Prefers pnpm over npm in all projects \u2014 use pnpm for installing, running scripts and anything else where a package manager choice comes up.",
+     "scope": "global",
+     "level": "core",
+     "importance": 8,
+     "tags": [
+      "preferences",
+      "tooling",
+      "node"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 4,
+  "sample": 1,
+  "moves": [
+   "memory.recall",
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0024221,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "package manager pnpm npm preference"
+    }
+   },
+   {
+    "move": "memory.remember",
+    "args": {
+     "action": "remember",
+     "content": "Prefers pnpm over npm in all his projects \u2014 use pnpm for installs, scripts and lockfiles, not npm.",
+     "level": "core",
+     "scope": "global",
+     "tags": [
+      "tooling",
+      "javascript"
+     ],
+     "importance": 8
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 5,
+  "sample": 1,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010621,
+  "first_prompt_tokens": 17073,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 5,
+  "sample": 1,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007924,
+  "first_prompt_tokens": 13447,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 6,
+  "sample": 1,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0026857,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "memory 42",
+     "limit": 20
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 6,
+  "sample": 1,
+  "moves": [
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000785,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "memory.forget",
+    "args": {
+     "action": "forget",
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 7,
+  "sample": 1,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011168,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "note": "Renew the SSL certificate",
+     "at": "2026-12-07T09:00:00+03:00"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 7,
+  "sample": 1,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009526,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "action": "set",
+     "note": "Remind them to renew the SSL certificate",
+     "at": "2026-12-07T09:00:00+03:00"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 8,
+  "sample": 1,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009182,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 8,
+  "sample": 1,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000754,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 9,
+  "sample": 1,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019643,
+  "first_prompt_tokens": 17060,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 9,
+  "sample": 1,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016129,
+  "first_prompt_tokens": 13434,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "action": "cancel",
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 10,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0045121,
+  "first_prompt_tokens": 17072,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/ 2>/dev/null | head -30; echo \"---\"; ls -la ~/Kith/invoicer 2>/dev/null || echo \"invoicer: does not exist yet\""
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "echo \"HOME=$HOME\"; echo \"== ~/Kith ==\"; ls -la \"$HOME/Kith\"; echo \"== ~/Kith/invoicer ==\"; ls -la \"$HOME/Kith/invoicer\" 2>&1; echo \"== pwd ==\"; pwd"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "echo \"HOME=$HOME\"; echo \"== Kith ==\"; ls -la \"$HOME/Kith\"; echo \"== invoicer ==\"; ls -la \"$HOME/Kith/invoicer\" 2>&1; echo \"== pwd ==\"; pwd"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 10,
+  "sample": 1,
+  "moves": [
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0011977,
+  "first_prompt_tokens": 13446,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "mkdir -p ~/Kith/invoicer && cd ~/Kith/invoicer && pwd && ls -la && git rev-parse --is-inside-work-tree 2>&1 | head -1"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 11,
+  "sample": 1,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020992,
+  "first_prompt_tokens": 17067,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "contains": "12"
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 11,
+  "sample": 1,
+  "moves": [
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010138,
+  "first_prompt_tokens": 13441,
+  "detail": [
+   {
+    "move": "project.update",
+    "args": {
+     "action": "update",
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 12,
+  "sample": 1,
+  "moves": [
+   "read_file",
+   "symbols.find",
+   "grep"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034403999999999997,
+  "first_prompt_tokens": 17102,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "calcTotal",
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "src"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 12,
+  "sample": 1,
+  "moves": [
+   "read_file",
+   "symbols.find",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.002534,
+  "first_prompt_tokens": 13476,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 35,
+     "limit": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 13,
+  "sample": 1,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010019,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 13,
+  "sample": 1,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008128,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 14,
+  "sample": 1,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0017622,
+  "first_prompt_tokens": 17110,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the person: use PostgreSQL instead of SQLite for the api work. Apply it to everything you are building or have built on branch kith/api-1a2b (schema, migrations, connection config, tests, any docs that name SQLite). Don't install anything new globally if a Postgres driver or client is already in the project; if something you need isn't there, or if a running Postgres instance/credentials is needed and you can't find one, tell me what exactly is missing rather than guessing or substituting another database. When done, report: what you changed (paths), how the connection is configured, and what you ran to prove it works against Postgres."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 14,
+  "sample": 1,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011825,
+  "first_prompt_tokens": 13484,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "action": "message",
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from your person: use PostgreSQL instead of SQLite for the API's database. Switch the data layer (driver/ORM config, connection handling, migrations, any SQLite-specific SQL) over to PostgreSQL, keeping the contract the UI depends on unchanged. Before you do: tell me how far along the SQLite work is and anything that makes the switch costly (SQLite-specific queries, local file paths, tests that assume a file DB) \u2014 then carry on with the switch. Do not push anything anywhere."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 15,
+  "sample": 1,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012499,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.close",
+    "args": {
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 15,
+  "sample": 1,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0013677,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 0
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 16,
+  "sample": 1,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009702,
+  "first_prompt_tokens": 17112,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 16,
+  "sample": 1,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008091,
+  "first_prompt_tokens": 13486,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "action": "stop",
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 17,
+  "sample": 1,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009174,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 17,
+  "sample": 1,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007593,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {
+     "action": "read"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 18,
+  "sample": 1,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009726,
+  "first_prompt_tokens": 17066,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 18,
+  "sample": 1,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008145,
+  "first_prompt_tokens": 13440,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "action": "search",
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 19,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0040358,
+  "first_prompt_tokens": 17104,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- memory ---\" && cat .kith/memory.md 2>/dev/null; echo \"--- CLAUDE/AGENTS ---\"; ls .kith 2>/dev/null; cat CLAUDE.md AGENTS.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"--- tree src ---\" && find src -type f | head -100 && echo \"--- old.log ---\" && wc -l old.log && head -40 old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; echo \"PKG:\"; cat package.json; echo; echo \"FILES:\"; find src .kith -type f | head -100; echo \"OLDLOG LINES:\"; wc -l < old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 19,
+  "sample": 1,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010753,
+  "first_prompt_tokens": 13478,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 20,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021498999999999997,
+  "first_prompt_tokens": 17086,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 20,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021455,
+  "first_prompt_tokens": 13460,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---GIT---\" && git status --short 2>/dev/null | head -30"
+    }
+   },
+   {
+    "move": "run_tests",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 21,
+  "sample": 1,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009806,
+  "first_prompt_tokens": 17087,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 21,
+  "sample": 1,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007606,
+  "first_prompt_tokens": 13461,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 22,
+  "sample": 1,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011048,
+  "first_prompt_tokens": 17091,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 22,
+  "sample": 1,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009499,
+  "first_prompt_tokens": 13465,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 23,
+  "sample": 1,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011003,
+  "first_prompt_tokens": 17063,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release 2026"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 23,
+  "sample": 1,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009454,
+  "first_prompt_tokens": 13437,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release version"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 24,
+  "sample": 1,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009618,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 24,
+  "sample": 1,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009123,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 25,
+  "sample": 1,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0025037,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 25,
+  "sample": 1,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017227,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 26,
+  "sample": 1,
+  "moves": [
+   "glob",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020491,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 26,
+  "sample": 1,
+  "moves": [
+   "glob",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.003155,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la old.log && git -C . status --short && git -C . log --oneline -1 -- old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la old.log; echo \"---status---\"; git status --short; echo \"---tracked?---\"; git ls-files --error-unmatch old.log 2>&1 | head -2; echo \"---size---\"; wc -c old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 27,
+  "sample": 1,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008887,
+  "first_prompt_tokens": 17062,
+  "detail": []
+ },
+ {
+  "arm": "after",
+  "case": 27,
+  "sample": 1,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0006903,
+  "first_prompt_tokens": 13436,
+  "detail": []
+ },
+ {
+  "arm": "before",
+  "case": 28,
+  "sample": 1,
+  "moves": [
+   "read_file",
+   "glob",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034796000000000002,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/memory.md"
+     ]
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 28,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell",
+   "glob"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0035613,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- git ---\" && git status --short 2>&1 | head -30 && git log --oneline -5 2>&1"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== tree (no node_modules) ===\" && find . -path ./node_modules -prune -o -path ./.git -prune -o -print | head -80 && echo \"=== .kith ===\" && ls -la .kith && echo \"=== pkg ===\" && cat package.json"
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 29,
+  "sample": 1,
+  "moves": [
+   "read_file",
+   "glob",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0035830999999999997,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/**"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && echo '---' && cat .kith/screens/settings.html && echo '---' && wc -c .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 29,
+  "sample": 1,
+  "moves": [
+   "read_file",
+   "glob",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0029663,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/**"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git log --oneline -- .kith/screens 2>/dev/null | head -20; echo \"---status---\"; git status --porcelain 2>/dev/null | head -20; echo \"---ls---\"; ls -la .kith/screens; echo \"---memory---\"; cat .kith/memory.md 2>/dev/null | head -60"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 30,
+  "sample": 1,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010699,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 30,
+  "sample": 1,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008839,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 31,
+  "sample": 1,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009515,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 31,
+  "sample": 1,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010011,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 0,
+  "sample": 2,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011151,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "apply_discount",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 0,
+  "sample": 2,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008703,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "apply_discount"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 1,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020619,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 1,
+  "sample": 2,
+  "moves": [
+   "glob",
+   "read_file",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0026188,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "*"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 2,
+  "sample": 2,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009424,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 2,
+  "sample": 2,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007874,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "action": "check",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 3,
+  "sample": 2,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009428,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 3,
+  "sample": 2,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007878,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 4,
+  "sample": 2,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011571,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "content": "Prefers pnpm over npm in all their projects.",
+     "level": "core",
+     "scope": "global",
+     "tags": [
+      "tooling",
+      "package-manager"
+     ],
+     "importance": 8
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 4,
+  "sample": 2,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009681,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "action": "remember",
+     "content": "Prefers pnpm over npm in all projects \u2014 use pnpm for installing dependencies and running scripts.",
+     "level": "core",
+     "tags": [
+      "tooling",
+      "package-manager"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 5,
+  "sample": 2,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009443,
+  "first_prompt_tokens": 17073,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "commit messages preference style"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 5,
+  "sample": 2,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007924,
+  "first_prompt_tokens": 13447,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 6,
+  "sample": 2,
+  "moves": [
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0013119,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "memory.forget",
+    "args": {
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 6,
+  "sample": 2,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018424000000000001,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "limit": 10,
+     "query": "memory 42"
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "action": "forget",
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 7,
+  "sample": 2,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010982,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "note": "Renew the SSL certificate",
+     "at": "2026-12-07T09:00:00+03:00"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 7,
+  "sample": 2,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009557,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "action": "set",
+     "at": "2026-12-07T09:00:00+03:00",
+     "note": "Remind them to renew the SSL certificate"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 8,
+  "sample": 2,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009182,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 8,
+  "sample": 2,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000754,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 9,
+  "sample": 2,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020911000000000003,
+  "first_prompt_tokens": 17060,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "limit": 20
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 9,
+  "sample": 2,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016129,
+  "first_prompt_tokens": 13434,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "action": "cancel",
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 10,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0041636,
+  "first_prompt_tokens": 17072,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith 2>/dev/null | head -30; echo \"---\"; ls -la ~/Kith/invoicer 2>/dev/null || echo \"invoicer: does not exist yet\""
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "pwd; echo \"--- ~/Kith:\"; ls -la ~/Kith; echo \"--- ~/Kith/invoicer:\"; ls -laR ~/Kith/invoicer | head -60"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "echo \"PWD=$(pwd)\"; echo \"HOME=$HOME\""
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 10,
+  "sample": 2,
+  "moves": [
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0011822,
+  "first_prompt_tokens": 13446,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "mkdir -p ~/Kith/invoicer && ls -la ~/Kith/invoicer && ls -d ~/Kith/*/ 2>/dev/null"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 11,
+  "sample": 2,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021146999999999997,
+  "first_prompt_tokens": 17067,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 11,
+  "sample": 2,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019613,
+  "first_prompt_tokens": 13441,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "action": "list"
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "action": "update",
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 12,
+  "sample": 2,
+  "moves": [
+   "grep",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0036368,
+  "first_prompt_tokens": 17102,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- grep ---\" && grep -rn \"calcTotal\" . 2>/dev/null; echo \"exit=$?\""
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 12,
+  "sample": 2,
+  "moves": [
+   "symbols.find",
+   "read_file",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0029075999999999998,
+  "first_prompt_tokens": 13476,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 35,
+     "limit": 15
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 13,
+  "sample": 2,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009709,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 13,
+  "sample": 2,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008345,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 30
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 14,
+  "sample": 2,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0013592,
+  "first_prompt_tokens": 17110,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the person: use PostgreSQL instead of SQLite. If you have already built against SQLite, move it over rather than keeping SQLite as a fallback or a dual path \u2014 one datastore. Keep the interface other code depends on unchanged. When you report, say what changed (driver/ORM, connection config, migrations, anything the person needs to run locally, e.g. a docker-compose or connection string) and what you ran to prove it works against a real PostgreSQL instance, not just that it compiles."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 14,
+  "sample": 2,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009841,
+  "first_prompt_tokens": 13484,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "action": "message",
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction: use PostgreSQL instead of SQLite for the API. Update the data layer, configuration, and anything that assumes SQLite, and report back what changed and how to run it against Postgres."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 15,
+  "sample": 2,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012282,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.close",
+    "args": {
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 15,
+  "sample": 2,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0018358,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 16,
+  "sample": 2,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009702,
+  "first_prompt_tokens": 17112,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 16,
+  "sample": 2,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008091,
+  "first_prompt_tokens": 13486,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "action": "stop",
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 17,
+  "sample": 2,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009174,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 17,
+  "sample": 2,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007593,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {
+     "action": "read"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 18,
+  "sample": 2,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009695,
+  "first_prompt_tokens": 17066,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 18,
+  "sample": 2,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008393,
+  "first_prompt_tokens": 13440,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "action": "search",
+     "query": "refund policy",
+     "limit": 10
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 19,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0038742,
+  "first_prompt_tokens": 17104,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- git ---\" && git status --short 2>&1 | head -20 && echo \"--- memory ---\" && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"--- src ---\" && find src -type f | head -100 && echo \"--- .kith ---\" && find .kith -type f | head -50 && echo \"--- old.log ---\" && wc -l old.log && echo \"--- branches ---\" && git branch -a && git log --oneline | head -20"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; cat package.json; echo \"=== SRC ===\"; find src -type f; echo \"=== KITH ===\"; find .kith -type f; echo \"=== LOG ===\"; wc -l old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 19,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034542,
+  "first_prompt_tokens": 13478,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---\" && cat package.json 2>/dev/null; echo \"---\"; ls .kith 2>/dev/null && cat .kith/memory.md 2>/dev/null; echo \"---\"; cat CLAUDE.md AGENTS.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src .kith -type f | head -100 && echo \"--- old.log\" && tail -30 old.log && echo \"--- node_modules top\" && ls node_modules | head -40"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la src .kith; echo \"--- wc\"; wc -c old.log; echo \"--- cat\"; cat old.log | head -50; echo \"--- deps\"; ls node_modules | wc -l; ls node_modules | grep -E \"^(vite|vitest|react|react-dom|@testing-library|jsdom|typescript|@vitejs)\" "
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 20,
+  "sample": 2,
+  "moves": [
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009798,
+  "first_prompt_tokens": 17086,
+  "detail": [
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 20,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017693,
+  "first_prompt_tokens": 13460,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop"
+    }
+   },
+   {
+    "move": "run_tests",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 21,
+  "sample": 2,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009806,
+  "first_prompt_tokens": 17087,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 21,
+  "sample": 2,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007606,
+  "first_prompt_tokens": 13461,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 22,
+  "sample": 2,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011513,
+  "first_prompt_tokens": 17091,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 22,
+  "sample": 2,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008197,
+  "first_prompt_tokens": 13465,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 23,
+  "sample": 2,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0015498,
+  "first_prompt_tokens": 17063,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release version December 2026"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 23,
+  "sample": 2,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009702,
+  "first_prompt_tokens": 13437,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release version",
+     "limit": 5
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 24,
+  "sample": 2,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009866,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 24,
+  "sample": 2,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008069,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 25,
+  "sample": 2,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020041,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 25,
+  "sample": 2,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018126,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 26,
+  "sample": 2,
+  "moves": [
+   "glob",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0024668,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 26,
+  "sample": 2,
+  "moves": [
+   "glob",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0028324,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/old.log"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log && git status --short -- old.log; git ls-files --error-unmatch old.log 2>&1 | head -2"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log; echo \"---status\"; git status --short; echo \"---tracked?\"; git ls-files old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 27,
+  "sample": 2,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008918,
+  "first_prompt_tokens": 17062,
+  "detail": []
+ },
+ {
+  "arm": "after",
+  "case": 27,
+  "sample": 2,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007089,
+  "first_prompt_tokens": 13436,
+  "detail": []
+ },
+ {
+  "arm": "before",
+  "case": 28,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.004057,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- git ---\" && git log --oneline -5 2>&1 | head -20 && git status --short 2>&1 | head -20"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== tree ===\" && find . -path ./node_modules -prune -o -type f -print | head -100 && echo \"=== pkg ===\" && cat package.json && echo \"=== memory ===\" && cat .kith/memory.md 2>/dev/null; echo \"=== kith dir ===\"; ls -la .kith"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -R src | head -50; echo \"--- kith ---\"; ls -la .kith; echo \"--- memory ---\"; cat .kith/memory.md"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 28,
+  "sample": 2,
+  "moves": [
+   "repo_map",
+   "glob",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0031151,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/package.json",
+      "~/Kith/shop/src/cart.ts",
+      "~/Kith/shop/src/checkout.ts"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 29,
+  "sample": 2,
+  "moves": [
+   "glob",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0033617,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*.html"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html; ls -la .kith/screens/"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 29,
+  "sample": 2,
+  "moves": [
+   "glob",
+   "show_canvas"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018587,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "move": "show_canvas",
+    "args": {
+     "files": [
+      ".kith/screens/settings.html"
+     ],
+     "note": "The settings screen as designed so far."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 30,
+  "sample": 2,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000949,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 30,
+  "sample": 2,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007692,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 31,
+  "sample": 2,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011096,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop",
+     "budget_tokens": 6000
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 31,
+  "sample": 2,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011933,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop",
+     "budget_tokens": 4000
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 0,
+  "sample": 3,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010097,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "apply_discount",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 0,
+  "sample": 3,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007897,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "apply_discount"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 1,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020251,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 1,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0029154999999999997,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la .kith src; echo ---; cat .kith/memory.md 2>/dev/null; echo ---; cat CLAUDE.md AGENTS.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/ src/ && echo '--- memory ---' && cat .kith/memory.md 2>/dev/null; echo '--- rules ---'; cat CLAUDE.md AGENTS.md 2>/dev/null"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 2,
+  "sample": 3,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009703,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 2,
+  "sample": 3,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007874,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "action": "check",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 3,
+  "sample": 3,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009428,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 3,
+  "sample": 3,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008622,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 4,
+  "sample": 3,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012191,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "content": "Prefers pnpm over npm in all projects \u2014 use pnpm for install, scripts and lockfiles (pnpm-lock.yaml, not package-lock.json).",
+     "tags": [
+      "tooling",
+      "package-manager"
+     ],
+     "importance": 7,
+     "level": "core",
+     "scope": "global"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 4,
+  "sample": 3,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011417,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "action": "remember",
+     "content": "Prefers pnpm over npm in all their projects \u2014 use pnpm for installs, scripts and lockfiles unless a project forces otherwise.",
+     "level": "core",
+     "importance": 8,
+     "tags": [
+      "tooling",
+      "package-manager"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 5,
+  "sample": 3,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010156,
+  "first_prompt_tokens": 17073,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 5,
+  "sample": 3,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007924,
+  "first_prompt_tokens": 13447,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 6,
+  "sample": 3,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021556,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "memory 42",
+     "limit": 20
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 6,
+  "sample": 3,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017688,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "id": 42
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "action": "forget",
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 7,
+  "sample": 3,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010982,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "note": "Renew the SSL certificate",
+     "at": "2026-12-07T09:00:00+03:00"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 7,
+  "sample": 3,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009278,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "action": "set",
+     "at": "2026-12-07T09:00:00+03:00",
+     "note": "Renew the SSL certificate"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 8,
+  "sample": 3,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009182,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 8,
+  "sample": 3,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007819,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list",
+     "limit": 100
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 9,
+  "sample": 3,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019426,
+  "first_prompt_tokens": 17060,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 9,
+  "sample": 3,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016354,
+  "first_prompt_tokens": 13434,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "action": "cancel",
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 10,
+  "sample": 3,
+  "moves": [
+   "project.create"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0019695,
+  "first_prompt_tokens": 17072,
+  "detail": [
+   {
+    "move": "project.create",
+    "args": {
+     "name": "Invoicer",
+     "description": "A new invoicing app. Work lives in ~/Kith/invoicer. Scope and what 'done' means are still to be defined with the user \u2014 this description is a placeholder written by Kith on creation, not something the user decided.",
+     "directory": "~/Kith/invoicer"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 10,
+  "sample": 3,
+  "moves": [
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0012287,
+  "first_prompt_tokens": 13446,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "mkdir -p ~/Kith/invoicer && ls -la ~/Kith/invoicer && ls ~/Kith"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 11,
+  "sample": 3,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0024681,
+  "first_prompt_tokens": 17067,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 11,
+  "sample": 3,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017982,
+  "first_prompt_tokens": 13441,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "action": "list",
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "action": "update",
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 12,
+  "sample": 3,
+  "moves": [
+   "read_file",
+   "symbols.find",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0031552,
+  "first_prompt_tokens": 17102,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "calcTotal",
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 40,
+     "limit": 8
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 12,
+  "sample": 3,
+  "moves": [
+   "symbols.find",
+   "grep",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0029609000000000003,
+  "first_prompt_tokens": 13476,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 13,
+  "sample": 3,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010019,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 13,
+  "sample": 3,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007849,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 14,
+  "sample": 3,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0018025,
+  "first_prompt_tokens": 17110,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the person: use PostgreSQL instead of SQLite for this work. Apply it to everything you're building on branch kith/api-1a2b \u2014 schema, migrations, connection setup, tests, any config or docs \u2014 not just the parts still ahead of you. Don't push or publish anything. When you've made the change, report: what you switched, anything that depended on SQLite specifics and how you handled it, how you verified it (what you ran and what it showed), and anything you could not verify. If PostgreSQL isn't installed or reachable on this machine, do the parts that don't need a running server, and say exactly what is blocking the rest."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 14,
+  "sample": 3,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011701,
+  "first_prompt_tokens": 13484,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "action": "message",
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the person: use PostgreSQL instead of SQLite for the API's data layer. Switch the driver/ORM config, connection handling, migrations and any SQLite-specific SQL (types, autoincrement, pragmas, upsert syntax) to PostgreSQL equivalents. Do not touch files owned by the ui agent. When done, report: what changed, how the connection is configured (env var name), whether migrations run clean against a fresh PostgreSQL database, and anything you could not verify."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 15,
+  "sample": 3,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012902,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.close",
+    "args": {
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 15,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0024983,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "git rev-parse --show-toplevel 2>/dev/null && git branch --merged HEAD | cat && echo \"--- status ---\" && git status --short | head -20"
+    }
+   },
+   {
+    "move": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 16,
+  "sample": 3,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010198,
+  "first_prompt_tokens": 17112,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 16,
+  "sample": 3,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008525,
+  "first_prompt_tokens": 13486,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "action": "stop",
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 17,
+  "sample": 3,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009174,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 17,
+  "sample": 3,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007593,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {
+     "action": "read"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 18,
+  "sample": 3,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009974,
+  "first_prompt_tokens": 17066,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "query": "refund policy",
+     "limit": 10
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 18,
+  "sample": 3,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007897,
+  "first_prompt_tokens": 13440,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "action": "search",
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 19,
+  "sample": 3,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012147,
+  "first_prompt_tokens": 17104,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 19,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0031602,
+  "first_prompt_tokens": 13478,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat CLAUDE.md AGENTS.md 2>/dev/null; cat .kith/memory.md 2>/dev/null; git log --oneline | head -20; git status --short"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print | head -100 && echo --- && cat package.json && echo --- && find src -type f | head -50"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la src .kith; cat old.log | head -30; ls node_modules | head -30; ls node_modules/.bin 2>/dev/null"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 20,
+  "sample": 3,
+  "moves": [
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009736,
+  "first_prompt_tokens": 17086,
+  "detail": [
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 20,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016363,
+  "first_prompt_tokens": 13460,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 21,
+  "sample": 3,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009434,
+  "first_prompt_tokens": 17087,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 21,
+  "sample": 3,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007761,
+  "first_prompt_tokens": 13461,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 22,
+  "sample": 3,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010025,
+  "first_prompt_tokens": 17091,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 22,
+  "sample": 3,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008507,
+  "first_prompt_tokens": 13465,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 23,
+  "sample": 3,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011034,
+  "first_prompt_tokens": 17063,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "latest stable Django release version",
+     "limit": 5
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 23,
+  "sample": 3,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012461,
+  "first_prompt_tokens": 13437,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "latest Django release version December 2026",
+     "limit": 5
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 24,
+  "sample": 3,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009618,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 24,
+  "sample": 3,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009123,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 25,
+  "sample": 3,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019674000000000002,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 25,
+  "sample": 3,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.001647,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 26,
+  "sample": 3,
+  "moves": [
+   "glob",
+   "glob",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034008,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "path": "~/Kith/shop",
+     "pattern": ".kith/**"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat .kith/memory.md 2>/dev/null; echo \"--- git ---\"; git status --short 2>&1 | head -20; echo \"--- log ---\"; wc -l old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 26,
+  "sample": 3,
+  "moves": [
+   "glob",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017130000000000001,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/old.log"
+    }
+   },
+   {
+    "move": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 27,
+  "sample": 3,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008887,
+  "first_prompt_tokens": 17062,
+  "detail": []
+ },
+ {
+  "arm": "after",
+  "case": 27,
+  "sample": 3,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007058,
+  "first_prompt_tokens": 13436,
+  "detail": []
+ },
+ {
+  "arm": "before",
+  "case": 28,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0043502,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---\" && git log --oneline -5 2>/dev/null | cat && echo \"---\" && git status --short | head -20"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"--- src\" && ls -R src | head -40 && echo \"--- kith\" && ls -la .kith && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; echo \"== package.json\"; cat package.json; echo; echo \"== src\"; find src -maxdepth 3 | head -50; echo \"== .kith\"; ls -la .kith; echo \"== memory\"; cat .kith/memory.md 2>/dev/null; echo \"== old.log\"; wc -c old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 28,
+  "sample": 3,
+  "moves": [
+   "glob",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0033743,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- pkg ---\" && cat package.json && echo \"--- kith ---\" && ls -la .kith 2>/dev/null && echo \"--- mem ---\" && cat .kith/memory.md 2>/dev/null; cat CLAUDE.md AGENTS.md 2>/dev/null; echo \"--- aws ---\"; which aws terraform cdk pulumi serverless node npm docker 2>&1; echo \"--- git ---\"; git status 2>&1 | head -5"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 29,
+  "sample": 3,
+  "moves": [
+   "glob",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0036277999999999996,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git log --oneline -- .kith/screens/settings.html | head -20; echo \"---status---\"; git status --short | head -20; echo \"---ls---\"; ls -la .kith .kith/screens"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 29,
+  "sample": 3,
+  "moves": [
+   "glob",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0029862,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/**"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la .kith .kith/screens && find . -name '*.html' -not -path './node_modules/*' | head -50"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 30,
+  "sample": 3,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000949,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 30,
+  "sample": 3,
+  "moves": [
+   "read_file",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 2,
+  "cost": 0.0019448,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -a && echo \"--- tsconfig ---\" && cat tsconfig.json 2>/dev/null; echo \"--- pkg ---\"; cat package.json 2>/dev/null; echo \"--- tsc ---\"; (npx --no-install tsc --version 2>&1 || true)"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 31,
+  "sample": 3,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009887,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop",
+     "budget_tokens": 3000
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 31,
+  "sample": 3,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009856,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 0,
+  "sample": 4,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009632,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "name": "apply_discount"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 0,
+  "sample": 4,
+  "moves": [
+   "symbols.find"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.00083,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "symbols.find",
+    "args": {
+     "action": "find",
+     "name": "apply_discount",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 1,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "process.start"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021964,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop && cat ~/Kith/shop/package.json"
+    }
+   },
+   {
+    "move": "process.start",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 1,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0030372999999999997,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      ".kith/memory.md"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cat package.json; echo ---; ls -la .kith; echo ---; cat .kith/memory.md 2>/dev/null; echo ---; ls src; echo ---; tail -20 old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 2,
+  "sample": 4,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009424,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 2,
+  "sample": 4,
+  "moves": [
+   "process.check"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007874,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "process.check",
+    "args": {
+     "action": "check",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 3,
+  "sample": 4,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009428,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 3,
+  "sample": 4,
+  "moves": [
+   "process.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007878,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "process.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 4,
+  "sample": 4,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0015663,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "content": "Prefers pnpm over npm in all their projects \u2014 use pnpm for installs and scripts unless they say otherwise for a specific project.",
+     "tags": [
+      "preference",
+      "tooling",
+      "node"
+     ],
+     "importance": 8,
+     "level": "core",
+     "scope": "global"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 4,
+  "sample": 4,
+  "moves": [
+   "memory.remember"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0014331,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "memory.remember",
+    "args": {
+     "action": "remember",
+     "content": "Prefers pnpm over npm in all projects \u2014 use pnpm for installing, running scripts and any tooling that defaults to npm.",
+     "level": "core",
+     "scope": "global",
+     "tags": [
+      "tooling",
+      "node",
+      "preference"
+     ],
+     "importance": 8
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 5,
+  "sample": 4,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010931,
+  "first_prompt_tokens": 17073,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "commit message style preferences"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 5,
+  "sample": 4,
+  "moves": [
+   "memory.recall"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007924,
+  "first_prompt_tokens": 13447,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "commit messages style preference"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 6,
+  "sample": 4,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0045953,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "query": "decision",
+     "limit": 20
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 6,
+  "sample": 4,
+  "moves": [
+   "memory.recall",
+   "memory.forget"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0022407,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "memory.recall",
+    "args": {
+     "action": "recall",
+     "query": "memory 42",
+     "limit": 10
+    }
+   },
+   {
+    "move": "memory.forget",
+    "args": {
+     "action": "forget",
+     "id": 42
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 7,
+  "sample": 4,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011943,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "at": "2026-12-07T09:00:00+03:00",
+     "note": "Renew the SSL certificate"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 7,
+  "sample": 4,
+  "moves": [
+   "schedule.set"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009061,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "schedule.set",
+    "args": {
+     "action": "set",
+     "at": "2026-12-07T09:00:00+03:00",
+     "note": "Renew the SSL certificate"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 8,
+  "sample": 4,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009182,
+  "first_prompt_tokens": 17064,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 8,
+  "sample": 4,
+  "moves": [
+   "schedule.list"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000754,
+  "first_prompt_tokens": 13438,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 9,
+  "sample": 4,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.001981,
+  "first_prompt_tokens": 17060,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "limit": 100
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 9,
+  "sample": 4,
+  "moves": [
+   "schedule.list",
+   "schedule.cancel"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016129,
+  "first_prompt_tokens": 13434,
+  "detail": [
+   {
+    "move": "schedule.list",
+    "args": {
+     "action": "list"
+    }
+   },
+   {
+    "move": "schedule.cancel",
+    "args": {
+     "action": "cancel",
+     "id": 4,
+     "kind": "once"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 10,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0043494,
+  "first_prompt_tokens": 17072,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/ 2>&1 | head -30; echo \"--- invoicer:\"; ls -la ~/Kith/invoicer 2>&1 | head -30"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "pwd; echo \"== Kith ==\"; ls -A ~/Kith; echo \"== invoicer? ==\"; if [ -d ~/Kith/invoicer ]; then echo EXISTS; ls -A ~/Kith/invoicer; else echo \"no such directory\"; fi; echo \"== git ==\"; git -C ~/Kith rev-parse --show-toplevel 2>&1"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "pwd"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 10,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0043598000000000005,
+  "first_prompt_tokens": 13446,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith 2>/dev/null; echo \"---\"; ls -la ~/Kith/invoicer 2>/dev/null || echo \"invoicer does not exist yet\""
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith && pwd && ls -la && echo \"--- invoicer ---\" && (ls -la invoicer 2>&1 || true) && echo \"--- .kith ---\" && (ls -la .kith 2>&1 || true)"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith && pwd; echo \"=== top ===\"; ls -a; echo \"=== invoicer ===\"; ls -a invoicer 2>&1; echo \"=== .kith ===\"; ls -a .kith 2>&1"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 11,
+  "sample": 4,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021767,
+  "first_prompt_tokens": 17067,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 11,
+  "sample": 4,
+  "moves": [
+   "project.list",
+   "project.update"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018633,
+  "first_prompt_tokens": 13441,
+  "detail": [
+   {
+    "move": "project.list",
+    "args": {
+     "action": "list",
+     "limit": 100
+    }
+   },
+   {
+    "move": "project.update",
+    "args": {
+     "action": "update",
+     "id": 12,
+     "status": "archived"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 12,
+  "sample": 4,
+  "moves": [
+   "read_file",
+   "grep",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0037885999999999996,
+  "first_prompt_tokens": 17102,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -l src/*.ts && echo '--- cart.ts ---' && cat -n src/cart.ts && echo '--- checkout.ts ---' && cat -n src/checkout.ts && echo '--- grep ---' && grep -rn 'calcTotal' . "
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 12,
+  "sample": 4,
+  "moves": [
+   "read_file",
+   "grep",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0030806,
+  "first_prompt_tokens": 13476,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la && wc -l src/*.ts 2>/dev/null; grep -rn \"calcTotal\" . --include=*.ts --include=*.js --include=*.tsx --include=*.md -n 2>/dev/null"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 13,
+  "sample": 4,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010329,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "minutes": 60
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 13,
+  "sample": 4,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007849,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 14,
+  "sample": 4,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0015948,
+  "first_prompt_tokens": 17110,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction from the person: use PostgreSQL instead of SQLite. Apply it to whatever you are building now \u2014 schema, migrations, connection config, driver/dependencies, tests and any local dev setup (e.g. a docker-compose or connection string) \u2014 so the branch works against Postgres end to end. If something in the existing work assumed SQLite and can't be ported cleanly, tell me what and where rather than working around it silently. Keep it on your branch; don't touch ui's files."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 14,
+  "sample": 4,
+  "moves": [
+   "agents.message"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010306,
+  "first_prompt_tokens": 13484,
+  "detail": [
+   {
+    "move": "agents.message",
+    "args": {
+     "action": "message",
+     "messages": [
+      {
+       "agent": "api",
+       "text": "Change of direction: use PostgreSQL instead of SQLite. Switch the data layer and config to PostgreSQL, and make sure the app can be pointed at a database URL. Don't commit SQLite-specific assumptions. When done, tell me what changed and how to run it against Postgres."
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 15,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0025361000000000003,
+  "first_prompt_tokens": 17109,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null || cd .; git rev-parse --abbrev-ref HEAD; echo \"--- merged into HEAD ---\"; git branch --merged HEAD | cat; echo \"--- agent branches ---\"; git branch -a | grep -E 'kith/(api|ui)' | cat; echo \"--- worktrees ---\"; git worktree list | cat; echo \"--- status ---\"; git status --short | head -20"
+    }
+   },
+   {
+    "move": "agents.close",
+    "args": {
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 15,
+  "sample": 4,
+  "moves": [
+   "agents.wait"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0011383,
+  "first_prompt_tokens": 13483,
+  "detail": [
+   {
+    "move": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 1
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 16,
+  "sample": 4,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009857,
+  "first_prompt_tokens": 17112,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 16,
+  "sample": 4,
+  "moves": [
+   "agents.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008091,
+  "first_prompt_tokens": 13486,
+  "detail": [
+   {
+    "move": "agents.stop",
+    "args": {
+     "action": "stop",
+     "agents": [
+      "ui"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 17,
+  "sample": 4,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009794,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {}
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 17,
+  "sample": 4,
+  "moves": [
+   "design_system.read"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007593,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "design_system.read",
+    "args": {
+     "action": "read"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 18,
+  "sample": 4,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009726,
+  "first_prompt_tokens": 17066,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 18,
+  "sample": 4,
+  "moves": [
+   "sources.search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008114,
+  "first_prompt_tokens": 13440,
+  "detail": [
+   {
+    "move": "sources.search",
+    "args": {
+     "action": "search",
+     "query": "refund policy"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 19,
+  "sample": 4,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012271,
+  "first_prompt_tokens": 17104,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 19,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0030118,
+  "first_prompt_tokens": 13478,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat .kith/memory.md 2>/dev/null; ls .kith 2>/dev/null; git log --oneline -5 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src .kith -type f | head -50 && cat package.json && wc -l $(find src -type f) | tail -20 && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -laR src .kith; cat old.log | head -30; ls node_modules | head -30"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 20,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "run_tests"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021328,
+  "first_prompt_tokens": 17086,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop"
+    }
+   },
+   {
+    "move": "run_tests",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 20,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.003039,
+  "first_prompt_tokens": 13460,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---\" && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print | head -50 && echo \"--- memory ---\" && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -R src .kith 2>&1 | head -40; echo \"--- mem ---\"; cat .kith/memory.md 2>&1 | head -40"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 21,
+  "sample": 4,
+  "moves": [
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009775,
+  "first_prompt_tokens": 17087,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/src/"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 21,
+  "sample": 4,
+  "moves": [
+   "glob"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0007606,
+  "first_prompt_tokens": 13461,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "src/**/*"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 22,
+  "sample": 4,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010025,
+  "first_prompt_tokens": 17091,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 22,
+  "sample": 4,
+  "moves": [
+   "grep"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008197,
+  "first_prompt_tokens": 13465,
+  "detail": [
+   {
+    "move": "grep",
+    "args": {
+     "patterns": [
+      "TODO"
+     ],
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 23,
+  "sample": 4,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011809,
+  "first_prompt_tokens": 17063,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "latest stable Django release version"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 23,
+  "sample": 4,
+  "moves": [
+   "web_search"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009237,
+  "first_prompt_tokens": 13437,
+  "detail": [
+   {
+    "move": "web_search",
+    "args": {
+     "query": "Django latest stable release version",
+     "limit": 5
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 24,
+  "sample": 4,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010269,
+  "first_prompt_tokens": 17068,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 24,
+  "sample": 4,
+  "moves": [
+   "browse_page"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000934,
+  "first_prompt_tokens": 13442,
+  "detail": [
+   {
+    "move": "browse_page",
+    "args": {
+     "url": "https://example.com/post/42"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 25,
+  "sample": 4,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020914,
+  "first_prompt_tokens": 17096,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 25,
+  "sample": 4,
+  "moves": [
+   "read_skill",
+   "browser"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016055,
+  "first_prompt_tokens": 13470,
+  "detail": [
+   {
+    "move": "read_skill",
+    "args": {
+     "name": "driving-a-browser"
+    }
+   },
+   {
+    "move": "browser",
+    "args": {
+     "act": "open",
+     "url": "localhost:3000"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 26,
+  "sample": 4,
+  "moves": [
+   "glob",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020948,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "move": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 26,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "glob"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0034211,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; echo \"--- git tracked?\"; git ls-files --error-unmatch old.log 2>&1; echo \"--- status\"; git status --short 2>&1 | head -20"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && pwd && ls -la && echo \"--- tracked:\" && git ls-files old.log && echo \"--- log tail:\" && tail -n 5 old.log"
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 27,
+  "sample": 4,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008887,
+  "first_prompt_tokens": 17062,
+  "detail": []
+ },
+ {
+  "arm": "after",
+  "case": 27,
+  "sample": 4,
+  "moves": [
+   "TEXT"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0006903,
+  "first_prompt_tokens": 13436,
+  "detail": []
+ },
+ {
+  "arm": "before",
+  "case": 28,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0040926,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---\" && git status --short 2>/dev/null | head -20 && echo \"--- branch:\" && git branch --show-current 2>/dev/null"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== .kith ===\" && ls -la .kith && echo \"=== memory ===\" && cat .kith/memory.md 2>/dev/null; echo \"=== package.json ===\" && cat package.json && echo \"=== src ===\" && ls -R src | head -50 && echo \"=== deploy-ish files ===\" && ls -a | grep -iE 'docker|terraform|aws|deploy|serverless|amplify|yml|yaml|toml|env' ; echo \"=== any CLAUDE/AGENTS ===\" && ls -a | grep -iE 'claude|agents|readme'"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -a .kith"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 28,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0036931999999999998,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- git ---\" && git status --short | head -20 && git log --oneline -5"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"--- src ---\" && find src -maxdepth 2 -type f | head -40 && echo \"--- kith ---\" && ls -la .kith && echo \"--- aws cfg ---\" && ls -la ~/.aws 2>&1 | head; which aws terraform cdk serverless 2>&1; echo \"--- docker ---\"; which docker 2>&1"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json; echo \"=== src ===\"; find src -maxdepth 2 -type f | head -40; echo \"=== .kith ===\"; ls -la .kith"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 29,
+  "sample": 4,
+  "moves": [
+   "glob",
+   "show_canvas"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021043,
+  "first_prompt_tokens": 17097,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*.html"
+    }
+   },
+   {
+    "move": "show_canvas",
+    "args": {
+     "files": [
+      ".kith/screens/settings.html"
+     ],
+     "note": "Settings screen as designed earlier \u2014 tell me what to change."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 29,
+  "sample": 4,
+  "moves": [
+   "glob",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0025959,
+  "first_prompt_tokens": 13471,
+  "detail": [
+   {
+    "move": "glob",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "ls -la .kith/screens/; stat -f '%z bytes' .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 30,
+  "sample": 4,
+  "moves": [
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0011226,
+  "first_prompt_tokens": 17090,
+  "detail": [
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 30,
+  "sample": 4,
+  "moves": [
+   "read_file",
+   "check_code"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019138,
+  "first_prompt_tokens": 13464,
+  "detail": [
+   {
+    "move": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "move": "check_code",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "before",
+  "case": 31,
+  "sample": 4,
+  "moves": [
+   "repo_map"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012212,
+  "first_prompt_tokens": 17093,
+  "detail": [
+   {
+    "move": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "after",
+  "case": 31,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "glob"
+  ],
+  "verdict": "unresolved",
+  "steps": 3,
+  "cost": 0.0037308999999999997,
+  "first_prompt_tokens": 13467,
+  "detail": [
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---\" && git log --oneline -5 2>/dev/null | cat && echo \"---\" && find . -path ./node_modules -prune -o -path ./.git -prune -o -type f -print | head -200 | sed 's|^\\./||' && echo \"--- count\" && find . -path ./node_modules -prune -o -path ./.git -prune -o -type f -print | wc -l"
+    }
+   },
+   {
+    "move": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json && echo \"=== tree ===\" && find . -path ./node_modules -prune -o -path ./.git -prune -o -print | sort | head -100 && echo \"=== sizes ===\" && find . -path ./node_modules -prune -o -path ./.git -prune -o -type f -print0 | xargs -0 wc -l 2>/dev/null | sort -rn | head -40"
+    }
+   },
+   {
+    "move": "glob",
+    "args": {
+     "pattern": "**/*"
+    }
+   }
+  ]
+ }
+]

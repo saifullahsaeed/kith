@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleHelp,
-  Gift,
   Megaphone,
   Trash2,
   TriangleAlert,
@@ -58,9 +57,11 @@ const KINDS: Record<string, { label: string; icon: typeof Bell; tone: string; wa
     tone: "text-orange-400",
     wants: true,
   },
-  delivered: { label: "Finished", icon: Gift, tone: "text-roam", wants: false },
+  /* What a turn nobody was watching ended by saying — a reminder coming due, a background job
+     reporting back. The server posts it from that turn's reply; the kind kept its old name from
+     the tool that used to send these, which is gone. */
   reachout: {
-    label: "He reached out",
+    label: "While you were away",
     icon: Megaphone,
     tone: "text-kith",
     wants: false,
@@ -171,7 +172,7 @@ export function InboxPanel({ inbox, onClose }: { inbox: Messages; onClose: () =>
               disabled={!live}
               onClick={() => setOnlyWanting(value)}
               className={cn(
-                "rounded-md px-2 py-1 text-[11px] transition-colors",
+                "rounded-md px-2 py-1 text-ui-xs transition-colors",
                 onlyWanting === value && live
                   ? "bg-kith-soft text-kith"
                   : "text-muted-foreground hover:text-foreground",
@@ -195,7 +196,7 @@ export function InboxPanel({ inbox, onClose }: { inbox: Messages; onClose: () =>
           <div className="space-y-4">
             {days.map(([label, threads]) => (
               <div key={label}>
-                <p className="text-muted-foreground/50 mb-1.5 px-1 text-[10px] tracking-wide uppercase">
+                <p className="text-muted-foreground/50 mb-1.5 px-1 text-ui-2xs tracking-wide uppercase">
                   {label}
                 </p>
                 <ul className="space-y-1.5">
@@ -226,7 +227,7 @@ export function InboxPanel({ inbox, onClose }: { inbox: Messages; onClose: () =>
 
             {/* Said out loud rather than left as a list that simply stops. */}
             {held > 0 && !onlyWanting ? (
-              <p className="text-muted-foreground/50 px-1 pb-1 text-center text-[10px]">
+              <p className="text-muted-foreground/50 px-1 pb-1 text-center text-ui-2xs">
                 {held} older {held === 1 ? "alert is" : "alerts are"} kept but not shown here.
               </p>
             ) : null}
@@ -274,15 +275,15 @@ function Thread({
         <Icon className={cn("mt-0.75 size-3.5 shrink-0", kind.tone)} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className={cn("truncate text-[11px] font-medium", kind.tone)}>{kind.label}</span>
+            <span className={cn("truncate text-ui-xs font-medium", kind.tone)}>{kind.label}</span>
             {many ? (
-              <span className="bg-muted/70 text-muted-foreground rounded-full px-1.5 py-px text-[10px] tabular-nums">
+              <span className="bg-muted/70 text-muted-foreground rounded-full px-1.5 py-px text-ui-2xs tabular-nums">
                 {thread.items.length}
               </span>
             ) : null}
             {/* Oldest first in the range, though the list under it is newest first — a span
                 of time reads forwards whichever way you stacked the rows. */}
-            <span className="text-muted-foreground/50 ms-auto shrink-0 text-[10px] tabular-nums">
+            <span className="text-muted-foreground/50 ms-auto shrink-0 text-ui-2xs tabular-nums">
               {many ? `${time(thread.items[thread.items.length - 1].createdAt)}–` : ""}
               {time(thread.items[0].createdAt)}
             </span>
@@ -302,11 +303,8 @@ function Thread({
           </div>
 
           {thread.subject ? (
-            <p className="text-foreground/85 mt-0.5 line-clamp-2 text-[12px] leading-snug font-medium">
+            <p className="text-foreground/85 mt-0.5 line-clamp-2 text-ui-sm leading-snug font-medium">
               {thread.subject}
-              {thread.taskId ? (
-                <span className="text-muted-foreground/50 font-normal"> · #{thread.taskId}</span>
-              ) : null}
             </p>
           ) : null}
         </div>
@@ -329,7 +327,7 @@ function Thread({
             <button
               type="button"
               onClick={onToggle}
-              className="text-muted-foreground hover:text-foreground flex items-center gap-0.5 text-[10px] transition-colors"
+              className="text-muted-foreground hover:text-foreground flex items-center gap-0.5 text-ui-2xs transition-colors"
             >
               <ChevronDown className={cn("size-3 transition-transform", open && "rotate-180")} />
               {open ? "Show less" : `${hidden} more`}
@@ -340,9 +338,9 @@ function Thread({
             <button
               type="button"
               onClick={onOpen}
-              className="text-kith ms-auto flex items-center text-[10px] hover:underline"
+              className="text-kith ms-auto flex items-center text-ui-2xs hover:underline"
             >
-              {thread.link.startsWith("/tasks/") ? "Open the task" : "Open"}
+              Open
               <ChevronRight className="size-3" />
             </button>
           ) : null}
@@ -369,7 +367,7 @@ function Entry({
   onOpen: () => void;
   onDismiss: () => void;
 }) {
-  // Clicking the text opens the task, but not when you were selecting it — the bodies are
+  // Clicking the text opens what it is about, but not when you were selecting it — the bodies are
   // full of commit hashes and paths, and a panel that navigates away mid-copy is a panel you
   // stop copying out of.
   const open = () => {
@@ -388,7 +386,7 @@ function Entry({
 
   return (
     <div className="group/entry hover:bg-muted/30 -mx-1 flex items-start gap-2 rounded-md px-1 py-0.5 transition-colors">
-      <span className="text-muted-foreground/40 mt-0.75 w-11 shrink-0 text-[10px] tabular-nums">
+      <span className="text-muted-foreground/40 mt-0.75 w-11 shrink-0 text-ui-2xs tabular-nums">
         {time(item.createdAt)}
       </span>
       <div
@@ -518,14 +516,14 @@ function ClearMenu({
                 setOpen(false);
                 const ok = await confirm({
                   title: "Clear these alerts?",
-                  description: "They go for good — the tasks and their comments are untouched.",
+                  description: "They go for good — nothing they were about is touched.",
                   subject: option.subject,
                   confirmLabel: "Clear",
                   destructive: true,
                 });
                 if (ok) await onClear(option.kinds);
               }}
-              className="hover:bg-accent flex w-full items-center rounded-md px-2 py-1.5 text-left text-[13px]"
+              className="hover:bg-accent flex w-full items-center rounded-md px-2 py-1.5 text-left text-ui"
             >
               {option.label}
             </button>

@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Folder, ListChecks, Search } from "lucide-react";
+import { Folder, Search } from "lucide-react";
 
 import { Dropdown } from "@/components/ui/dropdown";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { ThreadFind } from "@/components/chat/thread-find";
 import { fetchConversations, setConversationProject } from "@/lib/backend";
 import { fetchBrain, type Project } from "@/lib/backend/brain";
-import { Go } from "@/lib/go";
 import { keys } from "@/lib/query-keys";
-import { pathForTask } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { Layer, useLayer } from "@/hooks/use-layer";
 
@@ -29,7 +27,8 @@ const NONE = "none";
  * the piece of work in front of you.
  *
  * One 44px row, as the design draws the thread's header: the project, a slash, the conversation's
- * title — then, at the far end, the task this chat is working (when it is working one) and find.
+ * title — then, at the far end, find. (The chip for "the task this chat is working" went with the
+ * project board; the conversation's own task list is pinned above its composer.)
  * The title is here because this row is the only thing above the thread that names *this*
  * conversation; the tab above it is a truncated copy, and a split pane has no tab of its own.
  */
@@ -77,7 +76,6 @@ export function SessionBar({
   useEffect(load, [load, conversationId, projectId]);
 
   const title = useConversationTitle(conversationId) || agent;
-  const task = useWorkingTask(conversationId);
 
   /* ⌘F opens the find bar, and takes the key off the browser to do it.
    *
@@ -134,8 +132,8 @@ export function SessionBar({
   /* One row either way, and that is the point of swapping rather than stacking. A find bar on a
    * second row pushes the whole thread down the moment it opens and pulls it back up when it
    * closes, so the thing you were reading moves while you are trying to search it. Nothing here
-   * is lost while it is open: the project is fixed for the conversation's life, the counts are a
-   * glance, and Stop is one Escape away. */
+   * is lost while it is open: the project is fixed for the conversation's life, and Stop is one
+   * Escape away. */
   if (finding) {
     return (
       <div className="border-border/80 flex h-11 shrink-0 items-center gap-2 border-b px-5">
@@ -143,10 +141,6 @@ export function SessionBar({
       </div>
     );
   }
-
-  const counts = current
-    ? `${current.tasks_active} open · ${current.tasks_done}/${current.tasks_total - current.tasks_dropped} done`
-    : "";
 
   return (
     <div className="border-border/80 flex h-11 shrink-0 items-center gap-2.5 border-b px-5">
@@ -156,11 +150,8 @@ export function SessionBar({
         // so there is nothing here to click at all. A dropdown that silently refuses every
         // selection reads as broken; a label reads as what it is.
         <span
-          className="text-foreground/75 flex max-w-[16rem] min-w-0 shrink-0 items-center gap-1.5 text-[13px]"
-          title={
-            "This conversation is working on this project for good — start a new conversation for something else." +
-            (counts ? `\n${counts}` : "")
-          }
+          className="text-foreground/75 flex max-w-[16rem] min-w-0 shrink-0 items-center gap-1.5 text-ui"
+          title="This conversation is working on this project for good — start a new conversation for something else."
         >
           <Folder className="size-3.5 shrink-0" aria-hidden />
           <span className="truncate">
@@ -186,7 +177,7 @@ export function SessionBar({
           <Dropdown
             variant="bare"
             ariaLabel="What this conversation will work on"
-            className={cn("min-w-[8rem] max-w-[16rem] shrink-0 text-[13px]", busy && "opacity-60")}
+            className={cn("min-w-[8rem] max-w-[16rem] shrink-0 text-ui", busy && "opacity-60")}
             value={projectId ? String(projectId) : NONE}
             onChange={(value) => void choose(value)}
             options={[
@@ -207,36 +198,11 @@ export function SessionBar({
           /
         </span>
       )}
-      <span className="text-foreground min-w-0 truncate text-[13px] font-semibold" title={title}>
+      <span className="text-foreground min-w-0 truncate text-ui font-semibold" title={title}>
         {title || "New chat"}
       </span>
 
       <div className="flex-1" />
-
-      {/* The task this chat is working, one click from its page. Only while a task is
-          `working` — the same rule the Work panel's card follows, off the same query, so the two
-          can never disagree about whether there is one. */}
-      {task ? (
-        <Go>
-          {(go) => (
-            <button
-              type="button"
-              onClick={() => go(pathForTask(task.id))}
-              title={task.goal}
-              className="border-border bg-muted/70 text-foreground/75 hover:text-foreground flex h-[26px] max-w-[22rem] min-w-0 shrink items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors"
-            >
-              <ListChecks className="size-3 shrink-0" aria-hidden />
-              <span className="shrink-0 tabular-nums">#{task.id}</span>
-              <span className="min-w-0 truncate">{task.goal}</span>
-              {task.total ? (
-                <span className="shrink-0 tabular-nums">
-                  · {task.done}/{task.total}
-                </span>
-              ) : null}
-            </button>
-          )}
-        </Go>
-      ) : null}
 
       {/* Gone entirely on an empty chat — there is nothing yet to search. ⌘F is guarded the
           same way. */}
@@ -276,41 +242,3 @@ function useConversationTitle(conversationId: string): string {
 
 /** The same page size the workspace reads titles with, so this shares its cache entry. */
 const TITLE_LIMIT = 200;
-
-interface WorkingTask {
-  id: number;
-  goal: string;
-  done: number;
-  total: number;
-}
-
-/**
- * The task this conversation is working, if any — the Work panel's `WorkingOn` query, under the
- * same key and with the same request, so the cache holds one answer and a `task` event refreshes
- * both at once. Only `working` tasks come back: the server clears the stamp when a task stops.
- */
-function useWorkingTask(conversationId: string): WorkingTask | null {
-  const { data = null } = useQuery({
-    queryKey: keys.workingOn(conversationId),
-    queryFn: async () => {
-      const response = await fetch(`/api/chat/${conversationId}/working-on`);
-      if (!response.ok) return null;
-      const body = (await response.json()) as {
-        id?: number;
-        goal?: string;
-        status?: string;
-        checklist?: { done: boolean | number }[];
-      } | null;
-      return body && body.id ? body : null;
-    },
-    enabled: Boolean(conversationId),
-  });
-  if (!data || !data.id) return null;
-  const items = data.checklist ?? [];
-  return {
-    id: data.id,
-    goal: data.goal ?? "",
-    done: items.filter((one) => Boolean(one.done)).length,
-    total: items.length,
-  };
-}

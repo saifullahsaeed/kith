@@ -20,7 +20,10 @@ from kith.infra.db.connection import apply_migrations, connect
 DEFAULT_SETTINGS: dict[str, Any] = {
     "model": "qwen3:4b",
     "num_ctx": 40960,
-    "num_predict": 8192,
+    # No answer cap: the model's own maximum (2026-12-04). A cap counts thinking too, and a round
+    # that spent it all reasoning died with nothing said — five times in one conversation that
+    # day. OpenCode asks for the model's maximum (up to 256k); -1 leaves `max_tokens` off.
+    "num_predict": -1,
     "think": True,
 }
 

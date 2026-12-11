@@ -121,7 +121,7 @@ export function AppHeader({
           {unread > 0 ? (
             <span
               aria-hidden
-              className="bg-kith text-primary-foreground absolute top-[3px] right-[2px] flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-[10px] leading-none font-bold"
+              className="bg-kith text-primary-foreground absolute top-[3px] right-[2px] flex h-[15px] min-w-[15px] items-center justify-center rounded-full px-1 text-ui-2xs leading-none font-bold"
             >
               {unread > 9 ? "9+" : unread}
             </span>

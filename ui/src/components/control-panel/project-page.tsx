@@ -1,28 +1,19 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { DropdownMenu } from "radix-ui";
 import { Check, ChevronDown, ChevronRight, Copy, Ellipsis, Folder, FolderKanban, MessageSquarePlus, Pencil, Trash2 } from "lucide-react";
 import { Markdown } from "@/components/files";
 import { fetchConversations } from "@/lib/backend";
-import { fetchProjectOutputs, type BrainSnapshot } from "@/lib/backend/brain";
+import { type BrainSnapshot } from "@/lib/backend/brain";
 import { copyText } from "@/lib/files";
 import { keys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
-import { Board } from "./board";
 import { BUTTON, EmptyState } from "./chrome";
-import { matches, shortPath, tally, type Tally } from "./format";
-import { SegmentBar } from "./progress";
+import { matches, shortPath } from "./format";
 import { ProjectChats } from "./project-chats";
 import { dayAndClock, plainText, shortDay } from "./project-page-model";
-import { ProjectOutputs } from "./project-outputs";
-import { SharedBoardBanner } from "./shared-board";
-import { LOOSE, PROJECT_STATUSES } from "./types";
+import { PROJECT_STATUSES } from "./types";
 import type { Handlers, ProjectRef } from "./types";
-
-/** The project's pages. The board is the page; conversations and outputs are pages of their own
- *  beside it, rather than sections stacked underneath it — a kanban with a list under it is a
- *  kanban you scroll past to reach the list. */
-type Section = "board" | "conversations" | "outputs";
 
 /** The same ceiling the sidebar uses. Past that, search is the way in. */
 const CHAT_LIMIT = 500;
@@ -35,64 +26,50 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 /**
- * One project: its header, and three tabs under it.
+ * One project: its header, and its conversations under it.
  *
- * **The page is the window's height, not the content's.** The header is a fixed 144px on every
- * tab so the tabs never move when you switch between them, and what is under the tabs fills the
- * rest — each column, list and grid scrolls inside itself. A page that scrolled as a whole put
- * the board's columns, a conversation's summary and an output's preview at the mercy of whatever
- * was longest on the page, and the preview scrolled away from the grid it was previewing.
+ * A project is a workspace — its folder, its chats, what he keeps about it and its design system.
+ * It used to have a board of tasks and an Outputs tab of what those tasks filed, as tabs beside
+ * the conversations; both went with the project board, and the tasks a conversation works
+ * through are now its own list, pinned in the chat. So the page is the conversations.
+ *
+ * **The page is the window's height, not the content's.** The header is a fixed 144px and the
+ * list under it fills the rest, scrolling inside itself.
  *
  * The height is the window less the bar above (44), the wrapper's top padding (28) and the
- * 24px the design leaves under the board; `-mb-1` takes back the four pixels by which the
+ * 24px the design leaves under the list; `-mb-1` takes back the four pixels by which the
  * wrapper's 28px bottom padding exceeds that, so nothing scrolls by a hair.
  */
 export function ProjectPage({
   snap,
   query,
   projectRef,
-  refresh,
   remove,
   update,
-  create,
   onBack,
-  onOpenTask,
   onNewConversation,
 }: {
   snap: BrainSnapshot;
   query: string;
   projectRef: ProjectRef;
   onBack: () => void;
-  onOpenTask: (id: number) => void;
   /** Start a chat that is already inside this project. Absent where the panel is not mounted in
    *  a window that can open one. */
   onNewConversation?: (projectId: number) => void;
 } & Handlers) {
-  const [section, setSection] = useState<Section>("board");
   const [renaming, setRenaming] = useState(false);
-  const project =
-    projectRef === LOOSE ? null : (snap.projects ?? []).find((p) => p.id === projectRef);
+  const project = (snap.projects ?? []).find((p) => p.id === projectRef);
   const projectId = project ? project.id : null;
-  const own = snap.tasks.filter((t) =>
-    projectRef === LOOSE ? t.project_id == null : t.project_id === projectRef,
-  );
-  const tasks = own.filter((t) => matches(query, t.goal, t.status, t.description));
 
-  // Loaded here, not in the tabs, so their counts are on the tab labels before you open them.
   const chats = useQuery({
     queryKey: keys.conversations(CHAT_LIMIT, ""),
     queryFn: async () => (await fetchConversations(CHAT_LIMIT)).conversations,
     enabled: projectId != null,
     staleTime: 30_000,
   });
-  const outputs = useQuery({
-    queryKey: keys.projectOutputs(projectId ?? 0),
-    queryFn: () => fetchProjectOutputs(projectId ?? 0),
-    enabled: projectId != null,
-  });
   const mine = (chats.data ?? []).filter((one) => one.projectId === projectId);
 
-  if (projectRef !== LOOSE && !project) {
+  if (!project) {
     return (
       <>
         <Crumbs onBack={onBack} />
@@ -103,44 +80,36 @@ export function ProjectPage({
     );
   }
 
-  const counts = tally(own);
-  const startChat = project && onNewConversation ? () => onNewConversation(project.id) : undefined;
-  // One amber thing per screen. An archived project is not asking to be worked in, and on
-  // Outputs the preview's "Open in canvas" is the primary — so the way into a chat steps back.
-  const quiet = project?.status === "archived" || (section === "outputs" && (outputs.data?.length ?? 0) > 0);
+  const startChat = onNewConversation ? () => onNewConversation(project.id) : undefined;
+  // An archived project is not asking to be worked in, so the way into a chat steps back.
+  const quiet = project.status === "archived";
 
   return (
     <div className="-mb-1 flex h-[calc(100dvh-96px)] min-h-[640px] flex-col">
       <header className="flex min-h-[144px] shrink-0 flex-col gap-2.5">
-        <Crumbs onBack={onBack} current={project ? project.name : "No project"} />
+        <Crumbs onBack={onBack} current={project.name} />
 
         <div className="flex h-8 shrink-0 items-center gap-2.5">
-          {project ? (
-            <>
-              <Title
-                value={project.name}
-                editing={renaming}
-                onEditing={setRenaming}
-                onSave={(name) => update("project", project.id, { name })}
-              />
-              <StatusMenu
-                value={project.status}
-                onChange={(status) => update("project", project.id, { status })}
-              />
-              <MoreMenu
-                directory={project.directory}
-                onRename={() => setRenaming(true)}
-                // Wait for the answer before leaving. Calling both on the same tick opened the
-                // "are you sure?" over the projects list, about a project you were no longer
-                // looking at — and cancelling still cost you your place.
-                onDelete={async () => {
-                  if (await remove("project", project.id, project.name)) onBack();
-                }}
-              />
-            </>
-          ) : (
-            <h1 className="m-0 truncate text-2xl font-[650] tracking-[-0.01em]">No project</h1>
-          )}
+          <Title
+            value={project.name}
+            editing={renaming}
+            onEditing={setRenaming}
+            onSave={(name) => update("project", project.id, { name })}
+          />
+          <StatusMenu
+            value={project.status}
+            onChange={(status) => update("project", project.id, { status })}
+          />
+          <MoreMenu
+            directory={project.directory}
+            onRename={() => setRenaming(true)}
+            // Wait for the answer before leaving. Calling both on the same tick opened the
+            // "are you sure?" over the projects list, about a project you were no longer
+            // looking at — and cancelling still cost you your place.
+            onDelete={async () => {
+              if (await remove("project", project.id, project.name)) onBack();
+            }}
+          />
           <span className="flex-1" />
           {startChat ? (
             <button type="button" onClick={startChat} className={cn(quiet ? BUTTON.secondary : BUTTON.primary, "gap-[7px] ps-3")}>
@@ -150,97 +119,51 @@ export function ProjectPage({
           ) : null}
         </div>
 
-        {project ? (
-          <Description
-            name={project.name}
-            value={project.description}
-            onSave={(description) => update("project", project.id, { description })}
-          />
-        ) : (
-          <div className="flex h-10 shrink-0 items-end">
-            <p className="text-muted-foreground m-0 line-clamp-2 max-w-[1040px] text-[13px] leading-5">
-              Loose work — errands that aren&apos;t part of anything bigger. Give one a project from
-              inside the task.
-            </p>
-          </div>
-        )}
+        <Description
+          name={project.name}
+          value={project.description}
+          onSave={(description) => update("project", project.id, { description })}
+        />
 
         <div className="flex h-[26px] shrink-0 items-center gap-3">
-          {project ? (
-            <>
-              {/* Where every file he writes for this project lands — the one fact that, when it
-                  was invisible, let a project run against a deleted folder for a whole session.
-                  Cut from the left, because the end of a path is the part that identifies it. */}
-              {project.directory ? (
-                <span
-                  title={project.directory}
-                  className="border-border bg-card text-foreground/80 flex h-6 max-w-[420px] items-center gap-1.5 rounded-[7px] border ps-2 pe-[9px] font-mono text-[11px]"
-                >
-                  <Folder className="text-muted-foreground/80 size-[13px] shrink-0" />
-                  <span className="truncate">{shortPath(project.directory, 48)}</span>
-                </span>
-              ) : (
-                <span className="text-muted-foreground/80 text-xs italic">No folder — nothing here writes files</span>
-              )}
-              <span className="text-muted-foreground/80 text-xs" title={dayAndClock(project.updated_at)}>
-                Updated {shortDay(project.updated_at).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())}
-              </span>
-            </>
-          ) : null}
+          {/* Where every file he writes for this project lands — the one fact that, when it
+              was invisible, let a project run against a deleted folder for a whole session.
+              Cut from the left, because the end of a path is the part that identifies it. */}
+          {project.directory ? (
+            <span
+              title={project.directory}
+              className="border-border bg-card text-foreground/80 flex h-6 max-w-[420px] items-center gap-1.5 rounded-[7px] border ps-2 pe-[9px] font-mono text-ui-xs"
+            >
+              <Folder className="text-muted-foreground/80 size-[13px] shrink-0" />
+              <span className="truncate">{shortPath(project.directory, 48)}</span>
+            </span>
+          ) : (
+            <span className="text-muted-foreground/80 text-xs italic">No folder — nothing here writes files</span>
+          )}
+          <span className="text-muted-foreground/80 text-xs" title={dayAndClock(project.updated_at)}>
+            Updated {shortDay(project.updated_at).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())}
+          </span>
           <span className="flex-1" />
-          {counts.total ? <SegmentBar counts={counts} className="w-[280px]" /> : null}
-          <Standing counts={counts} />
+          <span className="text-muted-foreground text-xs tabular-nums">
+            {chats.data ? `${mine.length} conversation${mine.length === 1 ? "" : "s"}` : null}
+          </span>
         </div>
       </header>
 
-      {project ? (
-        <Tabs
-          section={section}
-          onChange={setSection}
-          counts={{
-            board: counts.total,
-            conversations: chats.data ? mine.length : undefined,
-            outputs: outputs.data?.length,
-          }}
-        />
-      ) : null}
-
-      {section === "board" || !project ? (
-        <>
-          {/* Above the board, because it changes what the board is showing. Renders nothing
-              when nothing has come in. */}
-          {project ? <SharedBoardBanner projectId={project.id} onTaken={refresh} /> : null}
-          <Board
-            tasks={tasks}
-            projectId={projectId}
-            create={create}
-            update={update}
-            onOpenTask={onOpenTask}
-          />
-        </>
-      ) : section === "conversations" ? (
-        <ProjectChats
-          items={mine.filter((one) => matches(query, one.title, one.lastSaid))}
-          total={mine.length}
-          loading={chats.isPending}
-          project={project}
-          onNew={startChat}
-        />
-      ) : (
-        <ProjectOutputs
-          items={(outputs.data ?? []).filter((one) => matches(query, one.title, one.content, one.task_goal))}
-          loading={outputs.isPending}
-          project={project}
-          onOpenTask={onOpenTask}
-        />
-      )}
+      <ProjectChats
+        items={mine.filter((one) => matches(query, one.title, one.lastSaid))}
+        total={mine.length}
+        loading={chats.isPending}
+        project={project}
+        onNew={startChat}
+      />
     </div>
   );
 }
 
 function Crumbs({ onBack, current }: { onBack: () => void; current?: string }) {
   return (
-    <nav aria-label="Breadcrumb" className="flex h-4 shrink-0 items-center gap-1.5 text-[12.5px]">
+    <nav aria-label="Breadcrumb" className="flex h-4 shrink-0 items-center gap-1.5 text-ui">
       <button
         type="button"
         onClick={onBack}
@@ -257,97 +180,6 @@ function Crumbs({ onBack, current }: { onBack: () => void; current?: string }) {
         </>
       ) : null}
     </nav>
-  );
-}
-
-/** "11 of 17 done · 5 working · 1 to approve · 2 up next" — in the order you would ask. */
-function Standing({ counts }: { counts: Tally }) {
-  if (!counts.total) return <span className="text-muted-foreground/80 text-xs">No tasks yet</span>;
-  const parts: ReactNode[] = [];
-  if (counts.working) parts.push(<span className="text-roam">{counts.working} working</span>);
-  if (counts.planning) parts.push(<span className="text-kith">{counts.planning} to approve</span>);
-  if (counts.approved) parts.push(<span>{counts.approved} up next</span>);
-  return (
-    <span className="text-muted-foreground flex gap-1.5 text-xs whitespace-nowrap tabular-nums">
-      <span className="text-foreground font-medium">
-        {counts.done} of {counts.total} done
-      </span>
-      {parts.map((part, at) => (
-        <span key={at} className="flex gap-1.5">
-          <span className="text-muted-foreground/50">·</span>
-          {part}
-        </span>
-      ))}
-    </span>
-  );
-}
-
-const TABS: { key: Section; label: string }[] = [
-  { key: "board", label: "Board" },
-  { key: "conversations", label: "Conversations" },
-  { key: "outputs", label: "Outputs" },
-];
-
-function Tabs({
-  section,
-  onChange,
-  counts,
-}: {
-  section: Section;
-  onChange: (section: Section) => void;
-  counts: Record<Section, number | undefined>;
-}) {
-  // ← → between tabs, the tablist convention — focus follows, and so does the tab.
-  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    event.preventDefault();
-    const at = TABS.findIndex((one) => one.key === section);
-    const next = TABS[(at + (event.key === "ArrowLeft" ? TABS.length - 1 : 1)) % TABS.length];
-    onChange(next.key);
-    event.currentTarget.querySelector<HTMLButtonElement>(`[data-tab="${next.key}"]`)?.focus();
-  };
-  return (
-    <div
-      role="tablist"
-      aria-label="Project sections"
-      onKeyDown={onKey}
-      className="border-border mt-4 flex h-10 shrink-0 items-stretch gap-1 border-b"
-    >
-      {TABS.map((one, at) => {
-        const active = one.key === section;
-        const count = counts[one.key];
-        return (
-          <button
-            key={one.key}
-            type="button"
-            role="tab"
-            data-tab={one.key}
-            aria-selected={active}
-            tabIndex={active ? 0 : -1}
-            onClick={() => onChange(one.key)}
-            className={cn(
-              "-mb-px flex items-center gap-2 border-b-2 text-[13px] transition-colors",
-              at === 0 ? "ps-0.5 pe-3.5" : "px-3.5",
-              active
-                ? "border-foreground text-foreground font-semibold"
-                : "text-muted-foreground hover:text-foreground border-transparent",
-            )}
-          >
-            {one.label}
-            {count !== undefined ? (
-              <span
-                className={cn(
-                  "flex h-[18px] items-center rounded-full px-1.5 text-[11px] tabular-nums",
-                  active ? "bg-muted text-foreground/80 font-medium" : "bg-card text-muted-foreground/80",
-                )}
-              >
-                {count}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
@@ -415,9 +247,9 @@ function Title({
 const MENU =
   "bg-popover/95 text-popover-foreground border-border/70 animate-in fade-in-0 zoom-in-95 z-50 min-w-44 overflow-hidden rounded-xl border p-1 shadow-xl backdrop-blur-xl duration-100";
 const MENU_ITEM =
-  "data-[highlighted]:bg-accent flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none";
+  "data-[highlighted]:bg-accent flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-ui outline-none select-none";
 
-/** The project's status, as the board draws it: a small bordered select beside the title. */
+/** The project's status, as the design draws it: a small bordered select beside the title. */
 function StatusMenu({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const label = STATUS_LABEL[value] ?? value;
   return (
@@ -426,7 +258,7 @@ function StatusMenu({ value, onChange }: { value: string; onChange: (value: stri
         <button
           type="button"
           aria-label={`Project status: ${label}`}
-          className="border-input bg-muted/60 text-foreground hover:bg-muted ms-1 flex h-7 shrink-0 items-center gap-1.5 rounded-lg border ps-2.5 pe-2 text-[12.5px] transition-colors"
+          className="border-input bg-muted/60 text-foreground hover:bg-muted ms-1 flex h-7 shrink-0 items-center gap-1.5 rounded-lg border ps-2.5 pe-2 text-ui transition-colors"
         >
           {label}
           <ChevronDown className="text-muted-foreground/80 size-[13px]" />
@@ -581,10 +413,10 @@ function Description({ name, value, onSave }: { name: string; value: string; onS
             }
           }}
           placeholder={`What ${name} is, and what done means`}
-          className="border-input bg-card focus-visible:border-ring min-h-24 w-full resize-y rounded-lg border px-3 py-2 font-mono text-[12.5px] leading-relaxed outline-none"
+          className="border-input bg-card focus-visible:border-ring min-h-24 w-full resize-y rounded-lg border px-3 py-2 font-mono text-ui leading-relaxed outline-none"
         />
         <div className="flex items-center gap-2">
-          <span className="text-muted-foreground/80 me-auto text-[11px]">⌘↵ saves · Esc cancels</span>
+          <span className="text-muted-foreground/80 me-auto text-ui-xs">⌘↵ saves · Esc cancels</span>
           <button type="button" onClick={() => setDraft(null)} className={cn(BUTTON.ghost, BUTTON.small)}>
             Cancel
           </button>
@@ -599,7 +431,7 @@ function Description({ name, value, onSave }: { name: string; value: string; onS
   if (!value.trim()) {
     return (
       <div className="flex h-10 shrink-0 items-end gap-3.5">
-        <p className="text-muted-foreground/80 m-0 line-clamp-2 max-w-[1040px] text-[13px] leading-5 italic">
+        <p className="text-muted-foreground/80 m-0 line-clamp-2 max-w-[1040px] text-ui leading-5 italic">
           No description yet. Say what {name} is and what done means — he keeps it in front of him in
           every chat in this project.
         </p>
@@ -613,7 +445,7 @@ function Description({ name, value, onSave }: { name: string; value: string; onS
   if (open) {
     return (
       <div className="flex max-w-[1040px] flex-col items-start gap-1">
-        <div className="text-muted-foreground text-[13px] leading-5">
+        <div className="text-muted-foreground text-ui leading-5">
           <Markdown>{value}</Markdown>
         </div>
         <span className="flex gap-3.5">
@@ -633,7 +465,7 @@ function Description({ name, value, onSave }: { name: string; value: string; onS
       <p
         ref={text}
         onDoubleClick={() => setDraft(value)}
-        className="text-muted-foreground m-0 line-clamp-2 max-w-[1040px] text-[13px] leading-5"
+        className="text-muted-foreground m-0 line-clamp-2 max-w-[1040px] text-ui leading-5"
       >
         {flat}
       </p>

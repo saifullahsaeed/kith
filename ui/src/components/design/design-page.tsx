@@ -51,7 +51,7 @@ import { useDesignSystem } from "@/lib/design/use-system";
 import { cn } from "@/lib/utils";
 
 export interface DesignPageProps {
-  /** The deliverable's path, as it was filed. */
+  /** The design's path, as it was shown. */
   path: string;
   /** Which project the path is anchored to — the same answer the file viewer needs. */
   projectId: number | null;

@@ -291,7 +291,7 @@ export function WorkspaceFiles() {
    * only files it could save were the ones that survive being decoded and re-encoded as UTF-8, and
    * anything else had no download at all. `/api/workspace/raw` serves the bytes with their own
    * type (it is what the picture and PDF views read), so this saves exactly that — the same fix
-   * `task-detail.tsx` made for deliverables. The global `fetch` wrapper carries the API token. */
+   * the task page (removed with the project board) made for deliverables. The global `fetch` wrapper carries the API token. */
   const download = async (relative: string) => {
     const response = await fetch(rawFileUrl(relative)).catch(() => null);
     if (!response?.ok) {
@@ -424,10 +424,10 @@ export function WorkspaceFiles() {
   const menu = (entry: WorkspaceEntry) => {
     const full = join(entry.name);
     const isDir = entry.type === "dir";
-    const item = "h-8 gap-2.5 rounded-[7px] px-2.5 py-0 text-[13px] data-[highlighted]:bg-muted data-[highlighted]:text-foreground";
+    const item = "h-8 gap-2.5 rounded-[7px] px-2.5 py-0 text-ui data-[highlighted]:bg-muted data-[highlighted]:text-foreground";
     return (
       <ContextMenuContent className="border-input w-[236px] min-w-0 rounded-[10px] bg-[color-mix(in_oklab,var(--muted)_62%,var(--card))] p-1 shadow-[0_14px_36px_rgba(0,0,0,0.5)] backdrop-blur-none">
-        <ContextMenuLabel className="text-muted-foreground/80 flex h-[26px] items-center px-2.5 py-0 font-mono text-[11px]">
+        <ContextMenuLabel className="text-muted-foreground/80 flex h-[26px] items-center px-2.5 py-0 font-mono text-ui-xs">
           {entry.name}
         </ContextMenuLabel>
         <ContextMenuItem className={item} icon={<Maximize2 className="text-muted-foreground size-3.5" />} hint="↵" onSelect={() => openEntry(entry)}>
@@ -494,7 +494,7 @@ export function WorkspaceFiles() {
           }
           ev.stopPropagation();
         }}
-        className="border-ring bg-background min-w-0 flex-1 rounded-md border px-1.5 py-0.5 text-[13px] outline-none"
+        className="border-ring bg-background min-w-0 flex-1 rounded-md border px-1.5 py-0.5 text-ui outline-none"
         aria-label={`Rename ${entry.name}`}
       />
     ) : (
@@ -529,7 +529,7 @@ export function WorkspaceFiles() {
         >
           <ArrowUp />
         </button>
-        <nav aria-label="Folder path" className="flex min-w-0 items-center gap-0.5 font-mono text-[13px]">
+        <nav aria-label="Folder path" className="flex min-w-0 items-center gap-0.5 font-mono text-ui">
           <button
             type="button"
             onClick={() => go(".")}
@@ -575,7 +575,7 @@ export function WorkspaceFiles() {
               }
             }}
             placeholder={`Filter in ${here}`}
-            className="text-foreground placeholder:text-muted-foreground/80 h-7 min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+            className="text-foreground placeholder:text-muted-foreground/80 h-7 min-w-0 flex-1 bg-transparent text-ui outline-none"
           />
         </label>
         <SortMenu value={sortBy} onChange={setSortBy} />
@@ -653,7 +653,7 @@ export function WorkspaceFiles() {
 
         <section aria-label={`Files in ${here}`} className="relative flex min-h-0 min-w-0 flex-col" {...dragHandlers}>
           {view === "list" ? (
-            <div className="border-border/80 text-muted-foreground/80 flex h-9 shrink-0 items-center gap-3 border-b px-4 text-[10.5px] font-semibold tracking-[0.1em] uppercase">
+            <div className="border-border/80 text-muted-foreground/80 flex h-9 shrink-0 items-center gap-3 border-b px-4 text-ui-xs font-semibold tracking-[0.1em] uppercase">
               <span className="w-7 shrink-0" />
               <ColumnHead sortBy={sortBy} value="name" onSort={setSortBy} className="flex-1">
                 Name
@@ -673,7 +673,7 @@ export function WorkspaceFiles() {
             </div>
           ) : null}
 
-          {error ? <p role="alert" className="text-destructive px-4 pt-3 text-[12.5px]">{error}</p> : null}
+          {error ? <p role="alert" className="text-destructive px-4 pt-3 text-ui">{error}</p> : null}
 
           {creating !== null ? (
             <div className="mx-2 mt-1.5 flex h-11 shrink-0 items-center gap-3 rounded-[10px] px-2">
@@ -693,7 +693,7 @@ export function WorkspaceFiles() {
                     setCreating(null);
                   }
                 }}
-                className="border-ring bg-background placeholder:text-muted-foreground/80 min-w-0 flex-1 rounded-md border px-2 py-1 text-[13px] outline-none"
+                className="border-ring bg-background placeholder:text-muted-foreground/80 min-w-0 flex-1 rounded-md border px-2 py-1 text-ui outline-none"
                 aria-label="New folder name"
               />
             </div>
@@ -703,7 +703,7 @@ export function WorkspaceFiles() {
             <ListSkeleton rows={8} className="px-4" />
           ) : visible.length === 0 ? (
             <div className="flex min-h-0 flex-1 items-center justify-center px-6">
-              <p className="text-muted-foreground/80 text-[13px]">
+              <p className="text-muted-foreground/80 text-ui">
                 {filter
                     ? `Nothing in ${here} matches “${filter}”.`
                     : entries.length
@@ -745,8 +745,8 @@ export function WorkspaceFiles() {
                           )}
                         >
                           <EntryTile entry={entry} />
-                          {nameOf(entry, "min-w-0 flex-1 truncate text-[13px]")}
-                          <span className="text-muted-foreground w-[92px] shrink-0 truncate text-[12.5px]">{kind}</span>
+                          {nameOf(entry, "min-w-0 flex-1 truncate text-ui")}
+                          <span className="text-muted-foreground w-[92px] shrink-0 truncate text-ui">{kind}</span>
                           <span className="text-muted-foreground w-16 shrink-0 text-right text-xs tabular-nums">
                             {isDir ? "—" : formatSize(entry.size)}
                           </span>
@@ -764,8 +764,8 @@ export function WorkspaceFiles() {
                           )}
                         >
                           <EntryTile entry={entry} large />
-                          {nameOf(entry, "text-foreground line-clamp-2 w-full text-[12.5px] leading-[1.35] break-all")}
-                          <span className="text-muted-foreground/80 text-[11px] tabular-nums">
+                          {nameOf(entry, "text-foreground line-clamp-2 w-full text-ui leading-[1.35] break-all")}
+                          <span className="text-muted-foreground/80 text-ui-xs tabular-nums">
                             {isDir ? "Folder" : formatSize(entry.size)}
                           </span>
                         </div>
@@ -790,7 +790,7 @@ export function WorkspaceFiles() {
           <div className="border-border/80 text-muted-foreground/80 flex h-10 shrink-0 items-center gap-3 border-t px-4 text-xs">
             <span className="tabular-nums">{tally}</span>
             <span className="flex-1" />
-            <span className="flex items-center gap-1.5 text-[11.5px] whitespace-nowrap">
+            <span className="flex items-center gap-1.5 text-ui-sm whitespace-nowrap">
               <Kbd>↑↓</Kbd>move
               <span className="text-muted-foreground/50">·</span>
               <Kbd>↵</Kbd>open
@@ -925,7 +925,7 @@ function SortMenu({ value, onChange }: { value: SortBy; onChange: (value: SortBy
               <DropdownMenu.RadioItem
                 key={sort.value}
                 value={sort.value}
-                className="data-[highlighted]:bg-muted flex h-8 cursor-default items-center gap-2.5 rounded-[7px] px-2.5 text-[13px] outline-none select-none"
+                className="data-[highlighted]:bg-muted flex h-8 cursor-default items-center gap-2.5 rounded-[7px] px-2.5 text-ui outline-none select-none"
               >
                 <span className="flex size-3.5 items-center justify-center">
                   <DropdownMenu.ItemIndicator>
@@ -933,7 +933,7 @@ function SortMenu({ value, onChange }: { value: SortBy; onChange: (value: SortBy
                   </DropdownMenu.ItemIndicator>
                 </span>
                 <span className="flex-1">{sort.label}</span>
-                <span className="text-muted-foreground/80 text-[11px]">{sort.order}</span>
+                <span className="text-muted-foreground/80 text-ui-xs">{sort.order}</span>
               </DropdownMenu.RadioItem>
             ))}
           </DropdownMenu.RadioGroup>

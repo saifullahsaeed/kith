@@ -47,7 +47,7 @@ export function SaveBar({
         "border-border/60 bg-card/80 flex shrink-0 items-center gap-3 border-t px-8 py-2.5 backdrop-blur-sm",
         sticky && "sticky bottom-0 -mx-8 mt-6",
       )}>
-      <p className="min-w-0 flex-1 text-[12.5px]">
+      <p className="min-w-0 flex-1 text-ui">
         {error ? (
           <span className="text-destructive">{error}</span>
         ) : (

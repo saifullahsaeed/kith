@@ -3,6 +3,8 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { Check, Copy } from "lucide-react";
 
+import { IconButton } from "@/components/ui/icon-button";
+
 export function IconAction({
   label,
   onClick,
@@ -18,7 +20,8 @@ export function IconAction({
 }) {
   const [hit, setHit] = useState(false);
   return (
-    <button
+    <IconButton
+      label={label}
       onClick={() => {
         const result = onClick();
         if (!copyIcon) return;
@@ -30,11 +33,8 @@ export function IconAction({
           })
           .catch(() => {});
       }}
-      title={label}
-      aria-label={label}
-      className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/25 focus-visible:outline-none"
     >
-      {copyIcon ? hit ? <Check className="size-4 text-kith" /> : <Copy className="size-4" /> : icon}
-    </button>
+      {copyIcon ? hit ? <Check className="text-kith" /> : <Copy /> : icon}
+    </IconButton>
   );
 }

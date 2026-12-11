@@ -31,12 +31,14 @@ _SKILLS_BEFORE_SAYING_SO = 3
 
 @tool(
     "read_skill",
-    "Load one installed skill's instructions, by name. The skills listed in your prompt "
-    "show only what each one is for; this is how you get the actual steps. Read it BEFORE "
-    "starting a task it covers, not after getting stuck — and only when it genuinely "
-    "applies, since its instructions take up room you need for the work itself. The reply "
-    "also lists the skill's other files (references, scripts) and its folder, so you can "
-    "read one with read_file or run one with shell if the instructions tell you to.",
+    (
+        "Load one installed skill's instructions, by name. The skills listed in your prompt show "
+        "only what each one is for; this is how you get the actual steps. Read it BEFORE starting "
+        "a task it covers, not after getting stuck — and only when it genuinely applies, since "
+        "its instructions take up room you need for the work itself. The reply also lists the "
+        "skill's other files (references, scripts) and its folder, so you can read one with "
+        "read_file or run one with shell if the instructions tell you to."
+    ),
     {"name": {**STR, "description": "The skill's name, exactly as listed in your prompt."}},
     required=("name",),
 )

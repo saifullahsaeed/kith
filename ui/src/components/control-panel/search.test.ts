@@ -24,28 +24,27 @@ import {
   vocabulary,
 } from "./search";
 
-const project = (id: number, name: string, status: string, directory: string | null) => ({
+const project = (id: number, name: string, status: string, directory: string | null, description = "") => ({
   id,
   name,
-  description: "",
+  description,
   status,
   directory,
   created_at: "2026-09-30T08:00:00Z",
   updated_at: "2026-09-30T09:00:00Z",
-  tasks_planning: 0,
-  tasks_approved: 0,
-  tasks_working: 0,
-  tasks_done: 0,
-  tasks_dropped: 0,
-  tasks_active: 0,
-  tasks_total: 0,
 });
 
 const snap = {
   counts: {},
   projects: [
     project(35, "Ironline Haulage — operations portal", "archived", "/Users/saifullahsaeed/Kith/ironline-haulage"),
-    project(29, "Blastwave — 3D explosion simulator", "active", "/Users/saifullahsaeed/Kith/blastwave"),
+    project(
+      29,
+      "Blastwave — 3D explosion simulator",
+      "active",
+      "/Users/saifullahsaeed/Kith/blastwave",
+      "Nuclear effects: blast, thermal and fireball from published scaling laws",
+    ),
   ],
   memories: [
     {
@@ -68,47 +67,8 @@ const snap = {
       created_at: "2026-09-30T08:44:51Z",
     },
   ],
-  journal: [
-    {
-      id: 709,
-      entry: "Third attempt at the Ironline sign-in. First two rejected, so I asked two questions in one call.",
-      created_at: "2026-09-30T09:17:42Z",
-    },
-    {
-      id: 700,
-      entry: "Nuclear effects: blast, thermal and fireball from published scaling laws. The nuclear model is validated.",
-      created_at: "2026-09-22T11:35:46Z",
-    },
-  ],
-  tasks: [
-    {
-      id: 213,
-      goal: "Nuclear effects: blast, thermal and fireball from published scaling laws",
-      status: "working",
-      priority: "high",
-      description: "",
-      created_by: "kith",
-      project_id: 29,
-      created_at: "2026-09-20T00:00:00Z",
-      updated_at: "2026-09-29T00:00:00Z",
-      outputs: 2,
-    },
-    {
-      id: 262,
-      goal: "Sign-in screen for the operations portal, in its own brand",
-      status: "done",
-      priority: "normal",
-      description: "",
-      created_by: "kith",
-      project_id: 35,
-      created_at: "2026-09-30T00:00:00Z",
-      updated_at: "2026-09-30T09:00:00Z",
-      outputs: 7,
-    },
-  ],
   reminders: [],
   messages: [],
-  sources: [],
   schedules: [],
 } as unknown as BrainSnapshot;
 
@@ -136,16 +96,13 @@ const entries = buildEntries(snap, chats, files, "/Users/saifullahsaeed/Kith");
 describe("search", () => {
   it("finds a word in every kind it appears in, and counts each", () => {
     const result = search(entries, "ironline");
-    expect(result.counts).toMatchObject({ project: 1, memory: 2, journal: 1, task: 1, chat: 1, file: 2 });
-    expect(result.total).toBe(8);
+    expect(result.counts).toMatchObject({ project: 1, memory: 2, chat: 1, file: 2 });
+    expect(result.total).toBe(6);
   });
 
   it("matches the project name and the path, not only the title", () => {
     const result = search(entries, "ironline");
-    // Task 262's goal never says "Ironline" — its project does, on line two.
-    expect(result.byKind.task.map((e) => e.id)).toEqual(["262"]);
-    expect(result.byKind.task[0].meta).toContain("Ironline Haulage");
-    // So does the chat, whose title is about a transport company.
+    // The chat's title is about a transport company; its project says Ironline, on line two.
     expect(result.byKind.chat[0].meta).toContain("In Ironline Haulage · 6 messages");
     // And the file, whose name doesn't, by its folder.
     expect(result.byKind.file.map((e) => e.id)).toContain("ironline-haulage/.kith/screens/console-sign-in.html");
@@ -157,12 +114,18 @@ describe("search", () => {
   });
 
   it("requires every word, in any field", () => {
-    expect(search(entries, "nuclear blastwave").byKind.task.map((e) => e.id)).toEqual(["213"]);
+    expect(search(entries, "nuclear blastwave").byKind.project.map((e) => e.id)).toEqual(["29"]);
     expect(search(entries, "nuclear ironline").total).toBe(0);
   });
 
-  it("finds a task by its number", () => {
-    expect(search(entries, "#262").byKind.task.map((e) => e.id)).toEqual(["262"]);
+  it("finds a memory by its number", () => {
+    expect(search(entries, "#114").byKind.memory.map((e) => e.id)).toEqual(["114"]);
+  });
+
+  it("says how many conversations a project has, where it said how many tasks", () => {
+    const ironline = search(entries, "ironline").byKind.project[0];
+    expect(ironline.meta).toContain("1 chat");
+    expect(ironline.meta).not.toMatch(/task/);
   });
 
   it("skips listing noise like .DS_Store", () => {
@@ -171,7 +134,7 @@ describe("search", () => {
 
   it("lists the newest of each kind for an empty query", () => {
     const result = search(entries, "  ");
-    expect(result.byKind.journal.map((e) => e.id)).toEqual(["709", "700"]);
+    expect(result.byKind.memory.map((e) => e.id)).toEqual(["114", "113"]);
     expect(result.total).toBe(entries.length);
   });
 });
@@ -184,7 +147,7 @@ describe("groups", () => {
       filesFrom({ ".": Array.from({ length: 13 }, (_, i) => ({ name: `ironline-${i}.html`, type: "file" as const, size: 1, modified: 0 })) }),
     );
     const shown = groups(search(many, "ironline"), "all");
-    expect(shown.map((g) => g.kind)).toEqual(["project", "memory", "journal", "task", "file"]);
+    expect(shown.map((g) => g.kind)).toEqual(["project", "memory", "file"]);
     const filesGroup = shown.find((g) => g.kind === "file")!;
     expect(filesGroup.count).toBe(13);
     expect(filesGroup.rows).toHaveLength(3);
@@ -249,7 +212,7 @@ describe("did you mean", () => {
     expect(suggest("zzzzqqq", vocab, found)).toBeNull();
   });
 
-  // Seen on his real journal: "kitten" came back as "written" — two edits, and not a typo of it.
+  // Seen on his real data: "kitten" came back as "written" — two edits, and not a typo of it.
   it("only offers a word two edits away when it starts with the same letter", () => {
     expect(suggest("kitten", new Map([["written", 40]]), () => false)).toBeNull();
     expect(suggest("kitten", new Map([["written", 40], ["mitten", 1]]), () => false)).toBe("mitten");
@@ -258,10 +221,10 @@ describe("did you mean", () => {
 
   it("says what was searched", () => {
     const totals = search(entries, "").counts;
-    expect(searchedLine("journal", totals)).toBe("Searched all 2 journal entries.");
+    expect(searchedLine("memory", totals)).toBe("Searched all 2 memories.");
     expect(searchedLine("file", totals)).toBe("Searched the names of all 2 files.");
     expect(searchedLine("all", totals)).toBe(
-      "Searched 2 projects, 2 memories, 2 journal entries, 2 tasks, 1 chat and the names of 2 files.",
+      "Searched 2 projects, 2 memories, 1 chat and the names of 2 files.",
     );
   });
 });
@@ -305,7 +268,7 @@ describe("files from his folder's search", () => {
     const totals = search(entries, "").counts;
     expect(searchedLine("file", totals, true)).toBe("Searched the names and contents of everything in his folder.");
     expect(searchedLine("all", totals, true)).toBe(
-      "Searched 2 projects, 2 memories, 2 journal entries, 2 tasks, 1 chat and the names and contents of everything in his folder.",
+      "Searched 2 projects, 2 memories, 1 chat and the names and contents of everything in his folder.",
     );
   });
 });

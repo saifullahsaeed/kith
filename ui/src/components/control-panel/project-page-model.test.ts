@@ -1,22 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { ConversationSummary, StoredTurn } from "@/lib/backend/conversations";
-import type { ProjectOutput } from "@/lib/backend/brain";
 import {
-  codeRuns,
-  extensionLabel,
   filesWritten,
   filterChats,
   insideProject,
-  linkDomain,
   looksLikeALink,
-  moveTarget,
-  outputKind,
   plainText,
   rowWhen,
-  sharedSummary,
   shortDay,
-  sortOutputs,
   whatYouAsked,
 } from "./project-page-model";
 
@@ -35,28 +27,6 @@ describe("shortDay / rowWhen", () => {
   it("puts the time on a row only when it was today", () => {
     expect(rowWhen(new Date(2026, 9, 1, 13, 9).toISOString(), NOW)).toBe("Today, 1:09 PM");
     expect(rowWhen(new Date(2026, 8, 23, 13, 9).toISOString(), NOW)).toBe("Sep 23");
-  });
-});
-
-describe("moveTarget — the arrow keys follow the drag's rule", () => {
-  it("moves one column either way", () => {
-    expect(moveTarget("planning", 1, false)).toEqual({ status: "approved" });
-    expect(moveTarget("approved", -1, false)).toEqual({ status: "planning" });
-    expect(moveTarget("working", -1, false)).toEqual({ status: "approved" });
-    expect(moveTarget("working", 1, false)).toEqual({ status: "done" });
-  });
-
-  it("refuses Working as a destination, and does not jump over it", () => {
-    expect(moveTarget("approved", 1, false)).toEqual({ refused: expect.stringContaining("Working") });
-    expect(moveTarget("done", -1, false)).toEqual({ refused: expect.stringContaining("Working") });
-  });
-
-  it("stops at the edges, and reaches Dropped only while it is shown", () => {
-    expect(moveTarget("planning", -1, false)).toBeNull();
-    expect(moveTarget("done", 1, false)).toBeNull();
-    expect(moveTarget("done", 1, true)).toEqual({ status: "dropped" });
-    expect(moveTarget("dropped", -1, true)).toEqual({ status: "done" });
-    expect(moveTarget("dropped", -1, false)).toBeNull();
   });
 });
 
@@ -159,81 +129,8 @@ describe("insideProject", () => {
   });
 });
 
-const output = (over: Partial<ProjectOutput>): ProjectOutput => ({
-  id: 1,
-  task_id: 264,
-  kind: "file",
-  title: "t",
-  content: "/x/a.md",
-  created_at: "2026-09-30T09:40:00Z",
-  task_goal: "g",
-  ...over,
-});
-
-describe("outputs", () => {
-  it("tells a design from a file, a link and a note", () => {
-    expect(outputKind(output({ content: "/x/.kith/screens/51-sync.html" }))).toBe("design");
-    expect(outputKind(output({ content: "/x/brief.md" }))).toBe("file");
-    expect(outputKind(output({ kind: "link", content: "https://example.com" }))).toBe("link");
-    expect(outputKind(output({ kind: "text", content: "notes" }))).toBe("note");
-  });
-
-  it("sorts by when it was filed, not by when the file last moved", () => {
-    const items = [
-      output({ id: 1, title: "51 · Sync", created_at: "2026-09-30T09:40:00Z", modified: "2026-09-30T12:00:00Z" }),
-      output({ id: 2, title: "system.json", created_at: "2026-09-30T09:53:00Z", modified: "2026-09-30T09:53:00Z" }),
-      output({ id: 3, title: "10 · Home", created_at: "2026-09-30T09:40:00Z", bytes: 900 }),
-    ];
-    expect(sortOutputs(items, "newest").map((one) => one.id)).toEqual([2, 1, 3]);
-    expect(sortOutputs(items, "oldest").map((one) => one.id)).toEqual([1, 3, 2]);
-    // Numbers in names sort as numbers: 10 after 51 would be alphabetical, not what you meant.
-    expect(sortOutputs(items, "name").map((one) => one.title)).toEqual(["10 · Home", "51 · Sync", "system.json"]);
-    expect(sortOutputs(items, "largest")[0].id).toBe(3);
-  });
-
-  it("labels a file by its extension, and a link by its domain", () => {
-    expect(extensionLabel(".kith/design/brief.md")).toBe("MD");
-    expect(extensionLabel("system.json")).toBe("JSON");
-    expect(extensionLabel("Makefile")).toBe("FILE");
-    expect(linkDomain("https://www.example.com/a/b")).toBe("example.com");
-    expect(linkDomain("not a url")).toBe("not a url");
-  });
-});
-
-describe("sharedSummary", () => {
-  const base = { folder: "/x", added: [], updated: [], kept: [], blocked: "", changed_ago: 60 };
-
-  it("says nothing when nothing differs, or there is no folder", () => {
-    expect(sharedSummary(null)).toBeNull();
-    expect(sharedSummary(base)).toBeNull();
-    expect(sharedSummary({ ...base, folder: "", added: ["a"] })).toBeNull();
-  });
-
-  it("is one line: how many are waiting, then what kind of difference", () => {
-    expect(sharedSummary({ ...base, added: ["a", "b", "c"], kept: ["d", "e", "f", "g"] })).toEqual({
-      headline: "3 tasks in the shared folder aren't on this board",
-      detail: "3 new from someone else, 4 newer here",
-      waiting: 3,
-      blocked: false,
-    });
-    expect(sharedSummary({ ...base, updated: ["a"] })?.headline).toBe("1 task in the shared folder isn't on this board");
-    expect(sharedSummary({ ...base, kept: ["a"] })).toMatchObject({ waiting: 0, headline: "The shared folder differs from this board" });
-  });
-
-  it("puts a folder it could not read first", () => {
-    expect(sharedSummary({ ...base, added: ["a"], blocked: "a merge is in progress" })).toMatchObject({
-      blocked: true,
-      detail: "a merge is in progress",
-    });
-  });
-});
-
-describe("plainText / codeRuns", () => {
-  it("flattens his markdown to one line for a clamp, keeping code marks for the mono runs", () => {
+describe("plainText", () => {
+  it("flattens his markdown to one line for a clamp", () => {
     expect(plainText("## Goal\n- **Ship** it\n- see [the doc](http://x)")).toBe("Goal Ship it see the doc");
-    expect(codeRuns("`npm run check` exits 0")).toEqual([
-      { code: true, text: "npm run check" },
-      { code: false, text: " exits 0" },
-    ]);
   });
 });

@@ -395,7 +395,7 @@ export function Absent({
     <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
       <PlugZap className="text-muted-foreground/40 size-5" />
       <p className="text-sm font-medium">{title}</p>
-      <p className="text-muted-foreground max-w-xs text-[12px]">{detail}</p>
+      <p className="text-muted-foreground max-w-xs text-ui-sm">{detail}</p>
       {onRetry ? (
         <Button variant="outline" size="sm" onClick={onRetry} className="mt-1 gap-1.5">
           <RefreshCw className="size-3.5" />

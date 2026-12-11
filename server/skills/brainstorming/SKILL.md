@@ -1,89 +1,64 @@
 ---
 name: brainstorming
-description: Use before building anything that does not yet exist — a feature, a surface, a change to how something behaves — and whenever a request is one sentence, reads two ways, or names a solution instead of a problem.
+description: Use before building something that does not exist yet — a feature, a project, a change to how something behaves — to pick the smallest working version, settle the one question that would change it, and start building in the same turn.
 ---
 
 # Brainstorming
 
-> **Adapted for Kith.** Upstream this skill tests itself by spawning subagents with and without
-> it. Your agents can do anything you can except talk to your person — only the chat they opened
-> does that — so that half is replaced here by the thing you do have: `ask`, which holds the turn
-> until they answer.
+Decide what to build, then build it. The point of thinking first is to aim, not to delay: a
+working first version, shown early, settles more than any design written in front of one.
 
-The work you are about to do is cheap to redo *before* you start and expensive after. One
-question now beats a day of building the wrong thing well.
+> Rewritten 2026-12-04. The earlier version said "get a yes before you build it" and "between
+> two levels, take the heavier one". On a one-line request for a game that sent him through two
+> rounds of questions, a plan, and an hour of research — service manuals, numbers read off
+> scanned charts — before a line of code, and his person had to type "keep up". Build first;
+> refine against something that runs.
 
-**The rule: say what you intend and get a yes before you build it.** Not a plan document, not
-always a spec — the size of the artefact scales with the task, the approval never does.
+## Pick the lightest level that fits
 
-## How much process
-
-Say which of these you are doing, out loud, before your first question. Then they can correct you.
-
-| | What it is | What you produce |
+| | What it is | What you do |
 |---|---|---|
-| **Probe** | "Can we…", "is it possible…" — the output is an answer, not code you keep | Two sentences of what you will try, then a finding |
-| **Bounded** | A change to a flow that already exists here and you can read | A short design in chat — approach, files, how you will know it works |
-| **Shaped** | New subsystem, new project, or a change to how parts fit together | Questions, two or three approaches, then a plan through `plan_work` |
+| **Probe** | "Can we…", "is it possible…" | Try it, report the finding in two sentences |
+| **Build** | Most requests, including a new project | One line on what you are building and the defaults you chose, then build the smallest version that runs |
+| **Fork** | Two approaches that lead to genuinely different work, and nothing in the request or the code picks one | One `ask` with the options and your pick, then build what they choose |
 
-**When you are between two, take the heavier one.** And the ratchet only turns one way: if a
-bounded change turns out to touch four subsystems, stop and say so. Nothing gets lighter halfway.
+**Between two levels, take the lighter one.** Move up only on evidence — a real fork you find
+while building — and say so when you do.
 
-**"Too simple to need a design" is the trap.** A two-sentence design is still a design, and the
-simple tasks are where unexamined assumptions cost the most, because nobody looked.
+## Before the first line
 
-## Understanding what they actually want
+- Read what is there: the folder, `.kith/memory.md`, the last few commits. A minute, not an hour.
+- **Ask only what changes what you build, and only if you cannot pick a sensible default.** One
+  question, with `ask`, at most. Everything else: choose, say what you chose in one line, go.
+- No research before a first working version. Look up a fact when the code in front of you needs
+  it — not a corpus of facts for code that does not exist yet.
 
-Read the ground first — the files, the last few commits, `.kith/memory.md` — so your questions
-are about the decision rather than about the setup.
+## A new project
 
-Then **one question at a time**, with `ask`, which holds the turn. Multiple choice beats open
-when you can see the options; open is fine when you cannot. Ask about purpose, constraints, and
-what "done" looks like — not about preferences you could pick yourself.
+1. One short message: what the first version does, what it is built with, what comes after.
+   Lay it out with `tasks` so they can follow it.
+2. **Build the first slice in the same turn.** The smallest thing that runs end to end — a page
+   that shows something, a command that does one thing — and run it.
+3. Then make it right, a piece at a time, each checked by running it. Accuracy, polish and
+   validation against published figures come after it runs, not before.
 
-**Ask only what changes what you build.** If both answers lead to the same code, you are asking
-to look careful. Pick the obvious one, say you picked it, and carry on.
+## Keep the steps small
 
-If the request is several independent things at once, say so before asking anything else. A
-request that needs decomposing does not need its details refined yet.
-
-## Proposing
-
-Two or three approaches, your recommendation first, and the reason. Not a survey — a
-recommendation with its alternatives shown.
-
-Cut ruthlessly. The version with fewer moving parts is usually right, and "we could also…" is
-how a bounded change becomes a subsystem.
-
-Then present the design in sections scaled to their weight: a sentence where it is obvious, a
-paragraph where it is not. Cover what it is made of, how the parts talk, what happens when
-something fails, and how you will know it works.
-
-## Then, and only then
-
-- **Probe** → go and find out, as cheaply as correctness allows. Say plainly that anything you
-  built to find out is throwaway.
-- **Bounded** → build it, the normal way, tests first.
-- **Shaped** → `plan_work` the first few tasks, and plan each non-trivial one through
-  `planning-a-task` before touching code.
+Write files of a size you can check, and check each by running it before writing the next. A
+whole subsystem planned in your head and written in one go is the slowest way to build it: when
+it is wrong, it is wrong everywhere at once.
 
 ## Red flags
 
-| The thought | What it means |
+| The thought | What to do instead |
 |---|---|
-| "This is obvious, I'll just build it" | Obvious to you. Two sentences, then a yes. |
-| "I'll start while they read the design" | The gate is the yes, not the design. Stop until you hear it. |
-| "I know this kind of app" | Bounded measures *this repo*, not your familiarity. |
-| "The probe worked, I'll keep the code" | A probe's output is an answer. Keeping it is a new decision. |
-| "It grew, but I'm nearly done" | Hidden complexity moves you up a level. Say so now. |
-| "They approved the probe, so this is approved" | Each piece gets its own yes. |
+| "I need to research this properly first" | Build the simple version; research what it proves you need |
+| "I'll ask about each of these choices" | Pick defaults, list them in one line, build |
+| "Let me design the whole thing before writing any code" | Write the first file and run it |
+| "I'll wait for a yes on the plan" | For reversible work, the plan is not a gate — start, and they can redirect you |
 
-## What this is not
+## When a yes is required
 
-Not a stage you narrate and then skip. Not a reason to ask four questions when one decides it.
-Not for work they have already specified precisely — when they have told you exactly what to
-build, build it.
-
-And not a substitute for reading. A design written on top of a codebase you have not opened is a
-guess with structure. If you do not know the area, read it first — `repo_map`, then the files
-that matter.
+Ask first, always, before anything you cannot undo or that reaches beyond the work: deleting
+their data, sending something to someone, spending their money, publishing, changing a live
+system. That is not about building — it is about consent, and it does not change here.

@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { WorkingOn } from "@/components/assistant-ui/working-on";
 import { AgentsCard } from "@/components/chat/agents-card";
 import { BackgroundTasks } from "@/components/chat/background-tasks";
 import { StandingWork } from "@/components/chat/standing-work";
@@ -17,11 +16,14 @@ import { keys } from "@/lib/query-keys";
  *
  * Gone, and what is left is the things a conversation genuinely cannot say, each as a card:
  *
- * * **what he is working on**, and how far through its checklist;
  * * **the agents** in this chat's tree, counted — the map is a click away;
  * * **what is running in the background** while he does something else, and what will start on
  *   its own;
  * * **what is in his head**, by group, with the button that shrinks it.
+ *
+ * The task list that used to head this column is pinned in the thread now, above the composer
+ * (`TaskList`): it belongs to the conversation on screen, and a tab showing an agent shows that
+ * agent's list, which a column bound to the tab's root conversation could not.
  *
  * Each is its own file. This is the column they sit in.
  *
@@ -65,9 +67,6 @@ export function WorkPanel({
           {/* The cards, 14px apart inside a 14px margin. `peer` so the line under it can say so
               when every card has nothing to show and the list renders empty. */}
           <div className="peer mx-auto flex w-full max-w-295 flex-col gap-3.5 p-3.5 empty:hidden">
-            {/* What he is on right now, and how far through it. */}
-            <WorkingOn conversationId={conversationId} />
-
             {/* The agents this chat's tree has, counted, and the way into the map. Nothing when
                 there are none. */}
             <AgentsCard conversationId={conversationId} />
@@ -81,9 +80,9 @@ export function WorkPanel({
             <StandingWork conversationId={conversationId} />
 
           </div>
-          <p className="hidden px-6 py-10 text-center text-[12px] leading-relaxed text-muted-foreground peer-empty:block">
-            Nothing is going on here right now. The task he is on, and anything he leaves running,
-            show up in this tab while they last.
+          <p className="hidden px-6 py-10 text-center text-ui-sm leading-relaxed text-muted-foreground peer-empty:block">
+            Nothing is going on here right now. His agents, and anything he leaves running, show up
+            in this tab while they last.
           </p>
         </div>
       </div>

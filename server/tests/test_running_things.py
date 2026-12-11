@@ -583,24 +583,26 @@ class TestTheTools:
         from kith.tools import registry
 
         (workspace_root / "readme.md").write_text("hi")
-        result = registry.require("run_tests").run(tmp_path / "agent.db", {})
+        result = registry.require("check").run(tmp_path / "agent.db", {"action": "tests"})
         assert "error" in result, "a project with no runner should explain, not raise"
 
-    def test_the_process_tools_reach_the_registry(self, workspace_root, tmp_path):
+    def test_a_background_shell_reaches_the_registry(self, workspace_root, tmp_path):
+        """`process` start / check / stop, as `shell` spells them since the merge."""
         from kith.tools import registry
 
         db = tmp_path / "agent.db"
-        started = registry.require("start_process").run(db, {"command": "echo via-tool", "name": "t1"})
+        shell = registry.require("shell")
+        started = shell.run(db, {"command": "echo via-tool", "background": True, "name": "t1"})
         assert "via-tool" in started["output"]
 
-        listed = registry.require("check_process").run(db, {})
+        listed = shell.run(db, {})
         assert any(one["name"] == "t1" for one in listed["running"])
 
-        stopped = registry.require("stop_process").run(db, {"name": "t1"})
+        stopped = shell.run(db, {"name": "t1", "stop": True})
         assert stopped["stopped"] == "t1"
 
     def test_stopping_something_that_does_not_exist_explains_itself(self, workspace_root, tmp_path):
         from kith.tools import registry
 
-        result = registry.require("stop_process").run(tmp_path / "agent.db", {"name": "ghost"})
+        result = registry.require("shell").run(tmp_path / "agent.db", {"name": "ghost", "stop": True})
         assert "error" in result

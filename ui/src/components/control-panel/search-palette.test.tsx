@@ -25,13 +25,15 @@ const snap = {
       directory: "/Users/someone/Kith/ironline-haulage",
       created_at: "2026-09-30T08:00:00Z",
       updated_at: "2026-09-30T09:00:00Z",
-      tasks_planning: 0,
-      tasks_approved: 0,
-      tasks_working: 0,
-      tasks_done: 0,
-      tasks_dropped: 0,
-      tasks_active: 0,
-      tasks_total: 0,
+    },
+    {
+      id: 29,
+      name: "Blastwave",
+      description: "Nuclear effects: blast, thermal and fireball",
+      status: "active",
+      directory: null,
+      created_at: "2026-09-20T00:00:00Z",
+      updated_at: "2026-09-29T00:00:00Z",
     },
   ],
   memories: [
@@ -44,23 +46,8 @@ const snap = {
       created_at: "2026-09-30T09:17:51Z",
     },
   ],
-  journal: [{ id: 709, entry: "Third attempt at the Ironline sign-in.", created_at: "2026-09-30T09:17:42Z" }],
-  tasks: [
-    {
-      id: 213,
-      goal: "Nuclear effects: blast, thermal and fireball",
-      status: "working",
-      priority: "high",
-      description: "",
-      created_by: "kith",
-      project_id: null,
-      created_at: "2026-09-20T00:00:00Z",
-      updated_at: "2026-09-29T00:00:00Z",
-    },
-  ],
   reminders: [],
   messages: [],
-  sources: [],
   schedules: [],
 } as unknown as BrainSnapshot;
 
@@ -73,7 +60,6 @@ function open(overrides: Partial<PaletteProps> = {}) {
     onFilter: vi.fn(),
     onOpenTab: vi.fn(),
     onOpenProject: vi.fn(),
-    onOpenTask: vi.fn(),
     ...overrides,
   };
   // The three side lists come from the cache, as they would after the sidebar and Files page.
@@ -100,7 +86,7 @@ describe("SearchPalette", () => {
     const { props, input } = open();
     fireEvent.change(input, { target: { value: "ironline" } });
     const list = screen.getByRole("listbox", { name: "Results" });
-    expect(within(list).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Projects", "Memory", "Journal"]);
+    expect(within(list).getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["Projects", "Memory"]);
     expect(within(list).getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(input, { key: "Enter" });
     expect(props.onOpenProject).toHaveBeenCalledWith(35);
@@ -149,7 +135,7 @@ describe("SearchPalette", () => {
   it("offers to search everything when a kind found nothing", () => {
     const { input } = open();
     fireEvent.change(input, { target: { value: "nuclear" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Journal/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Memory/ }));
     fireEvent.click(screen.getByRole("button", { name: /Search everything instead/ }));
     expect(screen.getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getAllByRole("option")).toHaveLength(1);
@@ -239,7 +225,7 @@ describe("SearchPalette — his folder", () => {
     client.setQueryData(keys.workspace("."), [{ name: "backoff-notes.md", type: "file", size: 10, modified: 0 }]);
     render(
       <MemoryRouter>
-        <SearchPalette open onOpenChange={vi.fn()} snap={snap} seed="" onFilter={vi.fn()} onOpenTab={vi.fn()} onOpenProject={vi.fn()} onOpenTask={vi.fn()} />
+        <SearchPalette open onOpenChange={vi.fn()} snap={snap} seed="" onFilter={vi.fn()} onOpenTab={vi.fn()} onOpenProject={vi.fn()} />
       </MemoryRouter>,
       { client },
     );

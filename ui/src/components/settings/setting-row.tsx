@@ -53,7 +53,7 @@ export function SettingRow({
       )}
     >
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13px]">
+        <div className="flex items-center gap-2 text-ui">
           {changed ? (
             <span
               aria-hidden
@@ -64,9 +64,9 @@ export function SettingRow({
           {label}
         </div>
         {error ? (
-          <p className="text-destructive mt-1 text-[11.5px] leading-snug">{error}</p>
+          <p className="text-destructive mt-1 text-ui-sm leading-snug">{error}</p>
         ) : help || disabledWhy ? (
-          <p className="text-muted-foreground mt-0.5 max-w-[58ch] text-[11.5px] leading-[1.45]">
+          <p className="text-muted-foreground mt-0.5 max-w-[58ch] text-ui-sm leading-[1.45]">
             {disabled && disabledWhy ? disabledWhy : help}
           </p>
         ) : null}
@@ -99,8 +99,8 @@ export function SettingSection({
   return (
     <section className="mt-6 first:mt-0">
       <div className="mb-2.5 flex items-baseline gap-2.5">
-        <h2 className="text-[13px] font-semibold">{title}</h2>
-        {sub ? <p className="text-muted-foreground min-w-0 flex-1 text-[11.5px]">{sub}</p> : null}
+        <h2 className="text-ui font-semibold">{title}</h2>
+        {sub ? <p className="text-muted-foreground min-w-0 flex-1 text-ui-sm">{sub}</p> : null}
         {action ? <div className="ms-auto">{action}</div> : null}
       </div>
       {children}
@@ -150,7 +150,7 @@ export function NumberField({
        * Without it the *unit* is what lines up and the fields go ragged — "rounds" and
        * "characters" differ by thirty pixels, so seven rows of numbers step in and out as you
        * read down them. Rendered even when there is no unit, for the same reason. */}
-      <span className="text-muted-foreground w-[62px] shrink-0 text-[10.5px]">{unit}</span>
+      <span className="text-muted-foreground w-[62px] shrink-0 text-ui-xs">{unit}</span>
     </>
   );
 }
@@ -177,7 +177,7 @@ export function Segmented<T extends string>({
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "h-6 rounded-lg px-2.5 text-[11.5px] transition-colors",
+            "h-6 rounded-lg px-2.5 text-ui-sm transition-colors",
             option.value === value
               ? "bg-background text-foreground shadow-[0_1px_2px_oklch(0_0_0/6%)]"
               : "text-muted-foreground hover:text-foreground",
@@ -238,7 +238,7 @@ export function PathValue({ children }: { children: ReactNode }) {
   return (
     <span
       title={typeof children === "string" ? children : undefined}
-      className="border-border/60 bg-muted max-w-[22rem] truncate rounded-lg border px-2 py-1 font-mono text-[11.5px]"
+      className="border-border/60 bg-muted max-w-[22rem] truncate rounded-lg border px-2 py-1 font-mono text-ui-sm"
     >
       {children}
     </span>

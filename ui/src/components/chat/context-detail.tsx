@@ -127,7 +127,7 @@ export function ContextDetailScreen({
         </div>
       ) : !detail.reading ? (
         <div className="relative z-10 min-h-0 flex-1 overflow-y-auto px-6 py-8 xl:px-10">
-          <NothingMeasuredYet items={detail.items} />
+          <NothingMeasuredYet items={detail.items} onClose={onClose} />
         </div>
       ) : (
         <>
@@ -233,7 +233,7 @@ function Tabs({
             onClick={() => onTab(item.key)}
             aria-current={active}
             className={cn(
-              "-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-[13px] transition-colors",
+              "-mb-px flex items-center gap-2 border-b-2 px-3 py-2.5 text-ui transition-colors",
               active
                 ? "border-kith text-foreground"
                 : "border-transparent text-muted-foreground/70 hover:text-foreground",
@@ -243,7 +243,7 @@ function Tabs({
             {item.figure ? (
               <span
                 className={cn(
-                  "rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums",
+                  "rounded-full px-1.5 py-0.5 font-mono text-ui-2xs tabular-nums",
                   item.tone
                     ? "bg-destructive/15 text-destructive/80"
                     : active
@@ -308,7 +308,7 @@ function Overview({
             >
               {percent}%
             </span>
-            <span className="text-muted-foreground/80 font-mono text-[12px] tabular-nums">
+            <span className="text-muted-foreground/80 font-mono text-ui-sm tabular-nums">
               {formatTokens(detail.used)} of {formatTokens(detail.window)}
               <span className="text-muted-foreground/40">
                 {" "}
@@ -347,7 +347,7 @@ function Overview({
               type="button"
               onClick={onPickGroup}
               title={group.hint}
-              className="group/leg flex items-baseline gap-1.5 text-[11px]"
+              className="group/leg flex items-baseline gap-1.5 text-ui-xs"
             >
               <span aria-hidden className={cn("size-2 shrink-0 translate-y-px rounded-[2px]", group.swatch)} />
               <span className="text-muted-foreground group-hover/leg:text-foreground transition-colors">
@@ -359,7 +359,7 @@ function Overview({
               </span>
             </button>
           ))}
-          <span className="text-muted-foreground/50 ms-auto text-[11px]">
+          <span className="text-muted-foreground/50 ms-auto text-ui-xs">
             {note ||
               (detail.folded
                 ? "Earlier steps were folded into notes to make room."
@@ -371,7 +371,7 @@ function Overview({
           <Button
             variant="ghost"
             size="sm"
-            className="text-muted-foreground hover:text-foreground -my-1 h-6 gap-1.5 px-2 text-[11px]"
+            className="text-muted-foreground hover:text-foreground -my-1 h-6 gap-1.5 px-2 text-ui-xs"
             onClick={onFold}
             disabled={folding}
             title="Summarise the older turns now, instead of waiting for the window to fill"
@@ -412,8 +412,8 @@ function Receipt({ round }: { round: LastRoundFigures | null }) {
       <Figure label="written" value={formatTokens(round.responseTokens)} unit="out" />
       <Figure label="cost" value={`$${round.costUsd.toFixed(5)}`} unit="" />
       <div className="leading-tight">
-        <div className="text-muted-foreground/40 text-[9px] tracking-[0.12em] uppercase">model</div>
-        <div className="max-w-[16rem] truncate font-mono text-[11px]" title={round.model || "—"}>
+        <div className="text-muted-foreground/40 text-ui-2xs tracking-[0.12em] uppercase">model</div>
+        <div className="max-w-[16rem] truncate font-mono text-ui-xs" title={round.model || "—"}>
           {round.model || "—"}
         </div>
       </div>
@@ -424,11 +424,11 @@ function Receipt({ round }: { round: LastRoundFigures | null }) {
           took effect: an unrecognised provider slug is silently ignored by the router, so
           without this the setting could be wrong for weeks with nothing to show it. */}
       <div className="leading-tight">
-        <div className="text-muted-foreground/40 text-[9px] tracking-[0.12em] uppercase">
+        <div className="text-muted-foreground/40 text-ui-2xs tracking-[0.12em] uppercase">
           served by
         </div>
         <div
-          className="max-w-[12rem] truncate font-mono text-[11px]"
+          className="max-w-[12rem] truncate font-mono text-ui-xs"
           title={servedBy(round.provider, round.serviceTier) || "—"}
         >
           {servedBy(round.provider, round.serviceTier) || "—"}
@@ -441,11 +441,11 @@ function Receipt({ round }: { round: LastRoundFigures | null }) {
 function Figure({ label, value, unit }: { label: string; value: string; unit: string }) {
   return (
     <div className="leading-tight">
-      <div className="text-muted-foreground/40 text-[9px] tracking-[0.12em] uppercase">{label}</div>
+      <div className="text-muted-foreground/40 text-ui-2xs tracking-[0.12em] uppercase">{label}</div>
       <div className="flex items-baseline gap-1">
-        <span className="font-mono text-[13px] tabular-nums">{value}</span>
+        <span className="font-mono text-ui tabular-nums">{value}</span>
         {unit ? (
-          <span className="text-muted-foreground/50 font-mono text-[10px]">{unit}</span>
+          <span className="text-muted-foreground/50 font-mono text-ui-2xs">{unit}</span>
         ) : null}
       </div>
     </div>
@@ -465,11 +465,11 @@ function Directives({ texts }: { texts: string[] }) {
   if (texts.length === 0) return null;
   return (
     <section className="border-border/60 bg-muted/30 space-y-2 rounded-lg border px-4 py-3">
-      <h3 className="text-[12px] font-medium">
+      <h3 className="text-ui-sm font-medium">
         The harness also said {texts.length === 1 ? "this" : `these ${texts.length} things`} to the
         last turn
       </h3>
-      <p className="text-muted-foreground max-w-prose text-[11px]">
+      <p className="text-muted-foreground max-w-prose text-ui-xs">
         Sent as system messages inside the turn and not kept in the transcript, so they are not in
         the list below — they are counted under “Turn directives” in Where it went.
       </p>
@@ -477,7 +477,7 @@ function Directives({ texts }: { texts: string[] }) {
         {texts.map((text, index) => (
           <li
             key={index}
-            className="text-muted-foreground border-border/50 border-l-2 py-0.5 pl-3 font-mono text-[11px] leading-relaxed"
+            className="text-muted-foreground border-border/50 border-l-2 py-0.5 pl-3 font-mono text-ui-xs leading-relaxed"
           >
             {text}
           </li>
@@ -489,7 +489,7 @@ function Directives({ texts }: { texts: string[] }) {
 
 function FoldPending() {
   return (
-    <p className="border-border/60 bg-muted/30 text-muted-foreground rounded-lg border px-4 py-2.5 text-[12px]">
+    <p className="border-border/60 bg-muted/30 text-muted-foreground rounded-lg border px-4 py-2.5 text-ui-sm">
       This conversation is past the fold threshold, so the next turn will summarise its older
       turns before sending. The list below is what would go without that — reading it does not
       trigger a fold, because a screen should not spend money to draw itself.
@@ -508,14 +508,24 @@ function Waiting() {
  * ("the window is empty") when the truth is that nothing has looked yet. A reading is taken by a
  * turn, so the first one belongs to the next thing you send.
  */
-function NothingMeasuredYet({ items }: { items: ContextItem[] }) {
+function NothingMeasuredYet({ items, onClose }: { items: ContextItem[]; onClose: () => void }) {
   return (
-    <div className="flex flex-col gap-4 py-12">
+    <div className="flex flex-col items-start gap-4 py-12">
+      <span className="bg-muted/60 text-muted-foreground flex size-10 items-center justify-center rounded-full">
+        <Layers className="size-[18px]" aria-hidden />
+      </span>
       <p className="text-sm font-medium">Nothing has measured this conversation yet.</p>
-      <p className="text-muted-foreground max-w-prose text-[13px] leading-relaxed">
+      <p className="text-muted-foreground max-w-prose text-ui leading-relaxed">
         A reading of the window is taken by a turn, on its way past — so the first one arrives with
-        the next thing you send. What he has already read is below either way.
+        the next thing you send.
+        {/* "Below" only when there is something below: with nothing read either, the sentence
+            pointed at an empty page. */}
+        {items.length > 0 ? " What he has already read is below either way." : ""}
       </p>
+      {/* The way on, since there is nothing to do here until a turn has run. */}
+      <Button variant="outline" size="sm" onClick={onClose}>
+        Back to the conversation
+      </Button>
       {items.length > 0 ? <ItemList items={items} /> : null}
     </div>
   );
@@ -532,8 +542,8 @@ function Repeats({ detail, repeated }: { detail: ContextDetail; repeated: Contex
   if (repeated.length === 0) {
     return (
       <section className="border-border/60 bg-card/40 rounded-xl border p-5">
-        <p className="text-[13px] font-medium">Nothing is being paid for twice.</p>
-        <p className="text-muted-foreground/70 mt-1 max-w-prose text-[12px] leading-relaxed">
+        <p className="text-ui font-medium">Nothing is being paid for twice.</p>
+        <p className="text-muted-foreground/70 mt-1 max-w-prose text-ui-sm leading-relaxed">
           No file, skill, or search in this conversation has been read more than once — so every
           token below is carrying something the window does not already hold.
         </p>
@@ -552,21 +562,21 @@ function Repeats({ detail, repeated }: { detail: ContextDetail; repeated: Contex
         <span className="text-2xl font-semibold tracking-tight tabular-nums">
           {formatCompact(detail.wasted)}
         </span>
-        <span className="text-[13px] font-medium">tokens re-read</span>
+        <span className="text-ui font-medium">tokens re-read</span>
         {share > 0 ? (
-          <span className="text-muted-foreground/70 font-mono text-[12px] tabular-nums">
+          <span className="text-muted-foreground/70 font-mono text-ui-sm tabular-nums">
             {share}% of everything he has read
           </span>
         ) : null}
       </div>
-      <p className="text-muted-foreground max-w-prose text-[12px] leading-relaxed">
+      <p className="text-muted-foreground max-w-prose text-ui-sm leading-relaxed">
         The same thing looked at more than once, across this conversation. Every copy but the newest
         describes it as it was before whatever happened since. Folding may already have cleared some
         of these from the window — the habit is the point, since it is what refills it.
       </p>
       <ItemList items={repeated.slice(0, 12)} />
       {repeated.length > 12 ? (
-        <p className="text-muted-foreground/50 text-[11px]">
+        <p className="text-muted-foreground/50 text-ui-xs">
           and {repeated.length - 12} more repeated {repeated.length - 12 === 1 ? "call" : "calls"}
         </p>
       ) : null}
@@ -592,10 +602,10 @@ function WhatHeRead({ items }: { items: ContextItem[] }) {
   return (
     <section className="flex flex-col gap-5">
       <div>
-        <h2 className="text-muted-foreground/60 text-[11px] font-semibold tracking-[0.14em] uppercase">
+        <h2 className="text-muted-foreground/60 text-ui-xs font-semibold tracking-[0.14em] uppercase">
           What he has read
         </h2>
-        <p className="text-muted-foreground/50 mt-1 text-[11px]">
+        <p className="text-muted-foreground/50 mt-1 text-ui-xs">
           across this whole conversation, not only what is still in the window
         </p>
       </div>
@@ -641,10 +651,10 @@ function Breakdown({
     <section className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
         <div>
-          <h2 className="text-muted-foreground/60 text-[11px] font-semibold tracking-[0.14em] uppercase">
+          <h2 className="text-muted-foreground/60 text-ui-xs font-semibold tracking-[0.14em] uppercase">
             Where it went
           </h2>
-          <p className="text-muted-foreground/50 mt-1 text-[11px]">
+          <p className="text-muted-foreground/50 mt-1 text-ui-xs">
             what the last turn actually sent — the same figures as the meter in the rail
           </p>
         </div>
@@ -652,7 +662,7 @@ function Breakdown({
         <Button
           variant="ghost"
           size="xs"
-          className="text-muted-foreground/70 hover:text-foreground h-6 gap-1.5 px-2 text-[11px]"
+          className="text-muted-foreground/70 hover:text-foreground h-6 gap-1.5 px-2 text-ui-xs"
           onClick={() =>
             setCollapsed(allOpen ? new Set(groups.map((group) => group.key)) : new Set())
           }
@@ -689,22 +699,22 @@ function Breakdown({
                   )}
                 />
                 <span aria-hidden className={cn("size-2.5 shrink-0 rounded-[3px]", group.swatch)} />
-                <span className="text-[13px] font-medium">{group.label}</span>
+                <span className="text-ui font-medium">{group.label}</span>
                 {/* The count of what folds under it — so a collapsed group still says how much
                     it is hiding, the same way a collapsed turn shows its message count. */}
-                <span className="text-muted-foreground/35 shrink-0 text-[11px] tabular-nums">
+                <span className="text-muted-foreground/35 shrink-0 text-ui-xs tabular-nums">
                   {children.length} {children.length === 1 ? "line" : "lines"}
                 </span>
-                <span className="text-muted-foreground/70 ms-auto shrink-0 font-mono text-[12px] tabular-nums">
+                <span className="text-muted-foreground/70 ms-auto shrink-0 font-mono text-ui-sm tabular-nums">
                   {formatTokens(group.tokens)}
                 </span>
-                <span className="text-muted-foreground/40 w-9 shrink-0 text-end font-mono text-[12px] tabular-nums">
+                <span className="text-muted-foreground/40 w-9 shrink-0 text-end font-mono text-ui-sm tabular-nums">
                   {Math.round(group.part * 100)}%
                 </span>
               </button>
               {open ? (
                 <div className="px-3 pb-3">
-                  <p className="text-muted-foreground/50 ps-6 pb-1.5 text-[11px]">{group.hint}</p>
+                  <p className="text-muted-foreground/50 ps-6 pb-1.5 text-ui-xs">{group.hint}</p>
                   <div className="ps-6">
                     {children.map((line) => (
                       <TextCategory
@@ -787,17 +797,17 @@ function TextCategory({
             open && "rotate-90",
           )}
         />
-        <span className="text-muted-foreground min-w-0 flex-1 truncate text-start text-[12px]">
+        <span className="text-muted-foreground min-w-0 flex-1 truncate text-start text-ui-sm">
           {label}
         </span>
-        <span className="text-muted-foreground/60 w-16 shrink-0 text-end font-mono text-[11px] tabular-nums">
+        <span className="text-muted-foreground/60 w-16 shrink-0 text-end font-mono text-ui-xs tabular-nums">
           {formatTokens(tokens)}
         </span>
       </button>
       {open ? (
         <div className="pb-2 ps-5">
           {loading ? (
-            <div className="text-muted-foreground/50 flex items-center gap-2 py-2 text-[11px]">
+            <div className="text-muted-foreground/50 flex items-center gap-2 py-2 text-ui-xs">
               <Loader2 className="size-3 animate-spin" />
               Reading it…
             </div>
@@ -815,17 +825,17 @@ function TextCategory({
               >
                 {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
               </Button>
-              <pre className="text-muted-foreground/90 max-h-112 overflow-auto px-3 py-2.5 pe-9 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word">
+              <pre className="text-muted-foreground/90 max-h-112 overflow-auto px-3 py-2.5 pe-9 font-mono text-ui-xs leading-relaxed whitespace-pre-wrap wrap-break-word">
                 {text}
               </pre>
               {truncated ? (
-                <p className="text-muted-foreground/40 border-border/40 border-t px-3 py-1.5 text-[10px] italic">
+                <p className="text-muted-foreground/40 border-border/40 border-t px-3 py-1.5 text-ui-2xs italic">
                   Shown up to the display limit — Copy takes the whole thing.
                 </p>
               ) : null}
             </div>
           ) : (
-            <p className="text-muted-foreground/40 py-2 text-[11px] italic">
+            <p className="text-muted-foreground/40 py-2 text-ui-xs italic">
               Nothing to show — this line has no text of its own.
             </p>
           )}
@@ -860,15 +870,15 @@ function Category({
           open && "rotate-90",
         )}
       />
-      <span className="text-muted-foreground min-w-0 flex-1 truncate text-start text-[12px]">
+      <span className="text-muted-foreground min-w-0 flex-1 truncate text-start text-ui-sm">
         {label}
       </span>
       {openable ? (
-        <span className="text-muted-foreground/40 shrink-0 text-[11px] tabular-nums">
+        <span className="text-muted-foreground/40 shrink-0 text-ui-xs tabular-nums">
           {items.length} {items.length === 1 ? "call" : "calls"}
         </span>
       ) : null}
-      <span className="text-muted-foreground/60 w-16 shrink-0 text-end font-mono text-[11px] tabular-nums">
+      <span className="text-muted-foreground/60 w-16 shrink-0 text-end font-mono text-ui-xs tabular-nums">
         {formatTokens(tokens)}
       </span>
     </>
@@ -896,7 +906,7 @@ function Category({
               said nothing would be worse than the freeze: the section would look complete. */}
           <ItemList items={items.slice(0, ITEM_CAP)} />
           {items.length > ITEM_CAP ? (
-            <p className="text-muted-foreground/40 py-1 text-[11px]">
+            <p className="text-muted-foreground/40 py-1 text-ui-xs">
               showing the {ITEM_CAP} largest of {formatTokens(items.length)} calls
             </p>
           ) : null}
@@ -925,7 +935,7 @@ function ItemList({ items }: { items: ContextItem[] }) {
       {items.map((item, index) => (
         <li
           key={`${item.tool}:${item.subject}:${index}`}
-          className="flex items-center gap-2 py-1 text-[11px]"
+          className="flex items-center gap-2 py-1 text-ui-xs"
         >
           <span className="text-muted-foreground/70 w-32 shrink-0 truncate font-mono">
             {item.tool}

@@ -5,7 +5,7 @@ description: "Use when mocking up a screen someone will look at and then want bu
 
 # Designing a screen
 
-An HTML file you attach to a task is not just a file. If it is a screen, they can open it in a
+An HTML file you show them is not just a file. If it is a screen, they can open it in a
 design editor: click any part of it, change the spacing, the type, the colour, and save. What
 comes back to you is a diff in the file you wrote — `padding: 16px → 24px` — so a correction you
 would otherwise have received as "make it a bit tighter" arrives as the number.
@@ -37,7 +37,7 @@ If nobody is going to build it, you are drawing a picture of an app rather than 
 ## Read the system before you decide anything
 
 ```
-read_design_system()
+design(action="read")
 ```
 
 One call, and it answers with four things: the palette and type scale this product uses, **the
@@ -67,13 +67,13 @@ points at it:
 
 Change the part's file and every screen that uses it changes. A pasted copy does not, which is
 why copies drift: the same `button.primary` has been found in four versions across seven screens
-of one product. `read_design_system` gives each part's exact tag under `write`, with its props.
+of one product. `design` read gives each part's exact tag under `write`, with its props.
 
 * Attributes on `<k-use>` fill the part's `{{holes}}` — `label="Checking"` fills `{{label}}`.
   Values are text. `name`, `style` and `class` are the tag's own.
 * What you write *inside* `<k-use>` goes where the part has `<k-slot></k-slot>`.
 * `style` on the `<k-use>` changes this one instance — `style="margin-top: 24px"` — and leaves
-  the part alone. To change the part, edit its file (`path` in `read_design_system`).
+  the part alone. To change the part, edit its file (`path` in `design` read).
 
 **The conventions are the house style.** Density, what the brand does and does not do, where the
 primary action goes, decisions already argued out. They are prose because that is the shape
@@ -84,7 +84,8 @@ and it is general.
 **When a part or a rule turns out to belong to the product, put it back.**
 
 ```
-update_design_system(
+design(
+  action="update",
   components={"card.metric": {
     "html": "<div data-k=\"metric\" style=\"display:flex; flex-direction:column; gap:4px\"><span>{{label}}</span><strong>{{value}}</strong></div>",
     "use": "One number with its label."
@@ -211,16 +212,12 @@ Where the brief pins a direction, follow it exactly; the brief's own words alway
 
 ## How a design gets made
 
-Get the icons, write the file, attach it. There is no design tool and no special deliverable
-kind:
+Get the icons, write the file. There is no design tool and no special file kind:
 
 ```
-find_icons(names=["back", "search", "bell", "user", "settings"])
+design(action="icons", names=["back", "search", "bell", "user", "settings"])
 write_file(".kith/screens/settings.html", ...)
-add_deliverable(id=41, kind="file", title="Settings screen", content=".kith/screens/settings.html")
 ```
-
-The editor appears on the deliverable by itself.
 
 **Designs go in `.kith/`, never in the source tree.** `.kith/screens/` for the screens,
 `.kith/design/` for the system and its conventions. That folder is already where a project
@@ -232,10 +229,10 @@ commit. Put it where it belongs and their source tree stays theirs.
 **Then show them.**
 
 ```
-show_canvas(id=41, note="the row height is the thing I want your eye on")
+design(action="show", files=[".kith/screens/settings.html"], note="the row height is the thing I want your eye on")
 ```
 
-That opens the task's canvas on their screen — every design side by side, at a zoom where they
+That opens this conversation's canvas on their screen — every design side by side, at a zoom where they
 can be compared — and puts the canvas in your reply as well. Do it the moment you have finished a
 design, and any time they ask to see something you made. A paragraph
 describing four screens is not showing them four screens — and there is nothing else on this
@@ -277,7 +274,7 @@ the arithmetic. If you genuinely need an overlay — a badge on an avatar, a dro
 style="color: var(--ds-ink); background: var(--ds-panel)"
 ```
 
-The tokens come from **the design system this product is in**, not from Kith. `read_design_system`
+The tokens come from **the design system this product is in**, not from Kith. `design`
 is how you find out which; the checker prints the same answer on its first line, and the editor's
 colour swatches are that system's palette. The names you have are:
 
@@ -288,7 +285,7 @@ colour swatches are that system's palette. The names you have are:
 With no system anywhere you get Kith's own nine under the same `--ds-` names, plus the older
 `--kith-*` spellings, which still work everywhere.
 
-**The system is a file, and you may edit it** with `update_design_system`. It is found
+**The system is a file, and you may edit it** with `design` update. It is found
 nearest-first — the project's folder, then his workspace, then any installed skill that carries a
 brand — so a product with its own brand gets its own, and one without inherits. If a screen needs
 a colour the system does not have, that is worth saying out loud rather than working around: a
@@ -358,7 +355,7 @@ its looks:
 Not an http URL: a design cannot reach the network, by construction. A `data:` URI is fine for
 something small.
 
-**Icons come from the set.** Call `find_icons` with what each one is for — `["home",
+**Icons come from the set.** Call `design` icons with what each one is for — `["home",
 "calendar", "patients", "inbox", "more"]` in one call — and paste the `<svg>` each answer gives
 you where the icon goes. They are one family (24px grid, one stroke weight) and take `color`
 from their parent, so an icon inside a pine button is pine-on-white or white-on-pine without

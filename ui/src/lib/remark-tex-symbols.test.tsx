@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { remarkTexSymbols, symbolsOnly } from "@/lib/remark-tex-symbols";
-import { MARKDOWN_REHYPE } from "@/lib/markdown-plugins";
+import rehypeKatex from "rehype-katex";
+import { mayHaveMaths } from "@/lib/markdown-plugins";
 
 function md(source: string) {
   render(<ReactMarkdown remarkPlugins={[remarkGfm, remarkTexSymbols]}>{source}</ReactMarkdown>);
@@ -50,7 +51,7 @@ describe("TeX symbols in prose", () => {
 describe("typeset maths", () => {
   const katex = (source: string) => {
     const { container } = render(
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkTexSymbols]} rehypePlugins={MARKDOWN_REHYPE}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkTexSymbols]} rehypePlugins={[rehypeKatex]}>
         {source}
       </ReactMarkdown>,
     );
@@ -92,7 +93,7 @@ describe("typeset maths", () => {
 describe("the two ways this broke in the built app", () => {
   const katex = (source: string) => {
     const { container } = render(
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkTexSymbols]} rehypePlugins={MARKDOWN_REHYPE}>
+      <ReactMarkdown remarkPlugins={[remarkGfm, remarkTexSymbols]} rehypePlugins={[rehypeKatex]}>
         {source}
       </ReactMarkdown>,
     );
@@ -118,5 +119,21 @@ describe("the two ways this broke in the built app", () => {
   it("still promotes a marker-less span inside a genuine maths block", () => {
     const c = katex("Wavelength ($\\lambda/2$) and bandwidth ($c / 2B$).");
     expect(c.querySelectorAll(".katex").length).toBe(2);
+  });
+});
+
+describe("whether KaTeX is worth fetching", () => {
+  it("says yes to anything the remark plugin could typeset", () => {
+    expect(mayHaveMaths("Governed by wavelength ($\\lambda/2$).")).toBe(true);
+    expect(mayHaveMaths("Even $X_i$ counts")).toBe(true);
+    expect(mayHaveMaths("$$E = mc^2$$")).toBe(true);
+  });
+
+  it("says no to money and to prose without dollars", () => {
+    expect(mayHaveMaths("Budget is $5,000–$8,000 and headcount $200k – $250k.")).toBe(false);
+    expect(mayHaveMaths("$0.04 · minimax-m4")).toBe(false);
+    expect(mayHaveMaths("no maths here")).toBe(false);
+    // A lone symbol is a character, not a formula: no typesetter needed for it.
+    expect(mayHaveMaths("Coder writes code $\\to$ Critic reviews it")).toBe(false);
   });
 });

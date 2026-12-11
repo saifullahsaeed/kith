@@ -5,9 +5,12 @@ board`, two plugin reads, `ls boards/`. Three commands to not find a thing that 
 click away on the screen in front of his person — because the surface that draws designs belongs
 to the interface, and nothing he had could open it.
 
-The tool returns what is actually on the board rather than an acknowledgement, for the reason
-`add_deliverable` returns its row: "ok" teaches him nothing about what happened, and the titles
-are what his next sentence has to name.
+The tool returns what is actually on the board rather than an acknowledgement: "ok" teaches him
+nothing about what happened, and the titles are what his next sentence has to name.
+
+Until 2026-12-06 it took a board task's id and showed that task's HTML deliverables, so showing a
+screen meant filing a task and attaching the file first. The board went; it takes the files now,
+and the board belongs to the conversation that asked.
 """
 
 from __future__ import annotations
@@ -18,8 +21,9 @@ import pytest
 
 from kith.infra.db import migrations
 from kith.infra.db import repositories as repo
+from kith.kernel import session_context
 from kith.services import showing
-from kith.tools import tasks as task_tools
+from kith.tools import design as design_tools
 
 
 @pytest.fixture
@@ -36,89 +40,118 @@ def nothing_held_over():
     showing.clear()
 
 
-def _task_with(brain: Path, *deliverables: tuple[str, str, str]) -> int:
-    task = repo.tasks.add_task(brain, "Engagements table")
-    tid = task["id"] if isinstance(task, dict) else task
-    for kind, title, content in deliverables:
-        repo.tasks.add_deliverable(brain, tid, kind, title, content)
-    return tid
+@pytest.fixture
+def screens(tmp_path: Path) -> Path:
+    """Two designs and a file that is not one."""
+    folder = tmp_path / "screens"
+    folder.mkdir()
+    (folder / "a-comfortable.html").write_text("<main>A</main>")
+    (folder / "b_compact.html").write_text("<main>B</main>")
+    (folder / "q4.pdf").write_bytes(b"%PDF-1.4")
+    return folder
+
+
+def _show(brain: Path, *files: Path, **more) -> dict:
+    return design_tools.show_canvas(brain, {"files": [str(f) for f in files], **more})
 
 
 class TestShowing:
-    def test_it_puts_the_board_in_front_of_them(self, brain):
-        tid = _task_with(
-            brain,
-            ("file", "A — comfortable", "screens/a.html"),
-            ("file", "B — compact", "screens/b.html"),
-        )
-
-        answer = task_tools.show_canvas(brain, {"id": tid})
+    def test_it_puts_the_board_in_front_of_them(self, brain, screens):
+        answer = _show(brain, screens / "a-comfortable.html")
         assert answer["shown"] is True
 
         held = showing.current()
+        assert held is not None
         assert held["kind"] == "board"
-        assert held["taskId"] == tid
+        assert held["board"] == answer["board"]
+        assert [one["file"] for one in held["designs"]] == [str(screens / "a-comfortable.html")]
+        # The designs travel with it, so the interface opens it without asking for a task.
+        assert "taskId" not in held
 
-    def test_it_answers_with_what_is_on_it(self, brain):
+    def test_it_answers_with_what_is_on_it(self, brain, screens):
         """Not "ok". The titles are what his next sentence has to name."""
-        tid = _task_with(
-            brain,
-            ("file", "A — comfortable", "screens/a.html"),
-            ("file", "B — compact", "screens/b.html"),
-        )
-        answer = task_tools.show_canvas(brain, {"id": tid})
-        assert [one["title"] for one in answer["designs"]] == ["A — comfortable", "B — compact"]
-        assert answer["task"] == "Engagements table"
+        answer = _show(brain, screens / "a-comfortable.html", screens / "b_compact.html")
+        assert [one["title"] for one in answer["designs"]] == ["a comfortable", "b compact"]
+        assert "task" not in answer
 
-    def test_a_note_rides_along(self, brain):
-        tid = _task_with(brain, ("file", "A", "screens/a.html"))
-        task_tools.show_canvas(brain, {"id": tid, "note": "look at the row height"})
+    def test_a_note_rides_along(self, brain, screens):
+        _show(brain, screens / "a-comfortable.html", note="look at the row height")
         assert showing.current()["note"] == "look at the row height"
+
+    def test_the_board_is_the_conversation_s(self, brain, screens):
+        """One board per conversation, so what a person arranges stays with the chat that made it."""
+        with session_context.working_in("c-7"):
+            answer = _show(brain, screens / "a-comfortable.html")
+
+        assert answer["board"] == "chat-c-7"
+        assert showing.current()["conversation"] == "c-7"
+
+    def test_it_carries_the_project_the_conversation_is_in(self, brain, screens):
+        """The designs resolve their assets and design system against it."""
+        project = repo.projects.add_project(brain, "Portal", "", str(screens))
+        repo.conversations.create(brain, "c-8", "designing", "kith-8")
+        repo.conversations.set_project(brain, "c-8", int(project["id"]))
+
+        with session_context.working_in("c-8"):
+            answer = _show(brain, screens / "a-comfortable.html")
+
+        assert answer["project_id"] == int(project["id"])
+        assert showing.current()["projectId"] == int(project["id"])
 
 
 class TestWhenThereIsNothingToShow:
-    def test_a_task_with_no_designs_is_told_so_rather_than_opened_empty(self, brain):
-        """An empty board looks broken, and would be his fault in a way he could not see."""
-        tid = _task_with(brain, ("text", "A written result", "some prose"))
+    """Refused rather than opened with holes in it: an empty or broken board looks like the
+    interface failing, and would be his fault in a way he could not see."""
 
-        answer = task_tools.show_canvas(brain, {"id": tid})
-        assert answer["shown"] is False
-        assert "no design files" in answer["why"]
+    def test_a_file_that_is_not_there(self, brain, screens):
+        with pytest.raises(ValueError, match=r"nope\.html"):
+            _show(brain, screens / "nope.html")
         assert showing.current() is None
 
-    def test_a_task_that_does_not_exist(self, brain):
-        answer = task_tools.show_canvas(brain, {"id": 9999})
-        assert answer["shown"] is False
+    def test_a_file_that_is_not_a_design(self, brain, screens):
+        with pytest.raises(ValueError, match=r"q4\.pdf"):
+            _show(brain, screens / "q4.pdf")
         assert showing.current() is None
 
-    def test_a_deliverable_that_is_a_file_but_not_a_design(self, brain):
-        tid = _task_with(brain, ("file", "The report", "reports/q4.pdf"))
-        assert task_tools.show_canvas(brain, {"id": tid})["shown"] is False
+    def test_one_bad_file_opens_none_of_them(self, brain, screens):
+        with pytest.raises(ValueError):
+            _show(brain, screens / "a-comfortable.html", screens / "nope.html")
+        assert showing.current() is None
+
+    def test_naming_nothing(self, brain):
+        with pytest.raises(ValueError):
+            design_tools.show_canvas(brain, {"files": []})
+        assert showing.current() is None
 
 
 class TestTaking:
-    def test_it_is_forgotten_once_taken(self, brain):
+    def test_it_is_forgotten_once_taken(self, brain, screens):
         """It means "he just asked", not "this is on screen" — otherwise relaunching the app
         reopens a board from last Tuesday."""
-        tid = _task_with(brain, ("file", "A", "screens/a.html"))
-        task_tools.show_canvas(brain, {"id": tid})
+        _show(brain, screens / "a-comfortable.html")
         assert showing.current() is not None
 
         showing.clear()
         assert showing.current() is None
 
-    def test_the_latest_one_wins(self, brain):
-        first = _task_with(brain, ("file", "A", "screens/a.html"))
-        second = _task_with(brain, ("file", "B", "screens/b.html"))
-        task_tools.show_canvas(brain, {"id": first})
-        task_tools.show_canvas(brain, {"id": second})
-        assert showing.current()["taskId"] == second
+    def test_the_latest_one_wins(self, brain, screens):
+        _show(brain, screens / "a-comfortable.html")
+        _show(brain, screens / "b_compact.html")
+        assert [one["title"] for one in showing.current()["designs"]] == ["b compact"]
 
 
-class TestTheOldName:
-    def test_show_board_still_reaches_the_canvas(self):
-        """Renamed to `show_canvas` when the ```html fence was retired. Old transcripts and his
-        habits still say `show_board`, and a retired name runs the new tool rather than failing."""
+class TestTheOldNames:
+    def test_show_board_points_at_the_canvas(self):
+        """Renamed to `show_canvas` when the ```html fence was retired, and the canvas is now
+        `design` show. Since 2026-12-06 it takes files rather than a task id, so an old call has
+        nothing to translate and is a suggestion."""
         from kith.tools import aliases
 
-        assert aliases.retired("show_board").now == "show_canvas"
+        assert aliases.retired("show_board") is None
+        assert aliases.suggest("show_board") == "design"
+
+    def test_add_deliverable_points_at_the_canvas_too(self):
+        """Most of what was attached as a deliverable was a design, and a design is shown by name."""
+        from kith.tools import aliases
+
+        assert aliases.suggest("add_deliverable") == "design"

@@ -6,10 +6,10 @@ when ``KITH_RELOAD=1`` — the auto-reloader is the one thing it has that waitre
 Environment:
     ``HOST``           bind address (default 127.0.0.1; set 0.0.0.0 in a container)
     ``PORT``           bind port (default 8611)
-    ``KITH_THREADS``   waitress worker threads (default 16)
+    ``KITH_THREADS``   waitress worker threads (default 64)
     ``KITH_RELOAD``    ``1`` to use Werkzeug with the auto-reloader instead
 
-See ``docs/startup.md`` for why waitress, why sixteen threads, and why never ``debug=True``.
+See ``docs/startup.md`` for why waitress, why sixty-four threads, and why never ``debug=True``.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ app = create_app()
 #: Enough for every window's event stream, every parked turn, and ordinary requests alongside
 #: them. Each long-running response holds its worker for its whole life, so this is a floor on
 #: concurrency, not a performance dial.
-THREADS = int(os.environ.get("KITH_THREADS", "16"))
+THREADS = int(os.environ.get("KITH_THREADS", "64"))
 
 
 def _serve_with_reloader(host: str, port: int) -> None:

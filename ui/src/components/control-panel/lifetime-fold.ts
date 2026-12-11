@@ -1,36 +1,29 @@
 /** Lifetime's model: the timeline as things he did, grouped by day, with the runs folded.
  *
- * The timeline endpoint is five tables merged by time — memories, journal, tasks, reminders and
- * the alerts he sent you — and read raw it is mostly the same line: a 54-screen job is 54 rows of
- * "Finished something on “The complete Pace mobile screen set”: …". So before anything is drawn,
- * each event says what it was (an output, a filed task, a question he asked you), and each day's
- * events fold:
+ * The timeline endpoint is tables merged by time — memories, reminders and the alerts he sent
+ * you. Before anything is drawn, each event says what it was (a memory, a question he asked you,
+ * a session he stopped), and each day's back-to-back events of the same kind on the same project
+ * fold into one burst ("Remembered 2 things").
  *
- *   - every output on the same task that day is one burst, wherever it falls in the day — a job
- *     interleaved with a memory and a journal entry is still one job;
- *   - otherwise, back-to-back events of the same kind on the same project are one burst
- *     ("Remembered 2 things").
+ * It also had board tasks and the outputs they filed ("Finished something on …", folded per
+ * task). Both went with the project board; an old output alert is now left out, like a note.
  *
  * The timeline arrives a page at a time (`fetchTimelinePage`), and the folding is done over every
  * page loaded so far rather than page by page: a page edge falls wherever the 500th event falls,
- * which is as likely as not the middle of a job, and a job cut in two by it would be two rows that
- * say "Finished 30 things" and "Finished 24 things" about the same task. Joined first, it is one.
+ * and a run cut in two by it would be two rows about the same thing. Joined first, it is one.
  *
  * Pure, so the folding is tested on its own (`lifetime-fold.test.ts`) and the screen only draws. */
 import type { BrainSnapshot, Message, TimelineEvent, TimelinePage } from "@/lib/backend/brain";
 import { dayKey, keyMidnight, midnight, msOf } from "./day-format";
-import { projectMatcher } from "./journal-links";
+import { projectMatcher } from "./project-mentions";
 
-export type LifeKind = "task" | "output" | "memory" | "journal" | "reminder" | "asked" | "stopped";
-export type LifeFilter = "all" | "tasks" | "outputs" | "memory" | "journal" | "reminders";
+export type LifeKind = "memory" | "reminder" | "asked" | "stopped";
+export type LifeFilter = "all" | "memory" | "reminders";
 
 /** Which kind each filter chip shows. "All" is everything, including the questions he asked
  *  and the sessions he stopped, which have no chip of their own. */
 export const FILTER_KIND: Record<Exclude<LifeFilter, "all">, LifeKind> = {
-  tasks: "task",
-  outputs: "output",
   memory: "memory",
-  journal: "journal",
   reminders: "reminder",
 };
 
@@ -39,16 +32,12 @@ export interface LifeEvent {
   key: string;
   kind: LifeKind;
   ms: number;
-  /** For an output, its title; a task, its goal; anything else, its text. */
+  /** What it said. */
   text: string;
   /** The project's name, or "" for none. */
   project: string;
   projectId?: number;
-  /** The task a task event is, or the task an output was filed on. */
-  taskId?: number;
-  /** An output's task, as the alert names it. */
-  on?: string;
-  /** A task's or a reminder's status, as it stands now. */
+  /** A reminder's status, as it stands now. */
   status?: string;
   /** A memory's level: core | recall. */
   level?: string;
@@ -58,11 +47,9 @@ export interface LifeEvent {
   link?: string;
 }
 
-/** "Finished something on “X”: Y" — the shape of every delivered-output alert. */
-export const DELIVERED = /^Finished something on [“"](.+?)[”"]\s*:\s*(.+)$/s;
 const ASKED = /^I need an answer before I can carry on:\s*/;
 
-type Snapshot = Pick<BrainSnapshot, "tasks" | "projects" | "messages">;
+type Snapshot = Pick<BrainSnapshot, "projects" | "messages">;
 
 /** Every loaded page as one newest-first list, each event once.
  *
@@ -86,39 +73,32 @@ export function joinPages(pages: readonly Pick<TimelinePage, "events">[]): Timel
 /** What each chip counts over all of history, from the server's totals — or `null` when the
  *  server sent none (one from before paging), and the screen counts what it has loaded.
  *
- *  Outputs, questions and stops are messages, counted by what each was, as `toLifeEvents` reads
- *  them; notes and reach-outs are not on this screen, so "All" leaves them out too. */
+ *  Questions and stops are messages, counted by what each was, as `toLifeEvents` reads them;
+ *  notes, reach-outs and old output alerts are not on this screen, so "All" leaves them out too. */
 export function chipTotals(page: Pick<TimelinePage, "totals" | "message_kinds"> | undefined): Record<LifeFilter, number> | null {
   if (!page?.totals || !page.message_kinds) return null;
   const { totals, message_kinds: said } = page;
   const out: Record<LifeFilter, number> = {
     all: 0,
-    tasks: totals.task ?? 0,
-    outputs: said.delivered ?? 0,
     memory: totals.memory ?? 0,
-    journal: totals.journal ?? 0,
     reminders: totals.reminder ?? 0,
   };
-  out.all = out.tasks + out.outputs + out.memory + out.journal + out.reminders + (said.asked ?? 0) + (said.stuck ?? 0);
+  out.all = out.memory + out.reminders + (said.asked ?? 0) + (said.stuck ?? 0);
   return out;
 }
 
 /** The timeline, as things he did — newest first. Notes and reach-outs are dropped: they are the
  *  inbox's business, and a note to you is not something he did. */
 export function toLifeEvents(timeline: readonly TimelineEvent[], snap: Snapshot): LifeEvent[] {
-  const tasks = new Map(snap.tasks.map((task) => [task.id, task]));
   const projects = new Map(snap.projects.map((project) => [project.id, project]));
   const messages = new Map(snap.messages.map((message) => [message.id, message]));
-  const taskByGoal = new Map(snap.tasks.map((task) => [task.goal.trim(), task.id]));
   const mentions = projectMatcher(snap.projects);
 
   const inProject = (projectId: number | null | undefined) => {
     const project = projectId != null ? projects.get(projectId) : undefined;
     return project ? { project: project.name, projectId: project.id } : { project: "" };
   };
-  const ofTask = (taskId: number | undefined, fallback?: number | null) =>
-    inProject((taskId != null ? tasks.get(taskId)?.project_id : null) ?? fallback);
-  /* A memory or an entry belongs to nothing in the database, but he names the project he is
+  /* A memory or a reminder belongs to nothing in the database, but he names the project he is
      writing about — the first one named is what the row is about. */
   const mentioned = (text: string) => {
     const [first] = mentions(text);
@@ -138,22 +118,6 @@ export function toLifeEvents(timeline: readonly TimelineEvent[], snap: Snapshot)
       const message = id != null ? (messages.get(id) as (Message & { project_id?: number | null }) | undefined) : undefined;
       const link = message?.link ?? (typeof event.meta.link === "string" ? event.meta.link : undefined);
       const projectId = message?.project_id ?? (typeof event.meta.projectId === "number" ? event.meta.projectId : undefined);
-      const delivered = DELIVERED.exec(event.text);
-      if (delivered) {
-        const on = delivered[1]!.trim();
-        const linked = link?.startsWith("/tasks/") ? Number(link.slice(7)) : Number.NaN;
-        const taskId = Number.isFinite(linked) ? linked : taskByGoal.get(on);
-        out.push({
-          key: `output:${id ?? event.at}`,
-          kind: "output",
-          ms,
-          text: delivered[2]!.trim(),
-          on,
-          taskId,
-          ...ofTask(taskId, projectId),
-        });
-        continue;
-      }
       const said = message?.kind ?? (typeof event.meta.kind === "string" ? event.meta.kind : undefined);
       const kind = said ?? (ASKED.test(event.text) ? "asked" : "");
       if (kind === "asked") {
@@ -163,24 +127,8 @@ export function toLifeEvents(timeline: readonly TimelineEvent[], snap: Snapshot)
       }
       continue;
     }
-    if (event.kind === "task") {
-      out.push({
-        key,
-        kind: "task",
-        ms,
-        text: event.text,
-        taskId: id,
-        status: String(event.meta.status ?? (id != null ? tasks.get(id)?.status : "") ?? ""),
-        ...ofTask(id),
-      });
-      continue;
-    }
     if (event.kind === "memory") {
       out.push({ key, kind: "memory", ms, text: event.text, level: String(event.meta.level ?? ""), ...mentioned(event.text) });
-      continue;
-    }
-    if (event.kind === "journal") {
-      out.push({ key, kind: "journal", ms, text: event.text, ...mentioned(event.text) });
       continue;
     }
     if (event.kind === "reminder") {
@@ -208,24 +156,11 @@ export interface Burst {
   events: LifeEvent[];
 }
 
-/** One day's events (newest first) as rows. See the module comment for the two rules. */
+/** One day's events (newest first) as rows: back-to-back events of the same kind on the same
+ *  project are one. */
 export function foldDay(events: readonly LifeEvent[]): Burst[] {
   const out: Burst[] = [];
-  const jobs = new Map<string, Burst>();
   for (const event of events) {
-    if (event.kind === "output") {
-      const job = `output:${event.taskId ?? event.on ?? event.key}`;
-      const burst = jobs.get(job);
-      if (burst) {
-        burst.events.push(event);
-        continue;
-      }
-      const fresh: Burst = { key: job, kind: "output", project: event.project, events: [event] };
-      jobs.set(job, fresh);
-      out.push(fresh);
-      continue;
-    }
-    // An output that joined a job further up was not drawn here, so it does not break a run.
     const last = out[out.length - 1];
     if (last && last.kind === event.kind && last.project === event.project) {
       last.events.push(event);
@@ -235,9 +170,7 @@ export function foldDay(events: readonly LifeEvent[]): Burst[] {
   }
   // Keyed by the run's oldest event: new things arrive at the newest end, so the key — and
   // whether you had the row open — survives the run growing.
-  for (const burst of out) {
-    if (burst.kind !== "output") burst.key = `${burst.kind}:${burst.events[burst.events.length - 1]!.key}`;
-  }
+  for (const burst of out) burst.key = `${burst.kind}:${burst.events[burst.events.length - 1]!.key}`;
   return out;
 }
 
@@ -297,29 +230,15 @@ export function activityStrip(events: readonly LifeEvent[], now = Date.now(), da
 }
 
 const KIND_WORDS: [LifeKind, string, string][] = [
-  ["task", "task", "tasks"],
-  ["output", "output", "outputs"],
   ["memory", "memory", "memories"],
-  ["journal", "journal", "journal"],
   ["reminder", "reminder", "reminders"],
   ["asked", "question", "questions"],
   ["stopped", "stop", "stops"],
 ];
 
-/** "46 tasks · 22 outputs · 4 memories · 4 journal". */
+/** "4 memories · 4 reminders · 2 questions". */
 export function breakdown(kinds: Partial<Record<LifeKind, number>>): string {
   return KIND_WORDS.filter(([kind]) => kinds[kind])
     .map(([kind, one, many]) => `${kinds[kind]} ${kinds[kind] === 1 ? one : many}`)
     .join(" · ");
-}
-
-/** How long a run took, as a phrase that follows a comma: "in about a minute", "over 3 hours". */
-export function spanLabel(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  if (seconds < 45) return "in under a minute";
-  if (seconds < 90) return "in about a minute";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `in ${minutes} minutes`;
-  const hours = Math.round(minutes / 60);
-  return `over ${hours === 1 ? "an hour" : `${hours} hours`}`;
 }

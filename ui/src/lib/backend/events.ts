@@ -41,6 +41,7 @@ export interface ServerEvent {
  *  asserting every kind there is published by something, and `STALE_ON` covers every kind here. */
 export type ChangeKind =
   | "turn"
+  // A conversation's task list moved — its `tasks` call. `conversation` is whose list it is.
   | "task"
   | "project"
   | "message"
@@ -73,6 +74,11 @@ type Listener = (event: ServerEvent) => void;
 /** The shell's channel, when there is a shell. Declared here because this is the only user. */
 interface KithShell {
   onEvent(listener: (event: ServerEvent) => void): () => void;
+  /** A turn's stream, opened by the shell's main process — see `transport.ts`. */
+  stream?: import("./transport").StreamBridge;
+  /** Cmd+W, from the shell's File menu. The handler says whether it closed anything; `false`
+   *  closes the window. See `components/shell/layout/keys.ts`. */
+  onCloseTab?(handler: () => boolean): () => void;
 }
 
 declare global {

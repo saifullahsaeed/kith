@@ -97,7 +97,10 @@ def test_the_text_functions_models_reached_for():
 
 def test_a_report_called_on_its_own_line_is_kept():
     """`audit()` on a line of its own was an audit nobody saw — found in the first real review."""
-    out = bs.run("audit()\nperf()", drive_recording([], {"audit": {"audit": "2 problems"}, "perf": {"perf": "LCP 900ms good"}}))
+    out = bs.run(
+        "audit()\nperf()",
+        drive_recording([], {"audit": {"audit": "2 problems"}, "perf": {"perf": "LCP 900ms good"}}),
+    )
 
     assert out.failure == ""
     assert out.notes == ["audit: 2 problems", "perf: LCP 900ms good"]

@@ -146,10 +146,10 @@ const PastedCard: FC<{ isComposer: boolean }> = ({ isComposer }) => {
   return (
     <AttachmentPrimitive.Root className="aui-attachment-root animate-in fade-in-0 zoom-in-95 relative duration-200 motion-reduce:animate-none">
       <div className="bg-muted/60 border-border/60 relative w-56 overflow-hidden rounded-[calc(var(--composer-radius)-var(--composer-padding))] border p-2">
-        <p className="text-muted-foreground/80 line-clamp-6 font-mono text-[10px] leading-[1.45] break-all whitespace-pre-wrap">
+        <p className="text-muted-foreground/80 line-clamp-6 font-mono text-ui-2xs leading-[1.45] break-all whitespace-pre-wrap">
           {lines.slice(0, 8).join("\n") || "…"}
         </p>
-        <span className="border-border/70 text-muted-foreground bg-background/80 mt-1.5 inline-block rounded-md border px-1.5 py-0.5 text-[9px] font-medium tracking-wider">
+        <span className="border-border/70 text-muted-foreground bg-background/80 mt-1.5 inline-block rounded-md border px-1.5 py-0.5 text-ui-2xs font-medium tracking-wider">
           PASTED
         </span>
       </div>

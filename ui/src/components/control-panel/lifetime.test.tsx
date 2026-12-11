@@ -20,15 +20,15 @@ import { useTimelinePages } from "./timeline-pages";
 vi.stubEnv("TZ", "Asia/Riyadh");
 
 const HOUR = 3_600_000;
-const SNAP = { tasks: [], projects: [], messages: [] } as unknown as BrainSnapshot;
+const SNAP = { projects: [], messages: [] } as unknown as BrainSnapshot;
 
-/** `n` journal entries, one an hour, newest an hour ago — ~46 days for 1,100. */
+/** `n` memories, one an hour, newest an hour ago — ~46 days for 1,100. */
 function history(n: number): TimelineEvent[] {
   const newest = Math.floor(Date.now() / HOUR) * HOUR - HOUR;
   return Array.from({ length: n }, (_, i) => ({
-    kind: "journal" as const,
+    kind: "memory" as const,
     at: new Date(newest - i * HOUR).toISOString(),
-    text: `Entry ${i}`,
+    text: `Memory ${i}`,
     meta: { id: n - i },
   }));
 }
@@ -47,7 +47,7 @@ function serve(all: TimelineEvent[], { bare = false } = {}) {
     return Response.json({
       events: older.slice(0, 500),
       has_more: older.length > 500,
-      totals: { journal: all.length, memory: 0, task: 0, reminder: 0, message: 0 },
+      totals: { memory: all.length, reminder: 0, message: 0 },
       message_kinds: {},
       oldest: all[all.length - 1]?.at ?? null,
     });
@@ -58,7 +58,7 @@ function Harness() {
   const { events, paging } = useTimelinePages();
   return (
     <main>
-      <Lifetime snap={SNAP} events={events} paging={paging} onOpenTask={vi.fn()} onNavigate={vi.fn()} />
+      <Lifetime snap={SNAP} events={events} paging={paging} onNavigate={vi.fn()} />
     </main>
   );
 }
@@ -101,7 +101,7 @@ describe("Lifetime paging", () => {
     await waitFor(() => expect(asked).toHaveLength(2));
 
     // 1,000 loaded, 1,100 in all — the chip says the second.
-    expect(screen.getByRole("button", { name: /^Journal/ }).textContent).toContain("1,100");
+    expect(screen.getByRole("button", { name: /^Memory/ }).textContent).toContain("1,100");
   });
 
   it("folds a day that a page edge cut in two into one row once both pages are in", async () => {
@@ -115,7 +115,7 @@ describe("Lifetime paging", () => {
     const day = screen.getByRole("region", { name: longDate(edge) });
     const sameDay = all.filter((event) => dayKey(msOf(event.at)) === dayKey(edge)).length;
     expect(sameDay).toBe(24);
-    expect(within(day).getAllByText(/^Wrote \d+ journal entries$/).map((row) => row.textContent)).toEqual(["Wrote 24 journal entries"]);
+    expect(within(day).getAllByText(/^Remembered \d+ things$/).map((row) => row.textContent)).toEqual(["Remembered 24 things"]);
   });
 
   it("loads older on request and says where history begins", async () => {
@@ -159,6 +159,6 @@ describe("Lifetime paging", () => {
     await waitFor(() => expect(footer().textContent).toBe("That's as far back as this goes."));
     expect(asked).toHaveLength(1);
     // No totals from that server, so the chip counts what it has.
-    expect(screen.getByRole("button", { name: /^Journal/ }).textContent).toContain("40");
+    expect(screen.getByRole("button", { name: /^Memory/ }).textContent).toContain("40");
   });
 });

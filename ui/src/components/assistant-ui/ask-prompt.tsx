@@ -209,7 +209,7 @@ export function AskPrompt({ conversationId }: { conversationId: string }) {
             {/* Said out loud, because a card that merely *permits* several looks identical to
                 one that takes the first click as the answer. */}
             {question.multiple ? (
-              <span className="text-muted-foreground ms-1.5 text-[11px] font-normal">
+              <span className="text-muted-foreground ms-1.5 text-ui-xs font-normal">
                 pick any that apply
               </span>
             ) : null}
@@ -223,7 +223,7 @@ export function AskPrompt({ conversationId }: { conversationId: string }) {
               <Step label="Previous question" onClick={() => setAt(at - 1)} disabled={at === 0}>
                 <ChevronLeft className="size-3.5" />
               </Step>
-              <span className="text-muted-foreground/60 font-mono text-[11px] tabular-nums">
+              <span className="text-muted-foreground/60 font-mono text-ui-xs tabular-nums">
                 {at + 1} of {open.questions.length}
               </span>
               <Step
@@ -256,7 +256,7 @@ export function AskPrompt({ conversationId }: { conversationId: string }) {
                       this is, and it says it before you have clicked anything. */}
                   <span
                     className={cn(
-                      "flex size-5 shrink-0 items-center justify-center font-mono text-[10px]",
+                      "flex size-5 shrink-0 items-center justify-center font-mono text-ui-2xs",
                       question.multiple ? "rounded-[5px] border" : "rounded-md",
                       picked
                         ? "bg-kith text-background border-kith"
@@ -270,7 +270,7 @@ export function AskPrompt({ conversationId }: { conversationId: string }) {
                   <span className="min-w-0 flex-1 text-xs">
                     {option.label}
                     {option.description ? (
-                      <span className="text-muted-foreground block text-[11px] leading-snug">
+                      <span className="text-muted-foreground block text-ui-xs leading-snug">
                         {option.description}
                       </span>
                     ) : null}

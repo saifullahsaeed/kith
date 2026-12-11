@@ -68,10 +68,10 @@ export function MessageExplorer({
     <section className="flex flex-col gap-4">
       <div className="flex flex-wrap items-end gap-x-4 gap-y-1">
         <div>
-          <h2 className="text-muted-foreground/60 text-[11px] font-semibold tracking-[0.14em] uppercase">
+          <h2 className="text-muted-foreground/60 text-ui-xs font-semibold tracking-[0.14em] uppercase">
             The prompt
           </h2>
-          <p className="text-muted-foreground/50 mt-1 text-[11px]">
+          <p className="text-muted-foreground/50 mt-1 text-ui-xs">
             {messages.length} message{messages.length === 1 ? "" : "s"} ·{" "}
             {formatTokens(sent.tokens)} tokens — what the next turn sends, in order
           </p>
@@ -96,7 +96,7 @@ export function MessageExplorer({
               }
             }}
             className={cn(
-              "h-6 gap-1.5 px-2 text-[11px]",
+              "h-6 gap-1.5 px-2 text-ui-xs",
               onlyNew
                 ? "bg-accent text-foreground"
                 : "text-muted-foreground/70 hover:text-foreground",
@@ -114,13 +114,13 @@ export function MessageExplorer({
         <PerMessageBar messages={messages} onPick={setSelected} selected={selected} />
         {/* The bar is turns and the row under it is roles, and without a word for each the
             second reads as the first's legend and its colours look wrong. */}
-        <p className="text-muted-foreground/40 text-[10px]">
+        <p className="text-muted-foreground/40 text-ui-2xs">
           every turn in the conversation, oldest to newest, sized by what it costs
         </p>
       </div>
 
       <div className="flex flex-col gap-1.5">
-        <p className="text-muted-foreground/40 text-[10px]">and what it is made of, by role</p>
+        <p className="text-muted-foreground/40 text-ui-2xs">and what it is made of, by role</p>
         <ByRole rows={sent.byRole} total={sent.tokens} />
       </div>
 
@@ -166,7 +166,7 @@ export function MessageExplorer({
 function SinceLastTurn({ sent }: { sent: Sent }) {
   if (!sent.hasPrevious) {
     return (
-      <p className="text-muted-foreground/50 text-[11px]">
+      <p className="text-muted-foreground/50 text-ui-xs">
         First turn — there is nothing before this to compare against.
       </p>
     );
@@ -176,7 +176,7 @@ function SinceLastTurn({ sent }: { sent: Sent }) {
     sent.messages.reduce((sum, m) => sum + (m.live ? m.tokens : 0), 0) - sent.previousLiveTokens;
 
   return (
-    <div className="border-border/60 bg-card/30 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border px-4 py-2.5 text-[12px]">
+    <div className="border-border/60 bg-card/30 flex flex-wrap items-center gap-x-2 gap-y-2 rounded-lg border px-4 py-2.5 text-ui-sm">
       <span className="text-muted-foreground/60">Last turn sent</span>
       <span className="font-mono tabular-nums">{formatTokens(sent.previousTokens)}</span>
       <ArrowRight aria-hidden className="text-muted-foreground/30 size-3.5" />
@@ -184,7 +184,7 @@ function SinceLastTurn({ sent }: { sent: Sent }) {
       <span className="font-mono tabular-nums">{formatTokens(sent.tokens)}</span>
       <span
         className={cn(
-          "rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums",
+          "rounded px-1.5 py-0.5 font-mono text-ui-xs tabular-nums",
           growth > 0 ? "bg-kith-soft text-kith" : "bg-muted text-muted-foreground",
         )}
       >
@@ -229,10 +229,10 @@ export function DroppedSince({ sent }: { sent: Sent }) {
   return (
     <section className="flex flex-col gap-2">
       <div>
-        <h2 className="text-muted-foreground/60 text-[11px] font-semibold tracking-[0.14em] uppercase">
+        <h2 className="text-muted-foreground/60 text-ui-xs font-semibold tracking-[0.14em] uppercase">
           Left behind since the last turn
         </h2>
-        <p className="text-muted-foreground/50 mt-1 text-[11px]">
+        <p className="text-muted-foreground/50 mt-1 text-ui-xs">
           {sent.dropped.length} message{sent.dropped.length === 1 ? "" : "s"} ·{" "}
           {formatTokens(sent.droppedTokens)} tokens the last prompt carried and the next will not —
           folded into the brief, or trimmed for age.
@@ -246,16 +246,16 @@ export function DroppedSince({ sent }: { sent: Sent }) {
           >
             <span
               className={cn(
-                "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] line-through opacity-60",
+                "shrink-0 rounded px-1.5 py-0.5 font-mono text-ui-2xs line-through opacity-60",
                 ROLE_TONE[message.role] ?? "bg-muted text-muted-foreground",
               )}
             >
               {message.tool || message.role}
             </span>
-            <span className="text-muted-foreground/50 min-w-0 flex-1 truncate text-[11px]">
+            <span className="text-muted-foreground/50 min-w-0 flex-1 truncate text-ui-xs">
               {message.preview || "—"}
             </span>
-            <span className="text-muted-foreground/40 shrink-0 font-mono text-[10px] tabular-nums">
+            <span className="text-muted-foreground/40 shrink-0 font-mono text-ui-2xs tabular-nums">
               {formatCompact(message.tokens)}
             </span>
           </li>
@@ -348,7 +348,7 @@ function ByRole({ rows, total }: { rows: RoleTotal[]; total: number }) {
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1.5">
       {rows.map((row) => (
-        <li key={row.role} className="flex items-baseline gap-1.5 text-[11px]">
+        <li key={row.role} className="flex items-baseline gap-1.5 text-ui-xs">
           <span
             aria-hidden
             className={cn("size-2 shrink-0 rounded-[2px]", BAR_TONE[row.role] ?? "bg-muted")}
@@ -365,7 +365,7 @@ function ByRole({ rows, total }: { rows: RoleTotal[]; total: number }) {
           </span>
         </li>
       ))}
-      <li className="text-muted-foreground/40 ms-auto font-mono text-[11px] tabular-nums">
+      <li className="text-muted-foreground/40 ms-auto font-mono text-ui-xs tabular-nums">
         {formatTokens(total)} total
       </li>
     </ul>
@@ -649,7 +649,7 @@ function MessageList({
           <span className="flex items-baseline gap-1.5">
             <span
               className={cn(
-                "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                "shrink-0 rounded px-1.5 py-0.5 font-mono text-ui-2xs",
                 ROLE_TONE[lead.role] ?? "bg-muted text-muted-foreground",
               )}
             >
@@ -657,7 +657,7 @@ function MessageList({
             </span>
             {lead.change === "rewritten" ? (
               <span
-                className="text-muted-foreground/40 shrink-0 text-[9px] tracking-wide uppercase"
+                className="text-muted-foreground/40 shrink-0 text-ui-2xs tracking-wide uppercase"
                 title="Rewritten before every request — which is why the tail of a prompt is never cached"
               >
                 rewritten
@@ -668,13 +668,13 @@ function MessageList({
                 lines in its own narrow column, which made every tool row two lines taller than it
                 needed to be. */}
             <span
-              className="text-muted-foreground/25 shrink-0 font-mono text-[10px] whitespace-nowrap tabular-nums"
+              className="text-muted-foreground/25 shrink-0 font-mono text-ui-2xs whitespace-nowrap tabular-nums"
               title={call ? `Messages ${call.index} and ${lead.index}` : `Message ${lead.index}`}
             >
               {call ? `${call.index}–${lead.index}` : lead.index}
             </span>
             <span
-              className="text-muted-foreground/50 w-10 shrink-0 text-end font-mono text-[10px] tabular-nums"
+              className="text-muted-foreground/50 w-10 shrink-0 text-end font-mono text-ui-2xs tabular-nums"
               title={
                 call
                   ? `${formatTokens(one.tokens)} tokens — ${formatTokens(call.tokens)} for the call, ${formatTokens(lead.tokens)} for the result`
@@ -686,7 +686,7 @@ function MessageList({
           </span>
 
           {note ? (
-            <span className="text-muted-foreground/40 text-[10px] italic">{note}</span>
+            <span className="text-muted-foreground/40 text-ui-2xs italic">{note}</span>
           ) : null}
 
           {/* The command, on its own line. It is what the row *is* — "grep" names the tool and
@@ -694,13 +694,13 @@ function MessageList({
               show it. The first version folded the pair and printed only the result, which is
               exactly the thing this screen exists not to do. */}
           {command ? (
-            <span className="text-foreground/70 truncate font-mono text-[10.5px] leading-snug">
+            <span className="text-foreground/70 truncate font-mono text-ui-xs leading-snug">
               {command}
             </span>
           ) : null}
           <span
             className={cn(
-              "line-clamp-2 text-[11px] leading-snug",
+              "line-clamp-2 text-ui-xs leading-snug",
               command ? "text-muted-foreground/45" : "text-muted-foreground/70",
             )}
           >
@@ -739,32 +739,32 @@ function TurnHeader({
           open && "rotate-90",
         )}
       />
-      <span className="text-muted-foreground/50 shrink-0 font-mono text-[10px] tabular-nums">
+      <span className="text-muted-foreground/50 shrink-0 font-mono text-ui-2xs tabular-nums">
         {group.kind === "turn" ? `turn ${group.turnNumber}` : group.kind === "live" ? "now" : "base"}
       </span>
       <span
         className={cn(
-          "min-w-0 flex-1 truncate text-[11px]",
+          "min-w-0 flex-1 truncate text-ui-xs",
           group.kind === "turn" ? "text-foreground/85" : "text-muted-foreground/60 italic",
         )}
       >
         {group.label}
       </span>
       {group.hasNew ? (
-        <span className="bg-kith-soft text-kith shrink-0 rounded px-1 py-0.5 text-[9px] font-medium tracking-wide uppercase">
+        <span className="bg-kith-soft text-kith shrink-0 rounded px-1 py-0.5 text-ui-2xs font-medium tracking-wide uppercase">
           new
         </span>
       ) : null}
       {/* Messages, not rows. A tool use is folded into one row below but is two messages in the
           prompt, and this column is about the prompt. */}
       <span
-        className="text-muted-foreground/30 shrink-0 font-mono text-[10px] tabular-nums"
+        className="text-muted-foreground/30 shrink-0 font-mono text-ui-2xs tabular-nums"
         title={`${group.messages.length} message${group.messages.length === 1 ? "" : "s"} in the prompt`}
       >
         {group.messages.length}
       </span>
       <span
-        className="text-muted-foreground/50 w-12 shrink-0 text-end font-mono text-[10px] tabular-nums"
+        className="text-muted-foreground/50 w-12 shrink-0 text-end font-mono text-ui-2xs tabular-nums"
         title={`${formatTokens(group.tokens)} tokens`}
       >
         {formatCompact(group.tokens)}
@@ -840,10 +840,10 @@ function render(value: unknown, depth: number): string {
 function Half({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="flex items-baseline gap-2 px-3 pt-2.5 pb-1">
-      <span className="text-muted-foreground/50 text-[10px] font-semibold tracking-[0.12em] uppercase">
+      <span className="text-muted-foreground/50 text-ui-2xs font-semibold tracking-[0.12em] uppercase">
         {title}
       </span>
-      <span className="text-muted-foreground/30 font-mono text-[10px] tabular-nums">{detail}</span>
+      <span className="text-muted-foreground/30 font-mono text-ui-2xs tabular-nums">{detail}</span>
     </div>
   );
 }
@@ -922,7 +922,7 @@ function MessageBody({
       <div className="border-border/60 flex items-center gap-2 border-b px-3 py-2">
         <span
           className={cn(
-            "rounded px-1.5 py-0.5 font-mono text-[10px]",
+            "rounded px-1.5 py-0.5 font-mono text-ui-2xs",
             ROLE_TONE[message.role] ?? "bg-muted text-muted-foreground",
           )}
         >
@@ -931,7 +931,7 @@ function MessageBody({
         {/* The pair's total when it is a pair, matching the row that opened it. Showing only the
             result's here read as a different number from the one in the list, for the same thing.
             Each half still prints its own count over its own block below. */}
-        <span className="text-muted-foreground/50 font-mono text-[11px] tabular-nums">
+        <span className="text-muted-foreground/50 font-mono text-ui-xs tabular-nums">
           {formatTokens(message.tokens + (call?.tokens ?? 0))} tokens ·{" "}
           {formatTokens(message.chars + (call?.chars ?? 0))} chars
           {call ? " · call and result" : ""}
@@ -952,7 +952,7 @@ function MessageBody({
                 : "Formatted for reading — newlines inside strings are printed as lines. Click for exactly what was sent."
             }
             className={cn(
-              "h-6 gap-1 px-1.5 text-[11px]",
+              "h-6 gap-1 px-1.5 text-ui-xs",
               raw
                 ? "text-muted-foreground/70 hover:text-foreground"
                 : "bg-accent/60 text-foreground",
@@ -971,9 +971,9 @@ function MessageBody({
           title="Copies what was sent, not what is displayed"
         >
           {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-          <span className="text-[11px]">{copied ? "Copied" : "Copy"}</span>
+          <span className="text-ui-xs">{copied ? "Copied" : "Copy"}</span>
         </Button>
-        <span className="text-muted-foreground/40 font-mono text-[11px] tabular-nums">
+        <span className="text-muted-foreground/40 font-mono text-ui-xs tabular-nums">
           {index} of {count}
         </span>
         <Button
@@ -999,7 +999,7 @@ function MessageBody({
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {text === null ? (
-          <span className="text-muted-foreground/50 flex items-center gap-2 p-3 text-[12px]">
+          <span className="text-muted-foreground/50 flex items-center gap-2 p-3 text-ui-sm">
             <Loader2 className="size-3.5 animate-spin" />
             reading it…
           </span>
@@ -1014,7 +1014,7 @@ function MessageBody({
                   title="what he asked for"
                   detail={`message ${call.index} · ${formatTokens(call.tokens)} tokens`}
                 />
-                <pre className="text-foreground/75 px-3 pb-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word">
+                <pre className="text-foreground/75 px-3 pb-3 font-mono text-ui-xs leading-relaxed whitespace-pre-wrap wrap-break-word">
                   {shownAsked === null ? "…" : shownAsked || "(empty)"}
                 </pre>
               </section>
@@ -1029,7 +1029,7 @@ function MessageBody({
                 markdown renderer here would show something the model never saw. */}
             <pre
               className={cn(
-                "text-muted-foreground/90 px-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word",
+                "text-muted-foreground/90 px-3 font-mono text-ui-xs leading-relaxed whitespace-pre-wrap wrap-break-word",
                 call ? "" : "pt-3",
               )}
             >
@@ -1039,7 +1039,7 @@ function MessageBody({
                 already lit, and this is the sentence that keeps the screen honest about the one
                 place it renders rather than reproduces. */}
             {!raw && canPretty ? (
-              <p className="text-muted-foreground/30 px-3 pt-2 pb-3 text-[10px] italic">
+              <p className="text-muted-foreground/30 px-3 pt-2 pb-3 text-ui-2xs italic">
                 Formatted for reading. What was sent is one line with its newlines escaped — Raw
                 shows it, and Copy always takes it.
               </p>

@@ -180,4 +180,34 @@ describe("carrying a command out", () => {
     expect(tree.kind, "the split collapsed to its surviving child").toBe("pane");
     expect(panes(tree)[0].tabs.map(tabKey)).toEqual(["context"]);
   });
+  /* Cmd+W, as the shell's Close Tab asks it. `false` is what makes the shell close the window,
+   * so the last step matters as much as the first. */
+  it("closes the tab in front, then the next, then says nothing is left so the window can go", () => {
+    const close = () => run({ kind: "closeTab" }, useLayout.getState());
+    const left = () => panes(useLayout.getState().tree).map((one) => one.tabs.map(tabKey));
+
+    expect(close()).toBe(true);
+    expect(left()).toEqual([["board"], ["context"]]);
+    expect(close()).toBe(true);
+    expect(left(), "the emptied pane went with its last tab").toEqual([["context"]]);
+    expect(close()).toBe(true);
+    expect(left(), "the last pane stays, empty").toEqual([[]]);
+    expect(close()).toBe(false);
+  });
+
+  it("closes a pinned tab too — the keystroke is aimed at it", () => {
+    run({ kind: "pin" }, useLayout.getState());
+    expect(run({ kind: "closeTab" }, useLayout.getState())).toBe(true);
+    expect(panes(useLayout.getState().tree)[0].tabs.map(tabKey)).toEqual(["board"]);
+  });
+
+  it("closes an empty pane that is not the only one, rather than the window", () => {
+    useLayout.setState({
+      tree: split("row", [pane([], 0, "left"), pane([{ surface: "context" }], 0, "right")]),
+      focused: "left",
+      order: ["left", "right"],
+    });
+    expect(run({ kind: "closeTab" }, useLayout.getState())).toBe(true);
+    expect(panes(useLayout.getState().tree).map((one) => one.tabs.map(tabKey))).toEqual([["context"]]);
+  });
 });

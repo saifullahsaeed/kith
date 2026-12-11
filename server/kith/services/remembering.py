@@ -15,7 +15,7 @@ Three things were wrong at once, and they compound: it was the wrong *kind* of t
 was kept *again* instead of corrected, and it was kept at the level that costs the most.
 
 **A refusal, not a better description.** `remember`'s own text already says "This is for FACTS
-that outlive the conversation" and names `journal` for narration, and it was ignored — because
+that outlive the conversation", and it was ignored — because
 "Task #99 is active" genuinely is a fact that outlives the conversation. The description cannot
 exclude it without excluding the category, and prose has a measured record here of not working:
 `persona/35-how-you-spend-a-round.md` asked him to batch tool calls and the single-call share
@@ -127,16 +127,15 @@ def refuse(path: Path, content: str, level: str) -> dict | None:
     if snapshot:
         return {
             "blocked": (
-                "That is where things stand right now, not something to remember. The board "
-                "already holds it, it is stale the moment the work moves, and saved as `core` "
+                "That is where things stand right now, not something to remember. Your task "
+                "list holds it, it is stale the moment the work moves, and saved as `core` "
                 "it rides in every prompt from now on — a real database had nine copies of one "
                 "task's status doing exactly that."
             ),
             "matched": snapshot,
             "next": (
-                "If you want to know what is happening, ask: `list_tasks`, "
-                "`list_projects`. If you want to leave a note about how this stretch of work "
-                "went, that is `journal`. Remember the thing that will still be true when the "
+                "What is in hand belongs on this conversation's task list (`tasks`). "
+                "Remember the thing that will still be true when the "
                 "task is closed — a decision and its reason, a constraint, how they like "
                 "something done."
             ),
@@ -148,7 +147,7 @@ def refuse(path: Path, content: str, level: str) -> dict | None:
             "blocked": "You already remember this.",
             "existing": {"id": twin.get("id"), "content": str(twin.get("content") or "")[:300]},
             "next": (
-                "If it has changed, `forget` that one and keep the new version — a second copy "
+                "If it has changed, `memory` forget that one and keep the new version — a second copy "
                 "does not correct the first, it just means both are in front of you and one of "
                 "them is wrong. If what you have now is genuinely additional, save only the "
                 "part that is new."
@@ -163,7 +162,7 @@ def refuse(path: Path, content: str, level: str) -> dict | None:
                 "next": (
                     "`core` is what you carry in every prompt of every turn, so it is the one "
                     "level with a price per round. Save this as `recall` — it still comes back "
-                    "when you reach for it — or `set_memory_level` something down to `recall` "
+                    "when you reach for it — or `memory` set_level something down to `recall` "
                     "first and say which, so the trade is deliberate."
                 ),
             }

@@ -45,14 +45,31 @@ _RETIRED = {
     # tasks now, and a task is its checklist.
     "milestones",
     "milestone_deps",
+    # His running log of what he did. Removed on 2026-12-06: 46 `journal` calls and 9
+    # `read_journal` in 64,896 tool calls, two since November, and the facts worth keeping go
+    # to `remember` anyway. The rows stay where they were; nothing reads or writes them.
+    "journal",
+    # The project board: tasks under projects, a planning gate, checklists, deliverables and a
+    # comment thread. Removed on 2026-12-06 for a task list each conversation keeps for itself
+    # (`services/task_list.py`, no table). Measured that day: 67 tasks stuck in planning, 44
+    # "working" untouched for weeks, 6 ever approved. The rows stay; nothing reads them.
+    "tasks",
+    "checklist_items",
+    "deliverables",
+    "task_comments",
+    # Links and pasted text fed to him from the Control Panel, embedded for search. Removed on
+    # 2026-12-06: not one source was ever stored, and the nine searches he made came back empty.
+    # A project's references live in its `references.md`, which travels with the repository.
+    "sources",
+    "source_chunks",
 }
 
 #: The same decision for a column: `(table, column)` pairs a migration added and no model reads
 #: any more. Kept for the reason `_RETIRED` gives, and one more — a database this branch has run
 #: against still opens under a checkout from before the change.
-_RETIRED_COLUMNS = {
-    ("tasks", "milestone_id"),
-}
+#: `("tasks", "milestone_id")` sat here until `tasks` itself was retired; a column of a retired
+#: table needs no entry of its own.
+_RETIRED_COLUMNS: set[tuple[str, str]] = set()
 
 
 def test_every_table_has_a_model(db: Path) -> None:

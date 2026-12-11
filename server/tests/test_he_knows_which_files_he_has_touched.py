@@ -159,8 +159,9 @@ class TestHowMuchOfItHeActuallySaw:
         assert touched.seen(db, "conv1")[0]["extent"] == "1-100 of 1000"
 
     def test_a_default_read_of_a_long_file_is_not_recorded_as_whole(self, db, workspace_root):
-        # No offset, no limit — the case he takes by default, and the one that was wrong.
-        (workspace_root / "big.py").write_text("\n".join(f"line {n}" for n in range(1, 1001)))
+        # No offset, no limit — the case he takes by default, and the one that was wrong. Longer
+        # than one page, which has been 2,000 lines since 2026-12-04.
+        (workspace_root / "big.py").write_text("\n".join(f"line {n}" for n in range(1, 3001)))
 
         with session_context.working_in("conv1"):
             tools.run_tool("read_file", {"path": "big.py"}, db)

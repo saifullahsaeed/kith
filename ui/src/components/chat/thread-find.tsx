@@ -133,7 +133,7 @@ export function ThreadFind({
         <span
           aria-live="polite"
           className={cn(
-            "shrink-0 font-mono text-[11px] tabular-nums select-none",
+            "shrink-0 font-mono text-ui-xs tabular-nums select-none",
             empty ? "text-destructive/80" : "text-muted-foreground/60",
           )}
         >

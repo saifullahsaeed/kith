@@ -369,7 +369,7 @@ export function Memories({
             value={content}
             onChange={(e) => setContent(e.target.value)}
             placeholder="Give him something to remember…"
-            className="text-foreground placeholder:text-muted-foreground/80 h-10 min-w-0 flex-1 bg-transparent text-[13.5px] outline-none"
+            className="text-foreground placeholder:text-muted-foreground/80 h-10 min-w-0 flex-1 bg-transparent text-ui-lg outline-none"
           />
           <LevelToggle label="Remember as" value={level} onChange={setLevel} />
           <button type="submit" className={BUTTON.primary}>
@@ -400,7 +400,7 @@ export function Memories({
               type="button"
               onClick={() => setSort(sort === "importance" ? "newest" : "importance")}
               aria-label={sort === "importance" ? "Sorted by importance — sort by newest" : "Sorted by newest — sort by importance"}
-              className="text-foreground/80 hover:bg-muted/50 hover:text-foreground flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] transition-colors"
+              className="text-foreground/80 hover:bg-muted/50 hover:text-foreground flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-ui transition-colors"
             >
               <ArrowUpDown className="size-3.5" />
               {sort === "importance" ? "Importance" : "Newest"}
@@ -425,7 +425,7 @@ export function Memories({
                     aria-pressed={on}
                     onClick={() => setTag(on ? null : name)}
                     className={cn(
-                      "flex h-6 shrink-0 items-center gap-[5px] rounded-full border px-[9px] text-[11.5px] whitespace-nowrap transition-colors",
+                      "flex h-6 shrink-0 items-center gap-[5px] rounded-full border px-[9px] text-ui-sm whitespace-nowrap transition-colors",
                       on
                         ? "border-input bg-muted text-foreground"
                         : "border-border bg-muted/60 text-foreground/80 hover:text-foreground",
@@ -441,7 +441,7 @@ export function Memories({
                   type="button"
                   onClick={() => setAllTags(!allTags)}
                   aria-expanded={allTags}
-                  className="text-muted-foreground hover:text-foreground h-6 shrink-0 rounded-full px-[9px] text-[11.5px] whitespace-nowrap"
+                  className="text-muted-foreground hover:text-foreground h-6 shrink-0 rounded-full px-[9px] text-ui-sm whitespace-nowrap"
                 >
                   {allTags ? "Fewer" : `+ ${hiddenTags} more`}
                 </button>
@@ -496,7 +496,7 @@ export function Memories({
             )}
           </div>
 
-          <div className="text-muted-foreground/80 flex h-[42px] shrink-0 items-center gap-2 border-t border-border/80 px-4 text-[11.5px]">
+          <div className="text-muted-foreground/80 flex h-[42px] shrink-0 items-center gap-2 border-t border-border/80 px-4 text-ui-sm">
             {list.length > shown ? (
               <button type="button" onClick={showMore} className="text-foreground/80 hover:text-foreground text-xs">
                 Show {list.length - shown} more
@@ -612,7 +612,7 @@ function Dots({ importance }: { importance: number }) {
 
 function SimilarChip() {
   return (
-    <span className="border-kith/25 bg-kith/[0.08] text-kith/90 flex h-[18px] shrink-0 items-center rounded-full border px-[7px] text-[10.5px]">
+    <span className="border-kith/25 bg-kith/[0.08] text-kith/90 flex h-[18px] shrink-0 items-center rounded-full border px-[7px] text-ui-xs">
       similar
     </span>
   );
@@ -669,13 +669,13 @@ function MemoryRow({
       >
         <span
           className={cn(
-            "line-clamp-2 text-[13px] leading-[1.45] break-words",
+            "line-clamp-2 text-ui leading-[1.45] break-words",
             selected ? "text-foreground" : "text-foreground/80",
           )}
         >
           {plain(m.content)}
         </span>
-        <span className="text-muted-foreground/80 flex h-[18px] min-w-0 items-center gap-2 text-[11px]">
+        <span className="text-muted-foreground/80 flex h-[18px] min-w-0 items-center gap-2 text-ui-xs">
           <span className="shrink-0 font-mono">#{m.id}</span>
           {tags ? <span className="min-w-0 truncate">{tags}</span> : null}
           {similar ? <SimilarChip /> : null}
@@ -721,11 +721,11 @@ function DuplicatesNotice({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
         <div className="flex min-h-7 items-center gap-2">
-          <span className="flex-1 text-[13px] font-semibold">{first.length} of these say nearly the same thing</span>
+          <span className="flex-1 text-ui font-semibold">{first.length} of these say nearly the same thing</span>
           <button
             type="button"
             onClick={onDismiss}
-            className="text-muted-foreground hover:bg-muted/50 hover:text-foreground h-7 rounded-[7px] px-2.5 text-[12.5px] transition-colors"
+            className="text-muted-foreground hover:bg-muted/50 hover:text-foreground h-7 rounded-[7px] px-2.5 text-ui transition-colors"
           >
             Not now
           </button>
@@ -733,7 +733,7 @@ function DuplicatesNotice({
             Review and merge
           </button>
         </div>
-        <span className="text-foreground/80 text-[12.5px] leading-[1.45]">
+        <span className="text-foreground/80 text-ui leading-[1.45]">
           One memory saved {spelled(first.length)} times {day(first)} — {cost}.
           {more.length > 0
             ? ` ${capital(spelled(more.length))} more group${more.length === 1 ? "" : "s"} like it: ${others.join(", ")}${tail}.`
@@ -848,7 +848,7 @@ function Reader({
           <dt>
             <Label>Saved</Label>
           </dt>
-          <dd className="text-foreground/80 m-0 text-[13px] tabular-nums">
+          <dd className="text-foreground/80 m-0 text-ui tabular-nums">
             {dayMonth(m.created_at, "long")} {new Date(m.created_at).getFullYear()}, {clock(m.created_at)}{" "}
             <span className="text-muted-foreground/80">· {ago(m.created_at)}</span>
           </dd>
@@ -922,10 +922,10 @@ function Editor({ value, onSave, onCancel }: { value: string; onSave: (value: st
             onSave(draft);
           }
         }}
-        className="border-input bg-background focus-visible:border-ring min-h-48 w-full resize-y rounded-lg border px-3 py-2.5 font-mono text-[13px] leading-relaxed outline-none"
+        className="border-input bg-background focus-visible:border-ring min-h-48 w-full resize-y rounded-lg border px-3 py-2.5 font-mono text-ui leading-relaxed outline-none"
       />
       <div className="flex items-center gap-2">
-        <span className="text-muted-foreground/80 me-auto text-[11px]">⌘↵ saves · Esc cancels</span>
+        <span className="text-muted-foreground/80 me-auto text-ui-xs">⌘↵ saves · Esc cancels</span>
         <button type="button" className={cn(BUTTON.ghost, BUTTON.small)} onClick={onCancel}>
           Cancel
         </button>
@@ -990,7 +990,7 @@ function Importance({ value, onSave }: { value: number; onSave: (value: number) 
         <span
           aria-live="polite"
           aria-label={`Importance ${draft} of 10`}
-          className="h-7 w-[34px] border-x border-border text-center text-[13px] leading-7 font-semibold tabular-nums"
+          className="h-7 w-[34px] border-x border-border text-center text-ui leading-7 font-semibold tabular-nums"
         >
           {draft}
         </span>
@@ -1035,7 +1035,7 @@ function Tags({ value, onSave }: { value: string[]; onSave: (tags: string[]) => 
       {tags.map((t) => (
         <span
           key={t}
-          className="border-border bg-muted/60 text-foreground/80 flex h-6 items-center gap-0.5 rounded-full border ps-[9px] pe-1 text-[11.5px]"
+          className="border-border bg-muted/60 text-foreground/80 flex h-6 items-center gap-0.5 rounded-full border ps-[9px] pe-1 text-ui-sm"
         >
           {t}
           <button
@@ -1067,13 +1067,13 @@ function Tags({ value, onSave }: { value: string[]; onSave: (tags: string[]) => 
             }
           }}
           placeholder="tag"
-          className="border-ring bg-background text-foreground placeholder:text-muted-foreground/80 h-6 w-[120px] rounded-full border px-[9px] text-[11.5px] outline-none"
+          className="border-ring bg-background text-foreground placeholder:text-muted-foreground/80 h-6 w-[120px] rounded-full border px-[9px] text-ui-sm outline-none"
         />
       ) : (
         <button
           type="button"
           onClick={() => setAdding(true)}
-          className="text-muted-foreground hover:text-foreground h-6 rounded-full border border-dashed border-[color-mix(in_oklab,var(--foreground)_18%,transparent)] px-[9px] text-[11.5px] transition-colors"
+          className="text-muted-foreground hover:text-foreground h-6 rounded-full border border-dashed border-[color-mix(in_oklab,var(--foreground)_18%,transparent)] px-[9px] text-ui-sm transition-colors"
         >
           + tag
         </button>
@@ -1090,7 +1090,7 @@ function Overlap({ value }: { value: number }) {
       <span className="bg-muted flex h-1 w-14 shrink-0 overflow-hidden rounded-full" aria-hidden>
         <span className="bg-muted-foreground/80 block h-1 rounded-full" style={{ width: `${pct}%` }} />
       </span>
-      <span className="text-muted-foreground/80 w-[34px] shrink-0 text-right text-[11.5px] tabular-nums">{pct}%</span>
+      <span className="text-muted-foreground/80 w-[34px] shrink-0 text-right text-ui-sm tabular-nums">{pct}%</span>
     </>
   );
 }
@@ -1132,12 +1132,12 @@ function Copies({
       <div className="flex items-center gap-2.5">
         <Label count={copies.length}>Says nearly the same as</Label>
         <span className="flex-1" />
-        <button type="button" className={cn(BUTTON.secondary, "h-7 rounded-[7px] px-[11px] text-[12.5px]")} onClick={() => void onMerge(m, copies)}>
+        <button type="button" className={cn(BUTTON.secondary, "h-7 rounded-[7px] px-[11px] text-ui")} onClick={() => void onMerge(m, copies)}>
           <GitMerge className="size-[13px]" />
           Merge all {copies.length + 1} into this one
         </button>
       </div>
-      <span className="text-muted-foreground text-[12.5px] leading-[1.45]">{verdict}</span>
+      <span className="text-muted-foreground text-ui leading-[1.45]">{verdict}</span>
       <div className="-mx-2.5 flex flex-col gap-px">
         {rows.map(({ copy, overlap, diff }) => (
           <button
@@ -1145,9 +1145,9 @@ function Copies({
             type="button"
             onClick={() => onOpen(copy.id)}
             title={plain(copy.content)}
-            className="text-foreground/80 hover:bg-muted/50 flex h-8 items-center gap-3 rounded-lg px-2.5 text-left text-[12.5px] transition-colors"
+            className="text-foreground/80 hover:bg-muted/50 flex h-8 items-center gap-3 rounded-lg px-2.5 text-left text-ui transition-colors"
           >
-            <span className="text-muted-foreground w-[30px] shrink-0 font-mono text-[11.5px]">#{copy.id}</span>
+            <span className="text-muted-foreground w-[30px] shrink-0 font-mono text-ui-sm">#{copy.id}</span>
             <span className="text-muted-foreground/80 w-16 shrink-0 text-xs tabular-nums">
               {sameDay(copy.created_at, m.created_at) ? clock(copy.created_at) : dayMonth(copy.created_at)}
             </span>
@@ -1204,17 +1204,17 @@ function MergeDialog({
           <DialogTitle className="text-[15px] leading-snug font-semibold">
             {group.length} of these say nearly the same thing
           </DialogTitle>
-          <DialogDescription className="text-muted-foreground text-[13px] leading-relaxed">
+          <DialogDescription className="text-muted-foreground text-ui leading-relaxed">
             Keep one and he forgets the rest. Each line says what that copy says differently from the one you keep.
           </DialogDescription>
         </div>
 
         <div className="border-border bg-muted/40 mx-6 mb-3 rounded-[10px] border px-4 py-3">
           <div className="mb-1.5 flex items-center gap-2">
-            <span className="text-muted-foreground font-mono text-[11.5px]">#{keep.id}</span>
+            <span className="text-muted-foreground font-mono text-ui-sm">#{keep.id}</span>
             <Label>Keeping</Label>
           </div>
-          <p className="text-foreground m-0 line-clamp-4 text-[13px] leading-[1.5]">{plain(keep.content)}</p>
+          <p className="text-foreground m-0 line-clamp-4 text-ui leading-[1.5]">{plain(keep.content)}</p>
         </div>
 
         <fieldset className="m-0 min-h-0 flex-1 overflow-y-auto border-0 px-4 pb-2">
@@ -1225,7 +1225,7 @@ function MergeDialog({
               <label
                 key={m.id}
                 className={cn(
-                  "flex h-9 cursor-pointer items-center gap-3 rounded-lg px-2 text-[12.5px] transition-colors",
+                  "flex h-9 cursor-pointer items-center gap-3 rounded-lg px-2 text-ui transition-colors",
                   on ? "bg-muted text-foreground" : "text-foreground/80 hover:bg-muted/50",
                 )}
               >
@@ -1237,7 +1237,7 @@ function MergeDialog({
                   className="accent-kith size-3.5 shrink-0"
                   aria-label={`Keep #${m.id}`}
                 />
-                <span className="text-muted-foreground w-[30px] shrink-0 font-mono text-[11.5px]">#{m.id}</span>
+                <span className="text-muted-foreground w-[30px] shrink-0 font-mono text-ui-sm">#{m.id}</span>
                 <span className="text-muted-foreground/80 w-[104px] shrink-0 text-xs tabular-nums">
                   {dayMonth(m.created_at)}, {clock(m.created_at)}
                 </span>

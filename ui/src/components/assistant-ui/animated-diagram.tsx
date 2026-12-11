@@ -450,7 +450,7 @@ export function AnimatedDiagram({
             right there and correct — but not silence either, or the same broken script comes
             back in the next reply and the one after that. */}
         {error && !ready ? (
-          <p className="text-muted-foreground/60 absolute inset-x-0 bottom-0 flex items-center gap-1.5 truncate px-3 py-1.5 font-mono text-[11px]">
+          <p className="text-muted-foreground/60 absolute inset-x-0 bottom-0 flex items-center gap-1.5 truncate px-3 py-1.5 font-mono text-ui-xs">
             <AlertTriangle className="size-3 shrink-0" />
             {error}
           </p>
@@ -469,7 +469,7 @@ export function AnimatedDiagram({
                 only thing on screen that says the colour you are looking at is not the colour
                 in the source. */}
             {note ? (
-              <p className="text-muted-foreground/45 border-border/40 flex items-center gap-1.5 truncate border-t px-3 py-1 font-mono text-[10px]">
+              <p className="text-muted-foreground/45 border-border/40 flex items-center gap-1.5 truncate border-t px-3 py-1 font-mono text-ui-2xs">
                 <AlertTriangle className="size-2.5 shrink-0" />
                 {note}
               </p>
@@ -696,7 +696,7 @@ function Transport({
           : null}
       </div>
 
-      <span className="text-muted-foreground/60 shrink-0 font-mono text-[10px] tabular-nums">
+      <span className="text-muted-foreground/60 shrink-0 font-mono text-ui-2xs tabular-nums">
         <span ref={clock}>0.0s</span>
         <span className="text-muted-foreground/35"> / {(duration / 1000).toFixed(1)}s</span>
       </span>

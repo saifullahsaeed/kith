@@ -10,18 +10,18 @@
  * * the store is global, so with two chats open the surviving pane would have drawn the other
  *   conversation's board over its own.
  *
- * A board is keyed by a task and belongs to the window. These assert the property that follows
- * from that: what decides whether it draws is the store and nothing else.
+ * A board is keyed by its own name and belongs to the window. These assert the property that
+ * follows from that: what decides whether it draws is the store and nothing else — and since the
+ * designs now come with the request, nothing else is asked before it does.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardOverlay } from "@/components/design/board-overlay";
 import { useBoardOverlay } from "@/lib/design/board-overlay";
-import { fetchTaskDetail, fetchWorkspaceFile } from "@/lib/backend/brain";
+import { fetchWorkspaceFile } from "@/lib/backend/brain";
 import { render, screen, waitFor } from "@/test/render";
 
 vi.mock("@/lib/backend/brain", () => ({
-  fetchTaskDetail: vi.fn(),
   fetchWorkspaceFile: vi.fn(),
   saveWorkspaceFile: vi.fn(),
   fetchDesignSystem: vi.fn(),
@@ -30,15 +30,15 @@ vi.mock("@/lib/backend/brain", () => ({
   takeShowing: vi.fn(async () => {}),
 }));
 
-const task = vi.mocked(fetchTaskDetail);
 const file = vi.mocked(fetchWorkspaceFile);
 
 beforeEach(() => {
-  task.mockReset();
   file.mockReset();
   file.mockResolvedValue({ path: "", content: "" });
   useBoardOverlay.getState().hide();
 });
+
+const designs = [{ file: "screens/a.html", title: "A" }];
 
 describe("what decides whether the board is on screen", () => {
   it("draws nothing at all until one is opened", () => {
@@ -47,51 +47,46 @@ describe("what decides whether the board is on screen", () => {
   });
 
   it("draws as soon as the store says a board is open", async () => {
-    task.mockResolvedValue({
-      id: 174,
-      goal: "Engagements table",
-      project_id: 3,
-      deliverables: [{ id: 1, kind: "file", title: "A", content: "screens/a.html" }],
-    } as never);
-
     render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ taskId: 174, projectId: 3, title: "A" });
+    useBoardOverlay.getState().show({ board: "chat-c1", projectId: 3, title: "Engagements table", designs });
 
     expect(await screen.findByText("Engagements table")).toBeInTheDocument();
+    expect(screen.getByText(/1 design ·/)).toBeInTheDocument();
   });
 
   it("needs no conversation, no pane and no focus", async () => {
     // The regression this file exists for. Nothing here is a chat, and the board still draws.
-    task.mockResolvedValue({ id: 9, goal: "Loose board", project_id: null, deliverables: [] } as never);
-
     render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ taskId: 9, projectId: null });
+    useBoardOverlay.getState().show({ board: "task-9", projectId: null, designs: [] });
 
-    expect(await screen.findByText("Loose board")).toBeInTheDocument();
+    expect(await screen.findByText("Canvas")).toBeInTheDocument();
   });
 
   it("goes away when it is closed, and can be opened again", async () => {
-    task.mockResolvedValue({ id: 9, goal: "Loose board", project_id: null, deliverables: [] } as never);
     const { container } = render(<BoardOverlay />);
 
-    useBoardOverlay.getState().show({ taskId: 9, projectId: null });
+    useBoardOverlay.getState().show({ board: "task-9", projectId: null, title: "Loose board", designs: [] });
     await screen.findByText("Loose board");
 
     useBoardOverlay.getState().hide();
     await waitFor(() => expect(container.firstChild).toBeNull());
 
-    useBoardOverlay.getState().show({ taskId: 9, projectId: null });
+    useBoardOverlay.getState().show({ board: "task-9", projectId: null, title: "Loose board", designs: [] });
     expect(await screen.findByText("Loose board")).toBeInTheDocument();
   });
 
-  it("does not wait on the task when the project is already known", async () => {
-    // A deliverable carries its project now, so a board opened from the thread can anchor the
-    // file it writes before anything else answers — see migration v47.
-    task.mockReturnValue(new Promise(() => {}) as never);
-
+  it("reads an old task's arrangement from the file it always had", async () => {
+    // Rekeyed by name, `task-12` is still `boards/task-12.board.json`.
     render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ taskId: 5, projectId: 3, title: "Known" });
+    useBoardOverlay.getState().show({ board: "task-12", projectId: 3, designs });
 
-    expect(await screen.findByText("Known")).toBeInTheDocument();
+    await waitFor(() => expect(file).toHaveBeenCalledWith("boards/task-12.board.json", 3));
+  });
+
+  it("puts a conversation's board in its own file", async () => {
+    render(<BoardOverlay />);
+    useBoardOverlay.getState().show({ board: "chat-abc", projectId: 3, designs });
+
+    await waitFor(() => expect(file).toHaveBeenCalledWith("boards/chat-abc.board.json", 3));
   });
 });

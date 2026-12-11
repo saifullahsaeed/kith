@@ -4,7 +4,8 @@ import ReactMarkdown from "react-markdown";
 import { describe, expect, it } from "vitest";
 
 import { noteFor } from "./browser-pick";
-import { MARKDOWN_PLUGINS, MARKDOWN_REHYPE } from "./markdown-plugins";
+import rehypeKatex from "rehype-katex";
+import { MARKDOWN_PLUGINS } from "./markdown-plugins";
 
 /**
  * The crosshair's caption is page text sent as the person's own message.
@@ -16,7 +17,7 @@ import { MARKDOWN_PLUGINS, MARKDOWN_REHYPE } from "./markdown-plugins";
  */
 const rendered = (markdown: string): string =>
   renderToStaticMarkup(
-    createElement(ReactMarkdown, { remarkPlugins: MARKDOWN_PLUGINS, rehypePlugins: MARKDOWN_REHYPE }, markdown),
+    createElement(ReactMarkdown, { remarkPlugins: MARKDOWN_PLUGINS, rehypePlugins: [rehypeKatex] }, markdown),
   );
 
 describe("the caption a pick puts in the composer", () => {

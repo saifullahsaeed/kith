@@ -24,12 +24,15 @@ import { paneBeside, panes, tabKey } from "./tree";
  * **What is already taken, enumerated rather than assumed.** In this renderer: `Cmd+F`
  * (`session-bar.tsx`), `Cmd+S` (`persona-tab.tsx`), `Cmd+K` and `Cmd+R`
  * (`control-panel/index.tsx`). In the main process, `hardening.ts` installs an application menu
- * of standard roles, which owns `Cmd+W` (Close Window), `Cmd+0` and `Cmd+±` (page zoom),
+ * of standard roles, which owns `Shift+Cmd+W` (Close Window), `Cmd+0` and `Cmd+±` (page zoom),
  * `Cmd+R` (reload — so that one is already double-bound), `Ctrl+Cmd+F` (fullscreen) and
  * `Cmd+M` (minimize). Menu accelerators are dispatched in the main process and a renderer
  * `keydown` cannot cancel them, so none of those are available here whatever this file does.
- * That is why closing a *tab* is not `Cmd+W`: taking it needs a File-menu item and IPC, which
- * is a change to the desktop shell and belongs in its own piece of work.
+ *
+ * `Cmd+W` is the exception that proves it: the shell's File menu now has a Close Tab item on it
+ * (`desktop/src/window/close-tab.ts`), which asks this page through `window.kith.onCloseTab`.
+ * So `closeTab` below has no stroke in `commandFor` — the key never reaches a `keydown` here —
+ * and `useLayoutKeys` registers it with the shell instead.
  */
 
 export type Command =
@@ -39,7 +42,9 @@ export type Command =
   | { kind: "zoom" }
   | { kind: "unzoom" }
   | { kind: "pin" }
-  | { kind: "closePane" };
+  | { kind: "closePane" }
+  /* Cmd+W, from the shell's menu rather than a stroke — see the file comment. */
+  | { kind: "closeTab" };
 
 /** The part of a keyboard event this decision is about. */
 export type Stroke = {
@@ -163,6 +168,21 @@ export function run(command: Command, state: LayoutState): boolean {
       state.closePane(here.id);
       return true;
     }
+    case "closeTab": {
+      /* As VS Code: the tab in front, then the emptied pane, then — when this returns false —
+       * the window. A pinned tab closes too: the pin guards the X you pass over by accident and
+       * "close others", and a keystroke aimed at the tab in front is neither. */
+      const front = here?.tabs[here.active];
+      if (front) {
+        state.close(tabKey(front));
+        return true;
+      }
+      if (here && all.length > 1) {
+        state.closePane(here.id);
+        return true;
+      }
+      return false;
+    }
   }
 }
 
@@ -182,6 +202,12 @@ export function useLayoutKeys(): void {
       event.preventDefault();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Cmd+W comes from the shell's menu. `false` back means nothing was left to close, and the
+    // shell closes the window. Absent in a browser tab, where the browser owns the key.
+    const stopClosing = window.kith?.onCloseTab?.(() => run({ kind: "closeTab" }, useLayout.getState()));
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      stopClosing?.();
+    };
   }, []);
 }

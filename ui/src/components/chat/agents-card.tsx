@@ -67,17 +67,17 @@ export function AgentsCard({ conversationId }: { conversationId: string }) {
     >
       <span className="flex min-w-0 items-center gap-2">
         <Network className="size-3.5 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />
-        <span className="text-[13px] font-semibold">Agents</span>
+        <span className="text-ui font-semibold">Agents</span>
         <span className="flex-1" />
         {/* Said, not only implied by the hover: a card that is secretly a button is a card nobody
             clicks. */}
-        <span className="text-muted-foreground group-hover:text-foreground flex shrink-0 items-center gap-0.5 text-[11.5px] transition-colors">
+        <span className="text-muted-foreground group-hover:text-foreground flex shrink-0 items-center gap-0.5 text-ui-sm transition-colors">
           Open agent map
           <ArrowUpRight className="size-3" aria-hidden />
         </span>
       </span>
 
-      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] tabular-nums">
+      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-ui-sm tabular-nums">
         {figures
           .filter((one) => one.always || one.count)
           .map((one) => (
@@ -92,14 +92,14 @@ export function AgentsCard({ conversationId }: { conversationId: string }) {
           ))}
       </span>
 
-      <code className="text-muted-foreground/80 truncate font-mono text-[11px]" title="Tokens every agent in the tree has processed, and how long the tree has been at it">
+      <code className="text-muted-foreground/80 truncate font-mono text-ui-xs" title="Tokens every agent in the tree has processed, and how long the tree has been at it">
         {totals}
       </code>
 
       {sum.askingNames.length ? (
         /* On its own line because it is the one thing here that is waiting on somebody — its
            handler, not you, which is why it is teal and not amber. */
-        <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-teal-700 dark:text-teal-300">
+        <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-teal-700 dark:text-teal-300">
           <AgentDot look="asking" />
           <span className="truncate">{askingLine(sum.askingNames)}</span>
         </span>

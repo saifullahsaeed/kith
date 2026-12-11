@@ -64,7 +64,7 @@ function Branch({
       >
         {node.instance ? <Component className="size-3 shrink-0 self-center text-kith" /> : null}
         <span className={cn("truncate font-medium", node.instance?.missing && "text-destructive")}>{label}</span>
-        {hint ? <span className="truncate text-[10px] text-muted-foreground">{hint}</span> : null}
+        {hint ? <span className="truncate text-ui-2xs text-muted-foreground">{hint}</span> : null}
       </button>
       {node.children.length ? (
         <ul className="flex flex-col">

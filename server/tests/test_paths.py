@@ -152,7 +152,7 @@ class TestEditingThePersona:
 
         merged = load_persona()
         assert "How you read" in merged
-        assert "grep" in merged
+        assert "`search` text" in merged
 
     def test_the_persona_no_longer_promises_a_linux_container(self) -> None:
         """He had one for the life of the sandbox. Telling him he still does is how he ends

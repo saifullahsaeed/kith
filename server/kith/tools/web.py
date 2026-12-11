@@ -14,10 +14,12 @@ from kith.tools.registry import tool
 
 @tool(
     "web_search",
-    "Search the web. Returns results with titles, URLs, and a substantial excerpt "
-    "of each page — often enough to answer on its own, so read the excerpts before "
-    "reaching for browse_page. If it comes back with a 'note' instead of results, "
-    "search itself is broken, not the topic: don't conclude the web is empty.",
+    (
+        "Search the web. Returns results with titles, URLs, and a substantial excerpt of each "
+        "page — often enough to answer on its own, so read the excerpts before reaching for "
+        "browse_page. If it comes back with a 'note' instead of results, search itself is broken, "
+        "not the topic: don't conclude the web is empty."
+    ),
     {"query": STR, "limit": INT},
     required=("query",),
 )
@@ -46,16 +48,20 @@ _TOO_LITTLE_TO_BE_A_PAGE = 600
 
 @tool(
     "browse_page",
-    "Read a page from the internet as text. It downloads the page and, if that comes back "
-    "skeletal because the content arrives by JavaScript, renders it in a real browser instead — "
-    "so SPAs work without you knowing in advance which kind of site it is. The result says "
-    "which way it read the page.",
+    (
+        "Read a page from the internet as text. It downloads the page and, if that comes back "
+        "skeletal because the content arrives by JavaScript, renders it in a real browser instead "
+        "— so SPAs work without you knowing in advance which kind of site it is. The result says "
+        "which way it read the page."
+    ),
     {
         "url": {**STR, "description": "An http(s) URL."},
         "render": {
             "type": "boolean",
-            "description": "Force the browser (true) or forbid it (false). Default: only when "
-            "the download comes back with nothing to read.",
+            "description": (
+                "Force the browser (true) or forbid it (false). Default: only when the download "
+                "comes back with nothing to read."
+            ),
         },
     },
     required=("url",),

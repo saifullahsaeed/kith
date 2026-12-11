@@ -18,7 +18,6 @@ from kith.infra.db import repositories as repo
 from kith.kernel import session_context
 from kith.services import conversations
 from kith.tools import projects as project_tools
-from kith.tools import tasks as task_tools
 
 
 @pytest.fixture
@@ -34,41 +33,13 @@ class TestAdoptingAProject:
             made = project_tools.create_project(db, {"name": "Workout tracker"})
         assert repo.conversations.project_of(db, session_id) == made["id"]
 
-    def test_filing_a_task_under_a_project_claims_it(self, db, session_id):
-        project = repo.projects.add_project(db, "Circulars", "")
+    def test_changing_a_project_claims_it(self, db, session_id):
+        """The ordinary case a create-only rule would miss: carrying on with a project that was
+        set up yesterday, where the first thing he touches already exists. It was filing or picking
+        up a board task until the board went (2026-12-06); changing the project is what is left."""
+        project = repo.projects.add_project(db, "Set up yesterday", "")
         with session_context.working_in(session_id):
-            task_tools.add_task(
-                db,
-                {
-                    "goal": "read the archive",
-                    "description": "done when the archive text is saved to a file",
-                    "project_id": project["id"],
-                },
-            )
-        assert repo.conversations.project_of(db, session_id) == project["id"]
-
-    def test_laying_out_tasks_in_one_call_claims_the_project(self, db, session_id):
-        """`plan_work` files through `add_task`, so it claims the same way filing one does."""
-        project = repo.projects.add_project(db, "Circulars", "")
-        with session_context.working_in(session_id):
-            task_tools.plan_work(
-                db,
-                {
-                    "project_id": project["id"],
-                    "tasks": [
-                        {"goal": "write the scraper", "description": "done when scraper.py fetches the page"}
-                    ],
-                },
-            )
-        assert repo.conversations.project_of(db, session_id) == project["id"]
-
-    def test_picking_up_someone_elses_task_claims_its_project(self, db, session_id):
-        """The ordinary case a create-only rule would miss: carrying on with work that was
-        laid out yesterday, where the first thing he touches already exists."""
-        project = repo.projects.add_project(db, "Laid out yesterday", "")
-        task = repo.tasks.add_task(db, "the first step", project_id=project["id"])
-        with session_context.working_in(session_id):
-            task_tools.update_task(db, {"id": task["id"], "status": "working"})
+            project_tools.update_project(db, {"id": project["id"], "description": "the circulars watcher"})
         assert repo.conversations.project_of(db, session_id) == project["id"]
 
     def test_linking_a_folder_claims_the_project(self, db, session_id, tmp_path):

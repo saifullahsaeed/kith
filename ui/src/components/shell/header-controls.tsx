@@ -136,13 +136,13 @@ function Picker({
         title={title}
         onPointerDown={(event) => event.stopPropagation()}
         onClick={() => setOpen((was) => !was)}
-        className="text-muted-foreground hover:text-foreground hover:bg-accent/60 flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] transition-colors"
+        className="text-muted-foreground hover:text-foreground hover:bg-accent/60 flex items-center gap-1.5 rounded-md px-2 py-1 text-ui-xs transition-colors"
       >
         {icon}
         {noun ? <span className="text-muted-foreground/55 hidden lg:inline">{noun}</span> : null}
         <span className="font-mono">{label}</span>
         {badge ? (
-          <span className="bg-destructive/90 text-destructive-foreground rounded-full px-1.5 text-[10px] leading-4">
+          <span className="bg-destructive/90 text-destructive-foreground rounded-full px-1.5 text-ui-2xs leading-4">
             {badge}
           </span>
         ) : null}
@@ -169,7 +169,7 @@ function Picker({
               </span>
               <span className="min-w-0">
                 <span className="block text-sm">{option.label}</span>
-                <span className="text-muted-foreground/80 block text-[11px] leading-snug">
+                <span className="text-muted-foreground/80 block text-ui-xs leading-snug">
                   {option.hint}
                 </span>
               </span>

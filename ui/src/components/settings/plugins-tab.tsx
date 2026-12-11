@@ -65,7 +65,7 @@ export function PluginsTab() {
       <Install onInstalled={() => void refetch()} busy={!!busy} />
 
       {failure ? (
-        <p className="text-destructive flex items-start gap-1.5 text-[12px]">
+        <p className="text-destructive flex items-start gap-1.5 text-ui-sm">
           <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
           {failure}
         </p>
@@ -77,7 +77,7 @@ export function PluginsTab() {
           {/* The one figure that decides whether installing another is free. Same shape the
               Skills screen uses for its index, and the same reason: this rides in the cached
               prefix on every single request. */}
-          <p className="text-muted-foreground/70 text-[11px]">
+          <p className="text-muted-foreground/70 text-ui-xs">
             {data.plugins.length
               ? `~${spent.toLocaleString()} tokens on every request · ${share}% of the limit`
               : "nothing installed"}
@@ -85,7 +85,7 @@ export function PluginsTab() {
         </header>
 
         {data.plugins.length === 0 ? (
-          <p className="text-muted-foreground text-[12px]">
+          <p className="text-muted-foreground text-ui-sm">
             A plugin is one folder with a <code className="font-mono">kith.plugin.json</code> in
             it. There is a worked example in{" "}
             <code className="font-mono">examples/plugins/sketchpad</code>.
@@ -116,7 +116,7 @@ export function PluginsTab() {
               diagnostic path for "it does nothing" was to guess. */}
           <ul className="space-y-1.5">
             {data.problems.map((trouble) => (
-              <li key={`${trouble.kind}:${trouble.id}`} className="text-[12px]">
+              <li key={`${trouble.kind}:${trouble.id}`} className="text-ui-sm">
                 <code className="font-mono">{trouble.id}</code>
                 <span className="text-muted-foreground/60"> · {trouble.kind}</span>
                 <p className="text-muted-foreground">{trouble.error}</p>
@@ -177,7 +177,7 @@ function Install({ onInstalled, busy }: { onInstalled: () => void; busy: boolean
           value={path}
           onChange={(event) => setPath(event.target.value)}
           placeholder="/path/to/a/folder  ·  owner/repo  ·  owner/repo@v1.2.0"
-          className={`${inputClass} flex-1 font-mono text-[12px]`}
+          className={`${inputClass} flex-1 font-mono text-ui-sm`}
           onKeyDown={(event) => {
             if (event.key === "Enter" && path.trim()) void look();
           }}
@@ -188,7 +188,7 @@ function Install({ onInstalled, busy }: { onInstalled: () => void; busy: boolean
         </Button>
       </div>
 
-      <p className="text-muted-foreground/60 text-[11px]">
+      <p className="text-muted-foreground/60 text-ui-xs">
         A folder on this machine, or a GitHub repository — <code className="font-mono">owner/repo</code>,{" "}
         <code className="font-mono">owner/repo@v1.2.0</code>,{" "}
         <code className="font-mono">owner/repo/path/to/it</code>, or the URL from the address bar.
@@ -198,7 +198,7 @@ function Install({ onInstalled, busy }: { onInstalled: () => void; busy: boolean
         in Kith's environment.
       </p>
 
-      {failure ? <p className="text-destructive text-[12px]">{failure}</p> : null}
+      {failure ? <p className="text-destructive text-ui-sm">{failure}</p> : null}
 
       {review ? <Review review={review} busy={working || busy} onInstall={() => void install()} /> : null}
     </section>
@@ -230,12 +230,12 @@ function Review({
       <div className="flex items-baseline gap-2">
         <Puzzle className="text-muted-foreground/60 size-3.5 shrink-0 self-center" />
         <span className="text-sm font-medium">{plugin.name}</span>
-        <code className="text-muted-foreground/70 font-mono text-[11px]">
+        <code className="text-muted-foreground/70 font-mono text-ui-xs">
           {plugin.id} {plugin.version}
         </code>
       </div>
 
-      <dl className="space-y-1.5 text-[12px]">
+      <dl className="space-y-1.5 text-ui-sm">
         {/* **First, because it is the thing the rest of this panel is about.** Every other line
             here describes what a stranger's code will be allowed to do; this one says whose code
             it is. The commit id is the load-bearing part: a tag can be moved and a branch means
@@ -284,21 +284,21 @@ function Review({
       </dl>
 
       {server ? (
-        <p className="text-muted-foreground border-border/50 border-t pt-2.5 text-[12px]">
+        <p className="text-muted-foreground border-border/50 border-t pt-2.5 text-ui-sm">
           {plugin.name} will be able to see those files, and{" "}
           {server.reach.network ? "could send them anywhere" : "has no network access"}.
         </p>
       ) : null}
 
       {plugin.unsupportedFields.length ? (
-        <p className="text-muted-foreground/70 text-[11px]">
+        <p className="text-muted-foreground/70 text-ui-xs">
           Expects features this Kith does not have:{" "}
           <code className="font-mono">{plugin.unsupportedFields.join(", ")}</code>
         </p>
       ) : null}
 
       {review.faults.length ? (
-        <ul className="text-destructive space-y-1 text-[12px]">
+        <ul className="text-destructive space-y-1 text-ui-sm">
           {review.faults.map((fault) => (
             <li key={fault}>{fault}</li>
           ))}
@@ -347,18 +347,18 @@ function Row({
         <Puzzle className="text-muted-foreground/50 mt-0.5 size-3.5 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
-            <span className="text-[13px] font-medium">{plugin.name}</span>
-            <code className="text-muted-foreground/60 font-mono text-[10px]">
+            <span className="text-ui font-medium">{plugin.name}</span>
+            <code className="text-muted-foreground/60 font-mono text-ui-2xs">
               {plugin.version}
             </code>
             {!plugin.decided.enabled ? (
-              <span className="text-muted-foreground/60 text-[10px]">switched off</span>
+              <span className="text-muted-foreground/60 text-ui-2xs">switched off</span>
             ) : null}
           </div>
           {plugin.description ? (
-            <p className="text-muted-foreground text-[12px]">{plugin.description}</p>
+            <p className="text-muted-foreground text-ui-sm">{plugin.description}</p>
           ) : null}
-          <p className="text-muted-foreground/60 mt-0.5 text-[11px]">
+          <p className="text-muted-foreground/60 mt-0.5 text-ui-xs">
             ~{plugin.promptTokens.toLocaleString()} tokens per request
             {plugin.skills.length ? ` · ${plugin.skills.length} skill(s)` : ""}
             {plugin.server ? " · runs a program" : ""}
@@ -405,7 +405,7 @@ function Row({
             size="sm"
             disabled={!plugin.decided.enabled}
             onClick={() => open({ surface: "plugin", plugin: plugin.id, view: surface.view })}
-            className="gap-1.5 text-[11px]"
+            className="gap-1.5 text-ui-xs"
           >
             <PlugZap className="size-3" />
             Open {surface.title}
@@ -417,13 +417,13 @@ function Row({
           size="sm"
           disabled={busy}
           onClick={() => onToggle(!plugin.decided.enabled)}
-          className="text-[11px]"
+          className="text-ui-xs"
         >
           {plugin.decided.enabled ? "Switch off" : "Switch on"}
         </Button>
 
         {offersDigest ? (
-          <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-[11px] select-none">
+          <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-ui-xs select-none">
             <input
               type="checkbox"
               checked={plugin.decided.digest}
@@ -453,7 +453,7 @@ function Row({
             });
             if (sure) onRemove(true);
           }}
-          className="text-muted-foreground/60 hover:text-destructive gap-1.5 text-[11px]"
+          className="text-muted-foreground/60 hover:text-destructive gap-1.5 text-ui-xs"
         >
           <Trash2 className="size-3" />
           Remove and delete its data
@@ -464,13 +464,13 @@ function Row({
           he not know about my state" in one glance, where every other signal only says that
           something was written. */}
       {state?.digestOn ? (
-        <p className="text-muted-foreground/70 pl-6 font-mono text-[11px]">
+        <p className="text-muted-foreground/70 pl-6 font-mono text-ui-xs">
           {state.digestLine || "— nothing to tell him yet"}
         </p>
       ) : null}
 
       {plugin.problems.length ? (
-        <ul className="text-destructive space-y-1 pl-6 text-[12px]">
+        <ul className="text-destructive space-y-1 pl-6 text-ui-sm">
           {plugin.problems.map((problem) => (
             <li key={problem}>{problem}</li>
           ))}

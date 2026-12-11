@@ -55,7 +55,7 @@ export function FolderTree({
       <div className="border-border/80 flex h-10 shrink-0 items-center gap-2 border-b px-3.5">
         <Label>His folder</Label>
         <span className="flex-1" />
-        <span className="text-muted-foreground/80 truncate font-mono text-[11px]" title={root}>
+        <span className="text-muted-foreground/80 truncate font-mono text-ui-xs" title={root}>
           {homeShort(root)}
         </span>
       </div>
@@ -77,7 +77,7 @@ export function FolderTree({
           role="switch"
           aria-checked={showHidden}
           onClick={() => onShowHidden(!showHidden)}
-          className="text-muted-foreground/80 hover:text-foreground flex items-center gap-2 text-[11.5px] transition-colors"
+          className="text-muted-foreground/80 hover:text-foreground flex items-center gap-2 text-ui-sm transition-colors"
         >
           <span
             aria-hidden
@@ -117,7 +117,7 @@ function TreeLevel({ dir, depth, ...tree }: TreeProps & { dir: string; depth: nu
     sortEntries((data ?? []).filter((e) => e.type === "dir"), "name"),
     { showHidden: tree.showHidden, filter: "" },
   );
-  if (isPending && depth === 0) return <p className="text-muted-foreground/80 px-2 py-1 text-[12.5px]">Looking…</p>;
+  if (isPending && depth === 0) return <p className="text-muted-foreground/80 px-2 py-1 text-ui">Looking…</p>;
   return (
     <>
       {folders.map((folder) => (
@@ -143,7 +143,7 @@ function TreeNode({ path, name, depth, ...tree }: TreeProps & { path: string; na
       <div
         data-tree={path}
         className={cn(
-          "flex h-[25px] shrink-0 items-center gap-[5px] rounded-md pr-2 text-[12.5px] transition-colors",
+          "flex h-[25px] shrink-0 items-center gap-[5px] rounded-md pr-2 text-ui transition-colors",
           here ? "bg-muted/60 text-foreground font-medium" : open ? "text-foreground hover:bg-muted/40" : "text-foreground/80 hover:bg-muted/40",
         )}
         style={{ paddingLeft: 4 + depth * 16 }}

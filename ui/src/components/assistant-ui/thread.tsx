@@ -5,11 +5,14 @@ import { AttachmentUI, UserMessageAttachments } from "@/components/assistant-ui/
 import { PendingSteer } from "@/components/assistant-ui/pending-steer";
 import { ThreadFollowupSuggestions } from "@/components/assistant-ui/follow-up-suggestions";
 import { AskPrompt } from "@/components/assistant-ui/ask-prompt";
+import { TaskList } from "@/components/assistant-ui/working-on";
 import { RichComposerInput } from "@/components/assistant-ui/composer-input/rich-input";
+import { steerFromComposer } from "@/components/assistant-ui/composer-input/steer";
 import { UserMarkdownText } from "@/components/assistant-ui/user-markdown";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { useSlashCommands } from "@/components/assistant-ui/slash-commands";
 import { PermissionPrompt } from "@/components/assistant-ui/permission-prompt";
+import { TalkButton, TalkProvider, TalkStrip } from "@/components/assistant-ui/push-to-talk";
 import { TurnFooterStats, latestUsage } from "@/components/assistant-ui/turn-usage";
 import {
   FlatTurn,
@@ -30,16 +33,17 @@ import { useConfirm } from "@/components/ui/confirm";
 import { PresenceOrb } from "@/components/shell/presence";
 import { useCheckpoints } from "@/components/assistant-ui/checkpoints-context";
 import { restoreCheckpoint } from "@/lib/backend/checkpoints";
-import { steerTurn, stopTurn } from "@/lib/commands";
+import { stopTurn } from "@/lib/commands";
 import { useConversationId } from "@/lib/conversation";
-import { dropHeld, heldMessage, isHolding, subscribeHolding } from "@/lib/queued-send";
+import { dropHeld, heldFiles, heldMessage, isHolding, subscribeHolding } from "@/lib/queued-send";
 import { copyText } from "@/lib/files";
 import { when } from "@/lib/dates";
 import { STEER_PART } from "@/lib/backend/adapter";
 import type { ContextLedger } from "@/lib/backend/types";
 import { KIND_CODE, kindOf, kindsFromCode, planTurn } from "@/lib/turn-plan";
-import { expandCommand } from "@/lib/slash";
 import { senderLabel, sentBy } from "@/lib/agents";
+import { isHarnessLine } from "@/lib/harness-lines";
+import { WokenNotice } from "@/components/assistant-ui/woken-notice";
 import type { TurnSender } from "@/lib/backend";
 import { useOpenConversation } from "@/lib/open-conversation";
 import { cn } from "@/lib/utils";
@@ -69,7 +73,6 @@ import {
   CopyIcon,
   CornerDownRight,
   MessageCircleQuestion,
-  MicIcon,
   Network,
   PencilIcon,
   Power,
@@ -121,45 +124,44 @@ export type ThreadProps = {
    *  one — currently the question he is waiting on. */
   conversationId?: string | undefined;
   /**
-   * Drawn where the composer would be, for a conversation the person does not talk in — an
-   * agent's, which answers only to the conversation that started it.
+   * Drawn above the composer in an agent's conversation: whose agent it is, and that its handler
+   * hears what you write here.
    *
-   * Present, it takes away every way to send as well as the box: editing a message, retrying a
-   * turn, the follow-up chips, steering. The server refuses all of them with a 409 for an agent,
-   * and a control that is only ever refused is a control that should not be on screen.
+   * Present, it also takes away editing a message and retrying a turn. Both rewind the agent's
+   * history underneath its handler, which goes on believing the work it was told about.
    */
-  readOnly?: ReactNode;
+  agent?: ReactNode;
 };
 
 const EMPTY_COMPONENTS: ThreadComponents = {};
 
 const ThreadComponentsContext = createContext<ThreadComponents>(EMPTY_COMPONENTS);
 
-/** Whether this thread can be written to. Read by the action bars, which are deep inside each
- *  message and have no other way to learn that the pane above them is an agent's. */
-const ReadOnlyContext = createContext(false);
+/** Whether this thread is an agent's, so its history is not rewritten from here. Read by the
+ *  action bars, which are deep inside each message and have no other way to learn that. */
+const AgentContext = createContext(false);
 
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
 const isNewChatView = (s: AssistantState) =>
   s.thread.messages.length === 0 && (!s.thread.isLoading || s.threads.isLoading);
 
-export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, conversationId = "", readOnly }) => {
+export const Thread: FC<ThreadProps> = ({ components = EMPTY_COMPONENTS, conversationId = "", agent }) => {
   const isEmpty = useAuiState(isNewChatView);
 
   return (
     <ThreadComponentsContext.Provider value={components}>
-      <ReadOnlyContext.Provider value={Boolean(readOnly)}>
-        <ThreadRoot isEmpty={isEmpty} conversationId={conversationId} readOnly={readOnly} />
-      </ReadOnlyContext.Provider>
+      <AgentContext.Provider value={Boolean(agent)}>
+        <ThreadRoot isEmpty={isEmpty} conversationId={conversationId} agent={agent} />
+      </AgentContext.Provider>
     </ThreadComponentsContext.Provider>
   );
 };
 
-const ThreadRoot: FC<{ isEmpty: boolean; conversationId: string; readOnly?: ReactNode }> = ({
+const ThreadRoot: FC<{ isEmpty: boolean; conversationId: string; agent?: ReactNode }> = ({
   isEmpty,
   conversationId,
-  readOnly,
+  agent,
 }) => {
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
 
@@ -180,9 +182,8 @@ const ThreadRoot: FC<{ isEmpty: boolean; conversationId: string; readOnly?: Reac
       }}
     >
       {/* Global on purpose — it listens on `document`, not on anything inside this subtree, so
-          it only has to be mounted once regardless of where the selection happens. Not in a
-          read-only thread: "Reply" quotes into a composer that is not there. */}
-      {readOnly ? null : <SelectionQuoteToolbar />}
+          it only has to be mounted once regardless of where the selection happens. */}
+      <SelectionQuoteToolbar />
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         // Off by default the moment `turnAnchor` is "top" — which silently also killed "if
@@ -239,32 +240,24 @@ const ThreadRoot: FC<{ isEmpty: boolean; conversationId: string; readOnly?: Reac
             )}
           >
             <div className="mx-auto flex w-full max-w-(--composer-max-width) flex-col gap-2">
-              {readOnly ? (
-                <>
-                  {/* A permission is the one thing an agent can need from the person directly: its
-                      turn runs commands like any other, and the gate it hits waits for a yes from
-                      whoever is looking — which may well be someone looking here. */}
-                  <PermissionPrompt />
-                  <div className="relative">
-                    <ThreadScrollToBottom />
-                    {readOnly}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <ThreadFollowupSuggestions />
-                  <AskPrompt conversationId={conversationId} />
-                  {/* What you have said to the running turn that it has not read yet. Sits between
-                      the thread and the composer because that is where it is in time: after
-                      everything that has happened, before the next thing you type. */}
-                  <PendingSteer conversationId={conversationId} />
-                  <PermissionPrompt />
-                  <Composer conversationId={conversationId} />
-                  <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
-                    <ThreadSuggestions />
-                  </AuiIf>
-                </>
-              )}
+              {/* This conversation's task list, pinned — the agent's own, in an agent's pane.
+                  First in the band, so the prompts that want an answer stay next to the box
+                  you answer in. Nothing when there is no list. */}
+              <TaskList conversationId={conversationId} />
+              <ThreadFollowupSuggestions />
+              <AskPrompt conversationId={conversationId} />
+              {/* An agent's: whose it is, and that its handler hears what you write. Above the
+                  steers waiting for it, because it says who all of that goes to. */}
+              {agent}
+              {/* What you have said to the running turn that it has not read yet. Sits between
+                  the thread and the composer because that is where it is in time: after
+                  everything that has happened, before the next thing you type. */}
+              <PendingSteer conversationId={conversationId} />
+              <PermissionPrompt />
+              <Composer conversationId={conversationId} />
+              <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
+                <ThreadSuggestions />
+              </AuiIf>
             </div>
           </ThreadPrimitive.ViewportFooter>
         </div>
@@ -370,32 +363,43 @@ const MailMessage: FC<{ from: TurnSender }> = ({ from }) => (
     className="aui-system-message mx-auto w-full max-w-[40rem] py-1"
     data-from={from.kind}
   >
-    <div className="border-border bg-card/60 rounded-xl border px-3.5 py-2.5 text-[13px] leading-relaxed wrap-break-word">
+    <div className="border-border bg-card/60 rounded-xl border px-3.5 py-2.5 text-ui leading-relaxed wrap-break-word">
       <SenderLabel
         from={from}
-        className="mb-1.5 text-[11px] text-teal-700 dark:text-teal-400"
+        className="mb-1.5 text-ui-xs text-teal-700 dark:text-teal-400"
       />
-      <div className="text-foreground/90 [&_.aui-md]:text-[13px]">
+      <div className="text-foreground/90 [&_.aui-md]:text-ui">
         <MessagePrimitive.Parts components={{ Text: MarkdownText }} />
       </div>
     </div>
   </MessagePrimitive.Root>
 );
 
-const WokenMessage: FC = () => (
-  <MessagePrimitive.Root className="aui-system-message mx-auto w-full max-w-[34rem] py-1">
-    {/* `wrap-break-word` because a finished process's last output is quoted here verbatim, and a
-        pytest node id is one 120-character word: with nothing to break on, it made this box
-        wider than the thread and the whole conversation scrolled sideways. */}
-    <div className="border-border text-muted-foreground rounded-xl border border-dashed px-3.5 py-2.5 text-[12.5px] leading-relaxed wrap-break-word">
-      <span className="text-kith/80 mb-1 flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.12em] uppercase">
-        <BellRing className="size-3" aria-hidden />
-        Woken
-      </span>
-      <MessagePrimitive.Parts />
-    </div>
-  </MessagePrimitive.Root>
-);
+const WokenMessage: FC = () => {
+  // A string through the selector, so a streamed chunk elsewhere in the thread does not
+  // re-render it.
+  const text = useAuiState((s) =>
+    s.message.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+  );
+  return (
+    <MessagePrimitive.Root className="aui-system-message mx-auto w-full max-w-[34rem] py-1">
+      {isHarnessLine(text) ? (
+        <WokenNotice text={text} />
+      ) : (
+        /* Any other harness turn, said whole. `wrap-break-word` because a finished process's
+           last output is quoted verbatim, and a pytest node id is one 120-character word: with
+           nothing to break on, it made this box wider than the thread. */
+        <div className="border-border text-muted-foreground rounded-xl border border-dashed px-3.5 py-2.5 text-ui leading-relaxed wrap-break-word">
+          <span className="text-kith/80 mb-1 flex items-center gap-1.5 text-ui-2xs font-semibold tracking-[0.12em] uppercase">
+            <BellRing className="size-3" aria-hidden />
+            Woken
+          </span>
+          <MessagePrimitive.Parts />
+        </div>
+      )}
+    </MessagePrimitive.Root>
+  );
+};
 
 /**
  * Select some text in a message, and a "Reply" button appears next to it — click it and that
@@ -455,14 +459,19 @@ const ThreadScrollToBottom: FC = () => {
         tooltip="Scroll to bottom"
         variant="outline"
         className={cn(
-          "aui-thread-scroll-to-bottom dark:border-border dark:bg-card dark:hover:bg-accent bg-card",
-          "absolute -top-14 left-1/2 z-20 -translate-x-1/2 rounded-full p-2 shadow-md",
+          /* A raised control, not a disc of the page's own grey: `card` on the graphite ground with
+             the default hairline and `shadow-md` measured as nothing at all in dark — it read as a
+             rendering fault sitting on a line of text. Popover fill, a visible rim and a shadow
+             dark enough to exist on a dark page. */
+          "aui-thread-scroll-to-bottom border-foreground/15 bg-popover text-foreground hover:bg-accent",
+          "absolute -top-14 left-1/2 z-20 size-8 -translate-x-1/2 rounded-full p-0",
+          "shadow-[0_2px_10px_oklch(0_0_0/0.18)] dark:shadow-[0_4px_16px_oklch(0_0_0/0.5)]",
           "scale-100 opacity-100 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
           "hover:scale-110 active:scale-90",
           "disabled:pointer-events-none disabled:scale-50 disabled:opacity-0",
         )}
       >
-        <ArrowDownIcon className="size-3.5" />
+        <ArrowDownIcon className="size-4" />
       </TooltipIconButton>
     </ThreadPrimitive.ScrollToBottom>
   );
@@ -557,6 +566,7 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
           that would take a file, which is the smallest and least obvious target on screen —
           and keeping it alongside the window-wide handler in `DropZone` would mean a file let
           go on the composer landed twice. One listener, one path, the whole window. */}
+      <TalkProvider conversationId={conversationId}>
       <div
         data-slot="aui_composer-shell"
         onKeyDownCapture={onKeyDownCapture}
@@ -570,6 +580,7 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
         )}
       >
         <div className="flex flex-col gap-2 px-2.5 pt-2.5 empty:hidden">
+          <TalkStrip />
           <ComposerQuoteStrip />
           <ComposerAttachmentStrip />
         </div>
@@ -592,9 +603,10 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
           </div>
         <ComposerAction conversationId={conversationId} afterFold={reading} />
       </div>
+      </TalkProvider>
       {/* A command has no reply to appear in, so it says what it did here. Without this,
           `/fold` was indistinguishable from a keystroke that did nothing. */}
-      {note ? <p className="text-muted-foreground/80 px-1 text-[11px]">{note}</p> : null}
+      {note ? <p className="text-muted-foreground/80 px-1 text-ui-xs">{note}</p> : null}
     </ComposerPrimitive.Root>
   );
 };
@@ -613,17 +625,24 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
 const QueuedNotice: FC = () => {
   const holding = useSyncExternalStore(subscribeHolding, isHolding, () => false);
   const text = useSyncExternalStore(subscribeHolding, heldMessage, () => "");
+  const files = useSyncExternalStore(subscribeHolding, heldFiles, heldFiles);
   if (!holding) return null;
   return (
     <div className="border-border bg-card flex items-start gap-2.5 rounded-xl border px-3 py-2.5">
       <Clock3 className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
       <div className="min-w-0 flex-1">
-        <div className="text-muted-foreground text-[11px]">
+        <div className="text-muted-foreground text-ui-xs">
           Goes when this turn ends · sent with ⌘⏎
         </div>
         {/* The words themselves, not just the fact of them. A notice that says something is
             waiting without showing what is a notice you have to take on trust. */}
-        {text ? <p className="text-foreground mt-0.5 line-clamp-2 text-[13px]">{text}</p> : null}
+        {text ? <p className="text-foreground mt-0.5 line-clamp-2 text-ui">{text}</p> : null}
+        {/* And what goes with them — out of the box, so it has to be said here or nowhere. */}
+        {files.length ? (
+          <p className="text-muted-foreground mt-0.5 truncate text-ui-xs">
+            With {files.map((file) => file.name).join(", ")}
+          </p>
+        ) : null}
       </div>
       <button
         type="button"
@@ -650,7 +669,7 @@ const QueuedNotice: FC = () => {
 const ComposerHint: FC<{ running: boolean }> = ({ running }) => (
   // Long enough, beside the placeholder, to run into it in a narrow composer — where it steps
   // aside. The keys still work; Stop is on its button.
-  <div className="text-muted-foreground/60 pointer-events-none absolute end-4 top-4 flex items-center gap-1.5 text-[11px] select-none @max-[36rem]:hidden">
+  <div className="text-muted-foreground/60 pointer-events-none absolute end-4 top-4 flex items-center gap-1.5 text-ui-xs select-none @max-[36rem]:hidden">
     {running ? (
       <>
         <span>⏎ steers him</span>
@@ -664,6 +683,10 @@ const ComposerHint: FC<{ running: boolean }> = ({ running }) => (
         <span>⏎ send</span>
         <span aria-hidden>·</span>
         <span>⇧⏎ new line</span>
+        {/* The first to go as the box narrows: with the companion open it ran into the
+            placeholder, and the mic button's own tooltip says the same thing. */}
+        <span aria-hidden className="@max-[46rem]:hidden">·</span>
+        <span className="@max-[46rem]:hidden">hold right ⌥ to talk</span>
       </>
     )}
   </div>
@@ -775,11 +798,9 @@ const SteerButton: FC = () => {
       aria-label="Steer this turn"
       onClick={() => {
         // The pane this button is in, not the process's last-writer-wins guess — see `rich-input`.
-        if (!here || !text.trim()) return;
-        const said = text;
-        composer.setText("");
-        // Spelled out as a send would be — a steer never passes the adapter. See `lib/slash`.
-        void steerTurn(here, expandCommand(said));
+        // `canSend` counts attachments, so a picture alone gets here; the steer carries it.
+        if (!here || !canSend) return;
+        void steerFromComposer(composer, here, text);
       }}
     >
       <CornerDownRight className="size-3.5" aria-hidden />
@@ -805,38 +826,10 @@ const ComposerAction: FC<{
       <AccessChip />
       <ModelChip />
       <div className="min-w-2 flex-1" />
-      <AuiIf condition={(s) => s.thread.capabilities.dictation}>
-        <AuiIf condition={(s) => s.composer.dictation == null}>
-          <ComposerPrimitive.Dictate asChild>
-            <TooltipIconButton
-              tooltip="Voice input"
-              side="top"
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="aui-composer-dictate size-7 rounded-lg"
-              aria-label="Start voice input"
-            >
-              <MicIcon className="aui-composer-dictate-icon size-4" />
-            </TooltipIconButton>
-          </ComposerPrimitive.Dictate>
-        </AuiIf>
-        <AuiIf condition={(s) => s.composer.dictation != null}>
-          <ComposerPrimitive.StopDictation asChild>
-            <TooltipIconButton
-              tooltip="Stop dictation"
-              side="top"
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="aui-composer-stop-dictation text-destructive size-7 rounded-lg"
-              aria-label="Stop voice input"
-            >
-              <SquareIcon className="aui-composer-stop-dictation-icon size-3.5 animate-pulse fill-current" />
-            </TooltipIconButton>
-          </ComposerPrimitive.StopDictation>
-        </AuiIf>
-      </AuiIf>
+      {/* Push to talk. It replaces assistant-ui's Dictate/StopDictation pair, which was gated on a
+          dictation adapter nothing here provides, so it never rendered: the words come from a
+          speech model on OpenRouter, through the server — see `push-to-talk.tsx`. */}
+      <TalkButton />
       <ContextRing afterFold={afterFold} />
       {/* One button, and what it does depends on whether you have typed anything.
        *
@@ -891,7 +884,7 @@ const ComposerAction: FC<{
 const MessageError: FC = () => {
   return (
     <MessagePrimitive.Error>
-      <ErrorPrimitive.Root className="aui-message-error-root border-destructive/40 bg-destructive/10 text-destructive rounded-xl border px-3.5 py-2.5 text-[13px]">
+      <ErrorPrimitive.Root className="aui-message-error-root border-destructive/40 bg-destructive/10 text-destructive rounded-xl border px-3.5 py-2.5 text-ui">
         <ErrorPrimitive.Message className="aui-message-error-message line-clamp-2" />
       </ErrorPrimitive.Root>
     </MessagePrimitive.Error>
@@ -963,7 +956,7 @@ const TurnFooter: FC = () => {
   return (
     <div
       data-slot="aui_assistant-message-footer"
-      className="text-muted-foreground/75 -mt-1 flex min-h-[26px] min-w-0 items-center gap-0.5 text-[11px]"
+      className="text-muted-foreground/75 -mt-1 flex min-h-[26px] min-w-0 items-center gap-0.5 text-ui-xs"
     >
       <BranchPicker />
       <AssistantActionBar />
@@ -979,7 +972,7 @@ const AssistantActionBar: FC = () => {
   const { checkpoints, reload, turnOffset } = useCheckpoints();
   const renderedIndex = useAuiState((s) => s.message.index);
   const confirm = useConfirm();
-  const readOnly = useContext(ReadOnlyContext);
+  const agent = useContext(AgentContext);
 
   // `s.message.index` counts the *rendered* messages, and the thread mounts only the tail of a
   // long conversation — so it is an absolute turn index only when nothing has been windowed
@@ -1031,7 +1024,7 @@ const AssistantActionBar: FC = () => {
         </TooltipIconButton>
       ) : null}
       {/* Retrying sends the turn again, which in an agent's conversation is the server's 409. */}
-      {readOnly ? null : (
+      {agent ? null : (
         <ActionBarPrimitive.Reload asChild>
           <TooltipIconButton tooltip="Retry this turn" className={footerButton}>
             <RefreshCwIcon />
@@ -1100,7 +1093,7 @@ const UserMessage: FC = () => {
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
         {/* The design's bubble: the raised surface, 16px corners with the one nearest you cut to
             4px, 14px type. It was a pale amber pill, which spent Kith's colour on your words. */}
-        <div className="aui-user-message-content peer bg-accent text-foreground max-w-[520px] rounded-[16px_16px_4px_16px] px-3.5 py-2.5 text-[14px] leading-[1.5] wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer bg-accent text-foreground max-w-[520px] rounded-[16px_16px_4px_16px] px-3.5 py-2.5 text-ui-lg leading-[1.5] wrap-break-word empty:hidden">
           {/* Rendered, not printed. The composer can make lists and tables now, and a bubble
               showing their source is a message that looks nothing like the one you composed. */}
           <MessagePrimitive.Parts components={{ Text: UserMarkdownText }} />
@@ -1137,18 +1130,19 @@ const SentMessage: FC<{ from: TurnSender }> = ({ from }) => (
   >
     <SenderLabel
       from={from}
-      className="text-muted-foreground col-start-2 justify-self-end text-[11px]"
+      className="text-muted-foreground col-start-2 justify-self-end text-ui-xs"
     />
-    <div className="border-border bg-card/60 text-foreground col-start-2 max-w-[600px] min-w-0 rounded-[16px_16px_4px_16px] border px-3.5 py-2.5 text-[14px] leading-[1.5] wrap-break-word empty:hidden">
+    <div className="border-border bg-card/60 text-foreground col-start-2 max-w-[600px] min-w-0 rounded-[16px_16px_4px_16px] border px-3.5 py-2.5 text-ui-lg leading-[1.5] wrap-break-word empty:hidden">
       <MessagePrimitive.Parts components={{ Text: UserMarkdownText }} />
     </div>
   </MessagePrimitive.Root>
 );
 
 const UserActionBar: FC = () => {
-  // Editing re-sends from here, and nothing may be sent into a conversation that is not yours.
-  const readOnly = useContext(ReadOnlyContext);
-  if (readOnly) return null;
+  // Editing re-sends from here, rewinding the history after it — not done to an agent's, whose
+  // handler goes on believing the work it was told about.
+  const agent = useContext(AgentContext);
+  if (agent) return null;
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
@@ -1172,7 +1166,7 @@ const EditComposer: FC = () => {
     >
       <ComposerPrimitive.Root className="aui-edit-composer-root border-input bg-card ms-auto flex w-full max-w-[85%] flex-col rounded-2xl border">
         <ComposerPrimitive.Input
-          className="aui-edit-composer-input text-foreground min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[14px] outline-none"
+          className="aui-edit-composer-input text-foreground min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-ui-lg outline-none"
           autoFocus
         />
         <div className="aui-edit-composer-footer mx-2.5 mb-2.5 flex items-center gap-1.5 self-end">
@@ -1197,7 +1191,7 @@ const BranchPicker: FC<BranchPickerPrimitive.Root.Props> = ({ className, ...rest
     <BranchPickerPrimitive.Root
       hideWhenSingleBranch
       className={cn(
-        "aui-branch-picker-root text-muted-foreground/75 -ms-2 me-1 inline-flex items-center text-[11px]",
+        "aui-branch-picker-root text-muted-foreground/75 -ms-2 me-1 inline-flex items-center text-ui-xs",
         className,
       )}
       {...rest}

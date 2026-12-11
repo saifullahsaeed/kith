@@ -46,7 +46,8 @@ class TestAStatusSnapshotIsRefused:
         refusal = remembering.refuse(db, content, "core")
 
         assert refusal is not None
-        assert "list_tasks" in refusal["next"], "a refusal has to name what to do instead"
+        assert "`tasks`" in refusal["next"], "a refusal has to name what to do instead"
+        assert "list_tasks" not in refusal["next"], "and not a tool that went with the board"
 
     def test_it_is_refused_before_anything_is_written(self, db: Path):
         """Cheaper to refuse than to undo: a snapshot goes stale on its own, and a `core` one is
@@ -129,7 +130,7 @@ class TestCoreCostsSomething:
         refusal = remembering.refuse(db, "One more durable fact worth carrying.", "core")
 
         assert refusal is not None
-        assert "set_memory_level" in refusal["next"]
+        assert "`memory` set_level" in refusal["next"]
 
     def test_recall_is_never_capped(self, db: Path):
         """The cap is about what rides in every prompt, not about how much he may know."""

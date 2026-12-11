@@ -9,7 +9,7 @@ from sqlalchemy import case, delete, func, or_, select, update
 
 from kith.infra import notify
 from kith.infra.db.engine import as_dict, changed, session
-from kith.infra.db.models import Conversation, Message, Task, TurnLog
+from kith.infra.db.models import Conversation, Message, TurnLog
 from kith.infra.db.support import created_before, notifies, utc_now_iso
 
 # How many turns the summary looks back over. Enough to see a trend, bounded so the
@@ -26,8 +26,8 @@ _TOP_TOOLS = 10
 def _project_from_link(db, link: str | None) -> int | None:
     """The project a message is about, read off its link, or None for a general one.
 
-    `/chat/<id>` and `/tasks/<id>` are the two links the channel ever carries that name a
-    project; `/messages` and a bare note carry none. Resolved through the same session so this
+    `/chat/<id>` is the one link the channel carries that names a project (`/tasks/<id>` was
+    the other, until the board went); `/messages` and a bare note carry none. Resolved through the same session so this
     adds no round trip, and defensively — a link whose target has since been deleted resolves to
     None (global) rather than raising, because a channel write must never fail on a dangling
     reference.
@@ -38,11 +38,6 @@ def _project_from_link(db, link: str | None) -> int | None:
         if link.startswith("/chat/"):
             row = db.get(Conversation, link[len("/chat/") :])
             return int(row.project_id) if row is not None and row.project_id else None
-        if link.startswith("/tasks/"):
-            tid = link[len("/tasks/") :]
-            if tid.isdigit():
-                row = db.get(Task, int(tid))
-                return int(row.project_id) if row is not None and row.project_id else None
     except Exception:
         return None
     return None

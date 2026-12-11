@@ -17,7 +17,7 @@ from kith.infra.db import repositories as repo
 from kith.infra.db.vectors import cosine
 from kith.infra.workspace import paths
 from kith.kernel import clock, session_context
-from kith.services import embeddings
+from kith.services import embeddings, remembering
 from kith.services.local_time import clock_line
 
 #: How close by meaning a recall memory has to be to what is being discussed before it rides
@@ -31,6 +31,11 @@ from kith.services.local_time import clock_line
 #: numbers are not comparable and must not be reconciled. Not a knob: `recall` reaches anything
 #: below it in one call.
 EMBED_RELEVANT = 0.55
+
+#: How short a memory can be and still be called a copy of another by its words alone. The same
+#: floor `remembering._existing_twin` uses, for the same reason: below it, two different facts can
+#: normalise to the same few words.
+_LITERAL_FLOOR = 40
 
 
 def context_block(
@@ -54,7 +59,8 @@ def context_block(
     tool description promises it is "retrieved when you reach for it". A conversation about
     nothing opened carrying a missile simulator's physics notes.
 
-    Now core arrives unconditionally — that is what the level means — and a recall memory has to
+    Now core arrives whatever the subject — that is what the level means, once :func:`_pinned` has
+    taken out another project's pins and the extra copies of one fact — and a recall memory has to
     have something to do with what is being discussed. `recall` still reaches every one of them,
     which is the whole point of the split: what arrives free is small and on-topic, and the rest
     is one call away rather than a tax on every round.
@@ -68,8 +74,15 @@ def context_block(
     kept as the fallback — buys relevance that does not flicker with phrasing. "login" now reaches
     a memory about "authentication"; it did not when the test was word overlap. See
     :func:`_relevant_recall`.
+
+    **Core is chosen, not just fetched**, by :func:`_pinned`: a global pin that names another
+    project stays with that project, and a fact saved many times rides once. Both were measured
+    on 2026-12-04 — see that function.
     """
-    core = repo.memories.memories_by_level(path, "core", core_limit, project_id)
+    # A pool, then the choice, then the cap — in that order. Capping first is what let copies of
+    # one checkpoint take every slot ahead of the pins worth having.
+    pool = repo.memories.core_with_vectors(path, max(core_limit * 4, 120), project_id)
+    core = _pinned(path, pool, project_id)[:core_limit]
     # Fetched by recency and then *scored* by subject, rather than fetched by subject. Recency is
     # the cheap SQL bound that keeps this from scoring the whole table on every turn; the scoring
     # below is what decides. Widened past `recent_limit` so the choice is made over a real
@@ -92,6 +105,69 @@ def context_block(
         lines.append("Related to what you're doing right now:")
         lines += [f"- {m['content']}" for m in earned]
     return "\n".join(lines)
+
+
+def _pinned(path: Path, pool: Sequence[tuple[dict, Sequence[float]]], project_id: int | None) -> list[dict]:
+    """The core memories that belong at the front of *this* conversation's mind, in pin order.
+
+    ``pool`` is the scoped core set with vectors, most important first and then newest. Measured
+    in the engine-simulator conversation on 2026-12-04: twenty-five global core rows, twenty-three
+    of them the same Sadeef AI checkpoint from 2026-08-10 re-saved in different words, ahead of
+    the two pins worth having — and the block opened on two of those copies in a chat about an
+    engine. Two rules, and neither touches a row:
+
+    1. **A global pin that names another project is that project's.** These rows are global only
+       because they predate content scoping; `remember` today files a note under the project it
+       names (:func:`remembering.scope_for`, rule 2). The same lexical, exact test is applied
+       here, so an old row reads the way a new one would be filed: kept when it names this
+       conversation's project or none, left for `recall` when it names only others — and, in a
+       chat that is in no project, left out whenever it names one, which is the line `_scope`
+       draws for filed memories. Not the embedding guess (rule 3): that costs a call per row per
+       turn and can flap, and this block must read the same on every turn nothing changed.
+    2. **One fact rides once.** A pin is a copy of one already kept when their stored vectors sit
+       at :data:`remembering._SAME` or closer — the bar `remember` refuses a second copy at — or,
+       where either has no vector, when their words match once dates and spacing are taken out.
+       The first in pin order survives, so it is the most important and then the newest.
+
+    A global fact is judged for its project once, by its first copy, and its other copies follow
+    it out. Not only tidier: the name test is a regex per project per row, and running it on all
+    twenty-three copies cost ~40 ms a turn on the live shelf for an answer the first one settles.
+    """
+    try:
+        projects = repo.projects.list_projects(path)
+    except Exception:
+        projects = []
+    kept: list[tuple[Sequence[float], str]] = []
+    elsewhere: list[tuple[Sequence[float], str]] = []
+    chosen: list[dict] = []
+    for memory, vector in pool:
+        content = str(memory.get("content") or "")
+        words = remembering._normalise(content)
+        if any(_same_fact(vector, words, *other) for other in kept):
+            continue
+        # Only a global row can be another project's by what it says; one filed under this
+        # project is this project's, however much it resembles a fact that went elsewhere.
+        if memory.get("project_id") is None:
+            if any(_same_fact(vector, words, *other) for other in elsewhere):
+                continue
+            if _names_only_elsewhere(content, projects, project_id):
+                elsewhere.append((vector, words))
+                continue
+        kept.append((vector, words))
+        chosen.append(memory)
+    return chosen
+
+
+def _names_only_elsewhere(content: str, projects: list[dict], project_id: int | None) -> bool:
+    """Whether a global memory names some project and not this conversation's one."""
+    pointed = remembering._projects_pointed_at(content, projects)
+    return bool(pointed) and project_id not in pointed
+
+
+def _same_fact(a: Sequence[float], a_words: str, b: Sequence[float], b_words: str) -> bool:
+    if a and b and cosine(a, b) >= remembering._SAME:
+        return True
+    return len(a_words) >= _LITERAL_FLOOR and a_words == b_words
 
 
 def _relevant_recall(candidates: Sequence[tuple[dict, object]], about: str) -> list[dict]:
@@ -129,65 +205,6 @@ def _relevant_recall(candidates: Sequence[tuple[dict, object]], about: str) -> l
             scored.append((score - bar, memory))
     scored.sort(key=lambda row: -row[0])
     return [memory for _, memory in scored]
-
-
-def projects_block(path: Path) -> str:
-    """His active projects and where each one's board stands.
-
-    **For a conversation that is not in a project**, where a menu is the right answer because
-    nothing has been chosen yet. A conversation that *is* in one gets `project_context.others`
-    instead: the same projects, named and no more. This block used to close with a nudge — "all
-    milestones met and no active tasks, consider marking this project done" — which appeared on
-    every turn of every conversation whatever it was about, an invitation to go and work on
-    something else repeated on every round. It is not coming back with milestones gone.
-    """
-    active = [p for p in repo.projects.project_overview(path) if p["status"] == "active"]
-    if not active:
-        return ""
-    lines = ["[Your projects — the bigger goals you're driving]"]
-    for p in active:
-        board = (
-            f"{p['tasks_done']} done, {p['tasks_working']} working, {p['tasks_approved']} approved, "
-            f"{p['tasks_planning']} planning"
-            if p["tasks_total"]
-            else "no tasks yet"
-        )
-        lines.append(f"- #{p['id']} {p['name']} — {board}")
-    return "\n".join(lines)
-
-
-def work_block(path: Path) -> str:
-    """What he's already working on — so a chat message lands in the context of his
-    ongoing tasks instead of out of nowhere. Highest priority first.
-
-    **For a conversation that is not in a project.** Once one is, `project_context` owns this
-    subject entirely and says far more about far less: three columns for one project instead of
-    one column across all of them. Two blocks describing the same board differently is worse
-    than either, so the caller picks one.
-
-    Every row now names its project, and that was the bug rather than a nicety. The line read
-    `- #31 [working] (high) Connect the client access flows to the lifecycle API` — nothing on
-    it says which codebase that is, so ten of them are ten invitations to open the wrong one.
-    Tasks belonging to no project say so out loud for the same reason: "unattached" is a fact
-    about a task, and one that quietly reads as "yours" is how work gets picked up in a folder
-    that has nothing to do with it.
-    """
-    tasks = repo.tasks.active_tasks(path)
-    if not tasks:
-        return ""
-    try:
-        named = {int(p["id"]): str(p.get("name") or "") for p in repo.projects.list_projects(path)}
-    except Exception:
-        named = {}
-    lines = ["[What you're already working on — most important first]"]
-    for t in tasks[:10]:
-        project_id = t.get("project_id")
-        whose = named.get(int(project_id)) if project_id else ""
-        where = f" — {whose}" if whose else " — not on any project"
-        lines.append(f"- #{t['id']} [{t['status']}] ({t.get('priority', 'normal')}) {t['goal']}{where}")
-    if len(tasks) > 10:
-        lines.append(f"- (+{len(tasks) - 10} more — `list_tasks`)")
-    return "\n".join(lines)
 
 
 def presence_block(path: Path) -> str:

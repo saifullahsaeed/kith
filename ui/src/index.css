@@ -1,101 +1,125 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "tw-shimmer";
-@import "katex/dist/katex.min.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/* "Presence" — a warm room where Kith lives. Amber is his colour; green means
-   he's working. Light is warm paper (for bright rooms); .dark is the warm night.
-   A head script sets the .dark class before paint, so there's no flash. */
+/* "Graphite" — a quiet, neutral workspace where Kith's amber is the one colour with
+   something to say: his presence, the focused tab, the thing waiting on you. Green means
+   he's working. Neutral greys with the faintest cool cast carry everything else, so state
+   colour reads as state and not as decoration. Light is near-white paper; .dark is graphite.
+   A head script sets the .dark class before paint, so there's no flash.
+
+   Layers, darkest to lightest in the dark theme: sidebar (chrome) → titlebar → background
+   (the page) → card → popover. Hover grounds are accent; quiet fills are muted. */
 :root {
-  --radius: 0.9rem;
+  /* One radius for the whole app, stepped from here: sm 4 · md 6 · lg 8 · xl 10 · 2xl 12. */
+  --radius: 0.5rem;
 
   /* Space reserved at the top-left of the window for the OS window controls.
      Zero in a browser tab — the desktop build overrides it below. */
   --window-controls-inset: 0px;
 
-  --background: oklch(0.983 0.006 84);
-  --foreground: oklch(0.26 0.014 60);
+  --background: oklch(0.995 0.001 270);
+  --foreground: oklch(0.225 0.006 270);
 
-  --card: oklch(0.997 0.004 84);
-  --card-foreground: oklch(0.26 0.014 60);
-  --popover: oklch(0.997 0.004 84);
-  --popover-foreground: oklch(0.26 0.014 60);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.225 0.006 270);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.225 0.006 270);
 
   --primary: oklch(0.64 0.14 62);
   --primary-foreground: oklch(0.99 0.01 85);
-  --secondary: oklch(0.95 0.007 84);
-  --secondary-foreground: oklch(0.26 0.014 60);
-  --muted: oklch(0.95 0.007 84);
-  --muted-foreground: oklch(0.5 0.014 60);
-  --accent: oklch(0.93 0.01 84);
-  --accent-foreground: oklch(0.26 0.014 60);
+  --secondary: oklch(0.962 0.002 270);
+  --secondary-foreground: oklch(0.225 0.006 270);
+  --muted: oklch(0.962 0.002 270);
+  --muted-foreground: oklch(0.5 0.01 270);
+  --accent: oklch(0.94 0.003 270);
+  --accent-foreground: oklch(0.225 0.006 270);
   --destructive: oklch(0.58 0.2 27);
 
-  --border: oklch(0.3 0.02 60 / 12%);
-  --input: oklch(0.3 0.02 60 / 15%);
+  --border: oklch(0.25 0.01 270 / 11%);
+  --input: oklch(0.25 0.01 270 / 16%);
   --ring: oklch(0.64 0.14 62 / 45%);
 
   /* Kith's signature accents */
   --kith: oklch(0.64 0.14 62);
-  --kith-soft: oklch(0.64 0.14 62 / 14%);
+  --kith-soft: oklch(0.64 0.14 62 / 12%);
   --roam: oklch(0.56 0.15 150);
-  --roam-soft: oklch(0.56 0.15 150 / 14%);
+  --roam-soft: oklch(0.56 0.15 150 / 12%);
 
-  --sidebar: oklch(0.965 0.006 84);
-  --sidebar-foreground: oklch(0.26 0.014 60);
+  --sidebar: oklch(0.975 0.002 270);
+  --sidebar-foreground: oklch(0.225 0.006 270);
   --sidebar-primary: oklch(0.64 0.14 62);
   --sidebar-primary-foreground: oklch(0.99 0.01 85);
-  --sidebar-accent: oklch(0.93 0.01 84);
-  --sidebar-accent-foreground: oklch(0.26 0.014 60);
-  --sidebar-border: oklch(0.3 0.02 60 / 12%);
+  --sidebar-accent: oklch(0.94 0.003 270);
+  --sidebar-accent-foreground: oklch(0.225 0.006 270);
+  --sidebar-border: oklch(0.25 0.01 270 / 11%);
   --sidebar-ring: oklch(0.64 0.14 62 / 45%);
 }
 
 .dark {
-  --background: oklch(0.166 0.007 66);
-  --foreground: oklch(0.923 0.012 78);
+  --background: oklch(0.185 0.003 270);
+  --foreground: oklch(0.93 0.003 270);
 
-  --card: oklch(0.205 0.008 67);
-  --card-foreground: oklch(0.923 0.012 78);
-  --popover: oklch(0.202 0.009 67);
-  --popover-foreground: oklch(0.923 0.012 78);
+  --card: oklch(0.212 0.003 270);
+  --card-foreground: oklch(0.93 0.003 270);
+  --popover: oklch(0.222 0.004 270);
+  --popover-foreground: oklch(0.93 0.003 270);
 
   --primary: oklch(0.812 0.128 76);
   --primary-foreground: oklch(0.22 0.03 72);
-  --secondary: oklch(0.262 0.009 67);
-  --secondary-foreground: oklch(0.923 0.012 78);
-  --muted: oklch(0.255 0.008 67);
-  --muted-foreground: oklch(0.69 0.014 74);
-  --accent: oklch(0.288 0.011 69);
-  --accent-foreground: oklch(0.95 0.01 78);
-  --destructive: oklch(0.63 0.19 25);
+  --secondary: oklch(0.25 0.003 270);
+  --secondary-foreground: oklch(0.93 0.003 270);
+  --muted: oklch(0.245 0.003 270);
+  --muted-foreground: oklch(0.68 0.006 270);
+  --accent: oklch(0.27 0.004 270);
+  --accent-foreground: oklch(0.96 0.002 270);
+  --destructive: oklch(0.65 0.19 25);
 
-  --border: oklch(0.93 0.02 82 / 9%);
-  --input: oklch(0.93 0.02 82 / 13%);
+  --border: oklch(1 0 0 / 8.5%);
+  --input: oklch(1 0 0 / 12%);
   --ring: oklch(0.812 0.128 76 / 55%);
 
   --kith: oklch(0.812 0.128 76);
-  --kith-soft: oklch(0.812 0.128 76 / 16%);
+  --kith-soft: oklch(0.812 0.128 76 / 14%);
   --roam: oklch(0.79 0.16 152);
-  --roam-soft: oklch(0.79 0.16 152 / 16%);
+  --roam-soft: oklch(0.79 0.16 152 / 14%);
 
-  --sidebar: oklch(0.19 0.008 67);
-  --sidebar-foreground: oklch(0.923 0.012 78);
+  --sidebar: oklch(0.162 0.003 270);
+  --sidebar-foreground: oklch(0.93 0.003 270);
   --sidebar-primary: oklch(0.812 0.128 76);
   --sidebar-primary-foreground: oklch(0.22 0.03 72);
-  --sidebar-accent: oklch(0.288 0.011 69);
-  --sidebar-accent-foreground: oklch(0.95 0.01 78);
-  --sidebar-border: oklch(0.93 0.02 82 / 9%);
+  --sidebar-accent: oklch(0.255 0.004 270);
+  --sidebar-accent-foreground: oklch(0.96 0.002 270);
+  --sidebar-border: oklch(1 0 0 / 8.5%);
   --sidebar-ring: oklch(0.812 0.128 76 / 55%);
 }
 
 @theme inline {
+  --radius-xs: 3px;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 2px);
+  --radius-2xl: calc(var(--radius) + 4px);
+  --radius-3xl: calc(var(--radius) + 8px);
+
+  /* The type scale for the app's own chrome — every label, row and control is one of these.
+     Prose (a reply, a document) keeps Tailwind's sm/base. No line-height of their own: each
+     inherits its row's, the way the arbitrary sizes they replace did. */
+  --text-ui-2xs: 10px;
+  --text-ui-xs: 11px;
+  --text-ui-sm: 12px;
+  --text-ui: 13px;
+  --text-ui-lg: 14px;
+
+  /* The heights the chrome is built from: a bar (title bar, session bar, column row), a
+     toolbar (inside a panel), a strip (tabs under a toolbar), and a row (a list item). */
+  --spacing-bar: 44px;
+  --spacing-toolbar: 40px;
+  --spacing-strip: 36px;
+  --spacing-row: 28px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -308,10 +332,9 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(60% 50% at 50% 0%, color-mix(in oklab, var(--wash, var(--kith)) 12%, transparent) 0%, transparent 70%),
-    radial-gradient(70% 60% at 100% 100%, color-mix(in oklab, var(--wash, var(--kith)) 8%, transparent) 0%, transparent 75%);
+    radial-gradient(60% 40% at 50% 0%, color-mix(in oklab, var(--wash, var(--kith)) 5%, transparent) 0%, transparent 70%);
   transition: background 1.2s ease;
-  animation: kith-drift 16s ease-in-out infinite;
+  /* Still. A moving gradient behind work reads as a screensaver, not a tool. */
 }
 
 /* A scrolling region whose content dissolves at the top edge instead of being cut through.

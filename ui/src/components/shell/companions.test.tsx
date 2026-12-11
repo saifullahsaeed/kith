@@ -154,3 +154,28 @@ describe("the Browser tab", () => {
     expect(screen.queryByRole("button", { name: "Close Browser" })).toBeNull();
   });
 });
+
+describe("the Files tab", () => {
+  /* It opened the control panel's page of his whole folder, leaving the chat for a screen about
+     every project at once. It is a column now, like Browser: a panel of its own, shown here. */
+  it("is a panel in the column, not a way off to another screen", () => {
+    render(
+      withCompanions(
+        { surface: "chat" },
+        <p>chat</p>,
+        [{ key: "files@c1", title: "Files", icon: FileText, body: <p>the project folder</p> }],
+        () => {},
+      ),
+    );
+    const files = screen.getByRole("tab", { name: "Files" });
+    expect(files).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("the project folder")).toBeInTheDocument();
+    // Not mistaken for a plugin's surface, which would add a second, closable tab.
+    expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
+      "Activity",
+      "Browser",
+      "Canvas",
+      "Files",
+    ]);
+  });
+});

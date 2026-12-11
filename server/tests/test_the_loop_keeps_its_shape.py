@@ -63,24 +63,26 @@ _DROPPED = "web_search"
 
 @pytest.fixture
 def host() -> ToolHost:
-    """A tool layer offering one landing tool and one work tool, and running neither."""
+    """A tool layer offering two tools, and running neither."""
     return ToolHost(
-        schemas=lambda only=None, mcp=None: [_schema(_KEPT), _schema(_DROPPED)],
+        schemas=lambda only=None, mcp=None: [
+            _schema(name) for name in (_KEPT, _DROPPED) if only is None or name in only
+        ],
         run=lambda name, arguments, allow=None: {"ok": True, "result": "done"},
     )
 
 
 class TestTheMeterDescribesTheRoundItIsIn:
-    def test_a_landing_round_is_costed_on_less_than_a_working_one(self, db: Path, monkeypatch, host):
-        """The same toolset, two phases, two readings — and the narrowed one must be smaller.
+    def test_a_narrowed_round_is_costed_on_what_it_sent(self, db: Path, monkeypatch, host):
+        """The same toolset, two scopes, two readings — and the narrowed one must be smaller.
 
-        Comparative rather than absolute on purpose. The landing round offers one of the two
-        schemas, so its tools figure is half the working round's (25 against 50, measured). A
-        bound picked by eye passed in both directions when the invariant was broken by hand;
-        this cannot.
+        Comparative rather than absolute on purpose: a bound picked by eye passed in both
+        directions when the invariant was broken by hand; this cannot. (It was written against the
+        landing round, which narrowed the tools; landing went with the round cap on 2026-12-04,
+        and `allow` is the narrowing left.)
         """
 
-        def once(rounds: int) -> tuple[list[str], int]:
+        def once(allow) -> tuple[list[str], int]:
             seen: list[list[str]] = []
 
             def fake_stream(convo, config, host_url, tools=None, tool_choice="auto", routing=None):
@@ -88,21 +90,19 @@ class TestTheMeterDescribesTheRoundItIsIn:
                 yield {"type": "turn", "content": "done", "tool_calls": [], "stats": None}
 
             monkeypatch.setattr(agent_loop, "_stream_once", fake_stream)
-            events = list(agent_loop._run_turn([], _config(), "", db, host, max_rounds=rounds))
+            events = list(agent_loop._run_turn([], _config(), "", db, host, allow=allow))
             reading = next(e["context"] for e in events if e["type"] == "context")
             line = next(one for one in reading["lines"] if one["key"] == "built_in_tools")
             return seen[0], line["tokens"]
 
-        # max_rounds=2 puts the reserve over both rounds, so landing is on from the first.
-        landing_tools, landing_cost = once(2)
-        working_tools, working_cost = once(40)
+        narrow_tools, narrow_cost = once({_KEPT})
+        working_tools, working_cost = once(None)
 
-        assert landing_tools == [_KEPT], "the landing filter should have dropped the work tool"
+        assert narrow_tools == [_KEPT], "the narrowed round sent only what it was allowed"
         assert working_tools == [_KEPT, _DROPPED], "a working round offers everything it has"
-        assert landing_cost < working_cost, (
-            f"the landing round was costed at {landing_cost} against the working round's "
-            f"{working_cost} — it is being measured on a toolset it did not send, which means "
-            "the reading is being taken before the narrowing rather than after"
+        assert narrow_cost < working_cost, (
+            f"the narrowed round was costed at {narrow_cost} against the working round's "
+            f"{working_cost} — it is being measured on a toolset it did not send"
         )
 
 

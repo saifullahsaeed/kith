@@ -1,4 +1,4 @@
-"""Projects: a name, a folder, and the tasks filed under it."""
+"""Projects: workspaces — a name, a folder, and the conversations held in it."""
 
 from __future__ import annotations
 
@@ -8,32 +8,24 @@ from kith.domain.enums import PROJECT_STATUSES
 from kith.infra import workspace as sandbox
 from kith.infra.db import repositories as repo
 from kith.services import project_binding
-from kith.services.tasks import _out_of_scope
-from kith.tools import paging
+from kith.tools import actions, paging
 from kith.tools.paging import PAGE_PARAMS
 from kith.tools.params import INT, STR
 from kith.tools.registry import tool
 
 
-@tool(
-    "create_project",
-    "Start a project — a bigger goal that groups several tasks. Use this when work is more "
-    "than a single task. If it involves code or files, give it a `directory`: that folder is "
-    "where the work lives and where the project keeps what it learns about itself, in "
-    "`.kith/memory.md`, which you are shown every time you work there. Then plan_work its first "
-    "few tasks — a project with no tasks has nothing to hand you when you come back to it.",
-    {
-        "name": STR,
-        "description": {**STR, "description": "What the project is and what 'done' means."},
-        "directory": {
-            **STR,
-            "description": "The folder the work lives in — relative to your own folder, or "
-            "an absolute path your person pointed you at. Leave it out for a project with no "
-            "files, like a piece of research.",
-        },
-    },
-    required=("name",),
-)
+def _out_of_scope(path: Path, project_id: int | None) -> dict | None:
+    """A refusal when this conversation may not write to that project, or None.
+
+    Naming both projects and what to do instead is the difference between pushing back and being
+    obstructive: "not allowed" leaves a model looking for another route to the same place.
+    """
+    reason = project_binding.foreign_project(path, project_id)
+    if not reason:
+        return None
+    return {"blocked": reason, "next": "Tell them, and work on this conversation's project instead."}
+
+
 def create_project(path: Path, args: dict):
     """Start a project, and give it a folder if it is the kind that has one.
 
@@ -127,41 +119,11 @@ def create_project(path: Path, args: dict):
     return {**made}
 
 
-@tool(
-    "list_projects",
-    "See your projects and how many of their tasks are planning, approved, working and done.",
-    {**PAGE_PARAMS},
-    required=(),
-)
 def list_projects(path: Path, args: dict):
-    """Projects with a count of their tasks in each column — the board, summarised."""
+    """Every project, paged."""
     return paging.page(repo.projects.project_overview(path), args, default=5)
 
 
-@tool(
-    "update_project",
-    "Update a project — change its name/description, 'paused' to set it aside, "
-    "'archived' to file it away. Marking one 'done' is not yours to do, even once "
-    "every task under it is finished — that is a judgement about the whole project, "
-    "and it stays your person's call. Tell them it looks finished and let them close it. "
-    "`directory` points the project at a folder on your person's machine — an existing "
-    "codebase they want you working in, or one you are about to fill. While the project is "
-    "active that folder is yours to work in freely, the same as your own, and its "
-    "`.kith/memory.md` is read to you every time. Use the exact path they gave you; pass an "
-    "empty string to unlink.",
-    {
-        "id": INT,
-        "status": {**STR, "enum": [s for s in PROJECT_STATUSES if s != "done"]},
-        "name": STR,
-        "description": STR,
-        "directory": {
-            **STR,
-            "description": "The folder this project's work lives in — absolute, or relative "
-            "to your own folder. An empty string unlinks it.",
-        },
-    },
-    required=("id",),
-)
 def update_project(path: Path, args: dict):
     """A project's folder is a field on the project, so setting it is an update.
 
@@ -286,3 +248,36 @@ def _link_folder(path: Path, args: dict):
             else "Created the folder and linked it."
         ),
     }
+
+
+_ACTIONS = {
+    "create": (create_project, ("name",)),
+    "list": (list_projects, ()),
+    "update": (update_project, ("id",)),
+}
+actions.MERGED.add("project")
+
+
+@tool(
+    "project",
+    "Projects are workspaces: a folder, its chats, and `.kith/memory.md`, which you are shown "
+    "whenever you work there. `create` one for work that spans conversations, giving it the "
+    "`directory` it lives in (leave that out for work with no files). `list` them. `update` "
+    "renames, re-describes, pauses or archives one, or links it to a folder (empty `directory` "
+    "unlinks). Marking one done is your person's call, not yours.",
+    {
+        "action": actions.action(_ACTIONS, "What to do."),
+        "id": {**INT, "description": "update: which project."},
+        "name": {**STR, "description": "create / update: its name."},
+        "description": {**STR, "description": "create / update: what it is and what done means."},
+        "directory": {
+            **STR,
+            "description": "create / update: its folder, absolute or relative to your own; empty unlinks.",
+        },
+        "status": {**STR, "enum": [s for s in PROJECT_STATUSES if s != "done"], "description": "update."},
+        **PAGE_PARAMS,
+    },
+    required=("action",),
+)
+def project(path: Path, args: dict):
+    return actions.dispatch("project", path, args, _ACTIONS)

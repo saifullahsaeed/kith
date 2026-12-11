@@ -11,6 +11,7 @@
  * (`unstable_useSlashCommandAdapter`), so this is a table rather than a widget.
  */
 
+import { wireFiles } from "@/lib/attachments";
 import type { ContextLedger } from "@/lib/backend/types";
 
 export interface CommandResult {
@@ -29,18 +30,29 @@ export interface CommandResult {
  * A `/skill` command already exists for every installed skill and writes "Read the X skill and
  * use it for this: ". For designing that is not enough, and the gap is the whole reason this
  * command exists: the skill tells him *how* to write a screen, and what a person asking for
- * design actually wants is several of them, each its own file, attached — because that is what
- * puts them on a board next to each other. Asked without that, he does the reasonable thing and
- * writes one screen, or writes prose about screens, and the board stays empty.
+ * design actually wants is several of them, each its own file, shown together — because that is
+ * what puts them on a board next to each other. Asked without that, he does the reasonable thing
+ * and writes one screen, or writes prose about screens, and the board stays empty.
+ *
+ * It used to ask for each file "attached to a task as a file deliverable"; tasks went with the
+ * project board, and `show_canvas` now takes the files themselves. `LEGACY_DESIGN_PROMPTS` keeps
+ * the old wording so a message sent with it still reads as `/design`.
  *
  * Written into the composer rather than sent, like `/skill`: "design this" is the start of a
  * request and sending it alone would make him guess the subject.
  */
 export const DESIGN_PROMPT =
   "Read the designing-a-screen skill first. Give me a few options rather than one — each its " +
-  "own HTML file under screens/, checked with the skill's check script, and each attached to a " +
-  "task as a file deliverable so they land on the canvas together — then show_canvas. Here is " +
-  "what I want: ";
+  "own HTML file under screens/, checked with the skill's check script — then show_canvas with " +
+  "all of them, so they land on the canvas together. Here is what I want: ";
+
+/** What `/design` wrote before, for transcripts that hold it. */
+export const LEGACY_DESIGN_PROMPTS: readonly string[] = [
+  "Read the designing-a-screen skill first. Give me a few options rather than one — each its " +
+    "own HTML file under screens/, checked with the skill's check script, and each attached to a " +
+    "task as a file deliverable so they land on the canvas together — then show_canvas. Here is " +
+    "what I want: ",
+];
 
 export async function foldNow(conversationId: string): Promise<CommandResult> {
   if (!conversationId) return { note: "Nothing to fold — this conversation has not started." };
@@ -80,13 +92,19 @@ export async function stopTurn(conversationId: string): Promise<CommandResult> {
  * The alternative until now was Stop, which throws away everything the turn had worked out and
  * starts the next one from a cold prompt. That is a fire alarm; this is a steering wheel.
  */
-export async function steerTurn(conversationId: string, message: string): Promise<boolean> {
-  if (!conversationId || !message.trim()) return false;
+export async function steerTurn(
+  conversationId: string,
+  message: string,
+  /** What was attached in the composer. A picture alone is something to say. */
+  files: readonly File[] = [],
+): Promise<boolean> {
+  if (!conversationId || (!message.trim() && files.length === 0)) return false;
   try {
+    const attachments = files.length ? await wireFiles(files) : [];
     const response = await fetch(`/api/chat/${conversationId}/steer`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, ...(attachments.length ? { attachments } : {}) }),
     });
     if (!response.ok) return false;
     const body = (await response.json()) as { steering?: boolean };
@@ -120,12 +138,18 @@ export async function listSkills(): Promise<SkillSummary[]> {
  * nobody could see, and back a round later when the model happened to read them. In between there
  * was nothing on screen and no way to tell a steer that had landed from one that was never sent.
  */
-export async function fetchPendingSteers(conversationId: string): Promise<string[]> {
+export interface PendingSteer {
+  text: string;
+  /** Names of what came with it, so a steer that is only a picture is not an empty row. */
+  attached: string[];
+}
+
+export async function fetchPendingSteers(conversationId: string): Promise<PendingSteer[]> {
   if (!conversationId) return [];
   const response = await fetch(`/api/chat/${conversationId}/steer`);
   if (!response.ok) return [];
-  const body = (await response.json()) as { pending?: string[] };
-  return body.pending ?? [];
+  const body = (await response.json()) as { pending?: string[]; attached?: string[][] };
+  return (body.pending ?? []).map((text, at) => ({ text, attached: body.attached?.[at] ?? [] }));
 }
 
 /** Take back everything not yet delivered. Reaches nothing a round has already taken. */

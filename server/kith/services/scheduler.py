@@ -161,6 +161,39 @@ def _continue(conversation_id: str, notes: list[str], resume: Resume, because: s
     resume(conversation_id, trigger)
 
 
+def report_back(conversation_id: str, failed: str = "") -> dict | None:
+    """Put what a woken turn said where they will see it: the inbox, and a notification.
+
+    A woken turn runs because nobody asked — a reminder came due, a build finished — so as a
+    rule nobody is watching it, and its reply landed in the conversation and nowhere else. The
+    only way it reached the person was `reach_out`, a tool he had to remember to call, and in
+    four conversations out of hundreds he did; "remind me at nine" otherwise meant a reply
+    sitting in a chat nobody opened. The reply is the message now, sent by the harness — not
+    a second thing he has to think of. Removed with `reach_out` on 2026-12-06.
+
+    A turn that ended on an error says so, because a reminder that silently failed is the same
+    as one that never fired. `reachout` is the kind: the one the quietest setting still lets
+    through, which is right for a thing they asked to be told.
+    """
+    said = _closing_words(conversation_id)
+    if not said and failed:
+        said = f"I was woken to check on something, and the turn ended on an error: {failed}"
+    if not said:
+        return None
+    return repo.messages.add_message(AGENT_DB_PATH, said, link=f"/chat/{conversation_id}", kind="reachout")
+
+
+def _closing_words(conversation_id: str) -> str:
+    """What the last turn ended by saying — its final round, and only if it is still this turn's."""
+    for message in reversed(conversations.full_messages(conversation_id)):
+        role = message.get("role")
+        if role == "assistant" and not message.get("tool_calls"):
+            return str(message.get("content") or "").strip()
+        if role in ("user", "system"):
+            break
+    return ""
+
+
 def start(resume: Resume) -> None:
     """Begin asking. Called when the app boots, never at import.
 

@@ -30,7 +30,12 @@ class Showing:
     """One thing he asked you to look at."""
 
     kind: str
-    task_id: int
+    #: Which board: `chat-<conversation id>`, or `task-<id>` for one made before tasks went.
+    board: str
+    #: The designs on it, `{title, file}` each — carried here so opening it needs no lookup.
+    designs: tuple
+    #: The project the designs belong to, for resolving their assets and design system.
+    project_id: int | None
     #: A sentence he wants read next to it, when he has one.
     note: str
     at: str
@@ -40,7 +45,9 @@ class Showing:
     def as_dict(self) -> dict:
         return {
             "kind": self.kind,
-            "taskId": self.task_id,
+            "board": self.board,
+            "designs": [dict(one) for one in self.designs],
+            "projectId": self.project_id,
             "note": self.note,
             "at": self.at,
             "conversation": self.conversation,
@@ -51,12 +58,18 @@ _lock = Lock()
 _current: Showing | None = None
 
 
-def show(kind: str, task_id: int, note: str = "") -> Showing:
+def show(
+    kind: str, board: str, designs: list[dict], project_id: int | None = None, note: str = ""
+) -> Showing:
     """Put something in front of them, and say so."""
     global _current
     made = Showing(
         kind=kind,
-        task_id=int(task_id),
+        board=str(board),
+        designs=tuple(
+            {"title": str(d.get("title") or ""), "file": str(d.get("file") or "")} for d in designs
+        ),
+        project_id=project_id,
         note=note.strip()[:400],
         at=utc_now_iso(),
         conversation=session_context.current(),

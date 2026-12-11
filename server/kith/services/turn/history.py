@@ -167,7 +167,7 @@ def _compact_images(convo: list[dict[str, Any]]) -> bool:
         total += size
     current = starts[-1] // PICTURE_BLOCK_CHARS
     changed = False
-    for (i, size), start in zip(seen, starts):
+    for (i, size), start in zip(seen, starts, strict=True):
         parts = convo[i].get("content")
         if start // PICTURE_BLOCK_CHARS >= current or not isinstance(parts, list):
             continue

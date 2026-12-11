@@ -1,10 +1,11 @@
 """diagnostics, references, definition, rename — and doing without them.
 
 Two halves. The first runs with no language server at all, which is the state most machines
-are in and therefore the one that has to behave well: readable sentences, no exceptions, and
-— the part that costs real money if it is wrong — the four tool schemas left out of the
-prompt entirely rather than carried on every round to advertise a capability that will always
-answer "not installed".
+are in and therefore the one that has to behave well: readable sentences and no exceptions.
+The semantic tools used to be left out of the prompt when no server could serve the folder;
+since 2026-12-06 they live on tools that are always offered — `search` definitions, `check`
+code, and `edit_files` with `rename` — so the no-server answer is a sentence that names the one
+shell command that installs a server rather than a schema that came and went.
 
 The second runs against real pyright and asserts the thing that justifies the whole layer:
 that `references` and `rename` know the difference between a use of a name and the same
@@ -22,7 +23,6 @@ import pytest
 
 from kith.engine.code.lsp.manager import CANDIDATES, Manager, Unavailable
 from kith.tools import registry, tool_schemas
-from kith.tools.semantics import NEEDS_A_LANGUAGE_SERVER
 
 PYRIGHT = shutil.which("pyright-langserver") or str(Path(sys.executable).parent / "pyright-langserver")
 HAVE_PYRIGHT = Path(PYRIGHT).is_file()
@@ -168,33 +168,34 @@ class TestWithNoLanguageServer:
         monkeypatch.setattr(fresh_manager, "find_binary", lambda *_a, **_k: None)
         return fresh_manager
 
-    def test_the_schemas_are_left_out_of_the_prompt_entirely(self):
-        """A tool schema is carried on every round of every turn. Paying that to advertise
-        four tools that can only answer "not installed" is the exact waste the toolset lists
-        exist to prevent."""
-        with_server = {one["function"]["name"] for one in tool_schemas(language_server=True)}
-        without = {one["function"]["name"] for one in tool_schemas(language_server=False)}
+    @pytest.mark.parametrize("language_server", [True, False, None])
+    def test_search_is_offered_whatever_is_installed(self, language_server):
+        """The schema used to come and go with the language server, which changed the tools
+        block between turns. Now finding is a `search` action and renaming an `edit_files`
+        argument, both always there; whether a server can serve the folder only changes what a
+        call answers. Installing one is not a tool at all — the no-server answer names the
+        command."""
+        everything = {one["function"]["name"] for one in tool_schemas()}
+        offered = {
+            one["function"]["name"]: one["function"] for one in tool_schemas(language_server=language_server)
+        }
 
-        assert with_server >= NEEDS_A_LANGUAGE_SERVER
-        assert not (NEEDS_A_LANGUAGE_SERVER & without)
-        # And nothing else was dropped along with them.
-        assert with_server - without == set(NEEDS_A_LANGUAGE_SERVER)
-
-    def test_not_filtering_is_the_default(self):
-        """Every caller with no opinion must keep getting everything."""
-        names = {one["function"]["name"] for one in tool_schemas()}
-        assert names >= NEEDS_A_LANGUAGE_SERVER
+        assert set(offered) == everything, "nothing comes or goes with the language server"
+        assert "definitions" in offered["search"]["parameters"]["properties"]["action"]["enum"]
+        assert "rename" in offered["edit_files"]["parameters"]["properties"]
 
     def test_calling_one_anyway_explains_rather_than_raising(self, workspace_root, tmp_path):
-        """The model may still name a tool it saw earlier in the conversation. An exception
-        ends the round; a sentence lets it try grep instead."""
+        """A rename needs a server. With none, an exception would end the round; a sentence
+        lets it try grep, or install one, instead."""
         (workspace_root / "a.py").write_text("def f():\n    pass\n")
 
-        result = registry.require("rename_symbol").run(
-            tmp_path / "agent.db", {"path": "a.py", "symbol": "f", "new_name": "g"}
+        result = registry.require("edit_files").run(
+            tmp_path / "agent.db", {"rename": {"path": "a.py", "name": "f", "new_name": "g"}}
         )
-        assert "unavailable" in result, f"rename_symbol did not degrade gracefully: {result}"
-        assert "outline" in result["unavailable"] or "install" in result["unavailable"].lower()
+        assert "unavailable" in result, f"a rename did not degrade gracefully: {result}"
+        assert "install" in result["unavailable"].lower()
+        # There is no install tool any more, so the answer has to say what runs the command.
+        assert "`shell`" in result["unavailable"], result
 
     def test_the_two_that_merged_fall_back_instead_of_refusing(self, workspace_root, tmp_path):
         """`diagnostics` and `definition`/`references` were hidden entirely with no server, so
@@ -202,17 +203,19 @@ class TestWithNoLanguageServer:
         always answer, and say which engine did."""
         (workspace_root / "a.py").write_text("def f():\n    pass\n")
 
-        found = registry.require("find_symbol").run(tmp_path / "agent.db", {"name": "f", "path": "a.py"})
+        found = registry.require("search").run(
+            tmp_path / "agent.db", {"action": "definitions", "name": "f", "path": "a.py"}
+        )
         assert found["engine"] == "parser", found
         assert "unavailable" not in found
 
-        checked = registry.require("check_code").run(tmp_path / "agent.db", {"path": "a.py"})
+        checked = registry.require("check").run(tmp_path / "agent.db", {"action": "code", "path": "a.py"})
         assert "unavailable" not in str(checked)
 
     def test_the_file_is_not_touched_by_a_rename_that_cannot_happen(self, workspace_root, tmp_path):
         (workspace_root / "a.py").write_text("def f():\n    pass\n")
-        registry.require("rename_symbol").run(
-            tmp_path / "agent.db", {"path": "a.py", "symbol": "f", "new_name": "g"}
+        registry.require("edit_files").run(
+            tmp_path / "agent.db", {"rename": {"path": "a.py", "name": "f", "new_name": "g"}}
         )
         assert (workspace_root / "a.py").read_text() == "def f():\n    pass\n"
 
@@ -298,19 +301,21 @@ class TestAgainstRealPyright:
         return tmp_path
 
     def test_diagnostics_find_the_type_error(self, project, fresh_manager, tmp_path):
-        result = registry.require("check_code").run(tmp_path / "agent.db", {"path": "app.py"})
+        result = registry.require("check").run(tmp_path / "agent.db", {"action": "code", "path": "app.py"})
 
         assert result.get("errors", 0) >= 1, result
         assert any(one["line"] == 5 for one in result["problems"])
 
     def test_a_clean_file_says_so(self, project, fresh_manager, tmp_path):
-        result = registry.require("check_code").run(tmp_path / "agent.db", {"path": "helpers.py"})
+        result = registry.require("check").run(
+            tmp_path / "agent.db", {"action": "code", "path": "helpers.py"}
+        )
         assert result.get("errors") == 0, result
 
     def test_references_skip_the_comment_and_the_string(self, project, fresh_manager, tmp_path):
         """`greet` appears five times in app.py. Three are uses. grep cannot tell."""
-        result = registry.require("find_symbol").run(
-            tmp_path / "agent.db", {"path": "helpers.py", "name": "greet"}
+        result = registry.require("search").run(
+            tmp_path / "agent.db", {"action": "definitions", "path": "helpers.py", "name": "greet"}
         )
 
         assert result["engine"] == "language server", result
@@ -318,25 +323,26 @@ class TestAgainstRealPyright:
         assert lines == [1, 4, 5], f"expected the import and two calls, got {result}"
 
     def test_definition_crosses_a_file(self, project, fresh_manager, tmp_path):
-        result = registry.require("find_symbol").run(
-            tmp_path / "agent.db", {"path": "app.py", "name": "greet", "near_line": 4}
+        result = registry.require("search").run(
+            tmp_path / "agent.db",
+            {"action": "definitions", "path": "app.py", "name": "greet", "near_line": 4},
         )
         assert result["definitions"], result
         assert result["definitions"][0]["path"].endswith("helpers.py")
         assert result["definitions"][0]["line"] == 1
 
     def test_a_symbol_that_is_not_in_the_file_says_which_file_to_try(self, project, fresh_manager, tmp_path):
-        result = registry.require("find_symbol").run(
-            tmp_path / "agent.db", {"path": "helpers.py", "name": "nonexistent"}
+        result = registry.require("search").run(
+            tmp_path / "agent.db", {"action": "definitions", "path": "helpers.py", "name": "nonexistent"}
         )
         assert "unavailable" in result
         assert "grep" in result["unavailable"]
 
     def test_rename_changes_the_uses_and_leaves_the_prose_alone(self, project, fresh_manager, tmp_path):
         """The whole argument for this over a search and replace, in one assertion."""
-        result = registry.require("rename_symbol").run(
+        result = registry.require("edit_files").run(
             tmp_path / "agent.db",
-            {"path": "helpers.py", "symbol": "greet", "new_name": "welcome"},
+            {"rename": {"path": "helpers.py", "name": "greet", "new_name": "welcome"}},
         )
 
         assert result.get("renamed", 0) >= 3, result
@@ -349,8 +355,9 @@ class TestAgainstRealPyright:
 
     def test_renaming_to_the_same_name_does_nothing(self, project, fresh_manager, tmp_path):
         before = (project / "helpers.py").read_text()
-        result = registry.require("rename_symbol").run(
-            tmp_path / "agent.db", {"path": "helpers.py", "symbol": "greet", "new_name": "greet"}
+        result = registry.require("edit_files").run(
+            tmp_path / "agent.db",
+            {"rename": {"path": "helpers.py", "name": "greet", "new_name": "greet"}},
         )
         assert result["renamed"] == 0
         assert (project / "helpers.py").read_text() == before
@@ -358,18 +365,18 @@ class TestAgainstRealPyright:
     def test_the_server_is_reused_rather_than_restarted(self, project, fresh_manager, tmp_path):
         """Starting pyright costs seconds. Paying that per tool call would make the whole
         layer slower than the grep it replaces."""
-        registry.require("check_code").run(tmp_path / "agent.db", {"path": "app.py"})
+        registry.require("check").run(tmp_path / "agent.db", {"action": "code", "path": "app.py"})
         running = fresh_manager.running()
-        registry.require("check_code").run(tmp_path / "agent.db", {"path": "helpers.py"})
+        registry.require("check").run(tmp_path / "agent.db", {"action": "code", "path": "helpers.py"})
 
         assert len(fresh_manager.running()) == len(running) == 1
 
     def test_an_edit_is_seen_by_the_next_question(self, project, fresh_manager, tmp_path):
         """The server holds its own copy. A stale one produces confidently wrong lines."""
-        first = registry.require("check_code").run(tmp_path / "agent.db", {"path": "app.py"})
+        first = registry.require("check").run(tmp_path / "agent.db", {"action": "code", "path": "app.py"})
         assert first["errors"] >= 1
 
         (project / "app.py").write_text((project / "app.py").read_text().replace("greet(42)", "greet('42')"))
-        after = registry.require("check_code").run(tmp_path / "agent.db", {"path": "app.py"})
+        after = registry.require("check").run(tmp_path / "agent.db", {"action": "code", "path": "app.py"})
 
         assert after["errors"] == 0, f"it answered from a stale copy: {after}"

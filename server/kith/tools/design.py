@@ -16,8 +16,10 @@ whole mechanism — see the persona work on plural tools for the receipts.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from kith.services import design_system as systems
+from kith.tools import actions
 from kith.tools.params import BOOL, INT, LIST_STR, STR
 from kith.tools.registry import tool
 
@@ -51,20 +53,6 @@ def _project(path: Path, args: dict) -> int | None:
     return by_folder or project_binding.bound_project(path)
 
 
-@tool(
-    "read_design_system",
-    "The design system this project's screens are drawn in: its colours, type scale, spacing "
-    "scale, the inventory of components already built for it, and the conventions written down "
-    "for how screens here are put together. Read this before drawing a screen — composing from "
-    "the inventory is what makes the fourth screen look like the first one.",
-    {
-        "project": {
-            **INT,
-            "description": "Which project's system. Leave it out for the one this conversation "
-            "is working in.",
-        }
-    },
-)
 def read_design_system(path: Path, args: dict):
     system = systems.resolve(_project(path, args))
 
@@ -75,7 +63,7 @@ def read_design_system(path: Path, args: dict):
                 "There is no design system for this project yet, so screens fall back to Kith's "
                 "own nine colours and a 4/8/12/16/24/32/48/64 spacing scale. If you are about to "
                 "draw more than one screen for this product, write one first with "
-                "`update_design_system` — the palette, the type roles, and the conventions. That "
+                "`design` update — the palette, the type roles, and the conventions. That "
                 "is what stops screen four from being a different product from screen one."
             ),
             "space": list(systems.DEFAULT_SPACE),
@@ -102,14 +90,14 @@ def read_design_system(path: Path, args: dict):
     if not system.components:
         out["components_note"] = (
             "This system has no components yet. When a part shows up on a second screen — a "
-            "button, a card, a field, a table row — add it here with `update_design_system` "
+            "button, a card, a field, a table row — add it here with `design` update "
             'rather than drawing it again. Screens then write `<k-use name="…">` instead of '
             "a copy, so changing the part changes every screen."
         )
     elif any(not part.path for part in system.components.values()):
         out["components_note"] = (
             "Some parts are still inline snippets (they have `html` and no `path`). Those can only "
-            "be copied, and copies drift. Re-save each one with `update_design_system` and it "
+            "be copied, and copies drift. Re-save each one with `design` update and it "
             "becomes a file that screens reference with `<k-use>`."
         )
     if not system.conventions:
@@ -143,60 +131,6 @@ def _listed(part: systems.Component) -> dict:
     }
 
 
-@tool(
-    "update_design_system",
-    "Create or change this project's design system — add a colour, a type role, a component to "
-    "the inventory, or write down a convention. Merges by default, so adding one thing does not "
-    "drop the rest. Use it when a value or a part turns out to be the product's rather than one "
-    "screen's: a colour reached for three times, a card that appears on a second screen, a "
-    "correction he has now made twice.",
-    {
-        "name": {**STR, "description": "What the system is called. The product's name, usually."},
-        "colors": {
-            "type": "object",
-            "description": 'Token name to colour, e.g. {"ink": "#1a1a1a", "accent": "#2f6f4f"}. '
-            "Becomes var(--ds-ink) and var(--ds-accent) in a screen.",
-        },
-        "text": {
-            "type": "object",
-            "description": 'Type roles, e.g. {"hero": {"size": 44, "weight": 700}, '
-            '"body": {"size": 16}}. Becomes var(--ds-text-hero-size).',
-        },
-        "radius": {"type": "object", "description": 'Named radii, e.g. {"card": 12}.'},
-        "fonts": {
-            "type": "object",
-            "description": 'Font roles, e.g. {"display": "Fraunces, Georgia, serif"}.',
-        },
-        "space": {
-            "type": "array",
-            "items": {"type": "integer"},
-            "description": "The spacing scale the checker measures against. Ascending.",
-        },
-        "components": {
-            "type": "object",
-            "description": 'The inventory. Each entry is {"html": "<the markup>", "use": '
-            '"one line on when to reach for it"}, keyed by a name like "button.primary" or '
-            '"card.metric". Each is saved as its own file, components/<name>.html, and screens '
-            'use it with <k-use name="card.metric" label="Revenue" value="$12k"></k-use>. In the '
-            "markup, {{label}} is a hole the use fills from its attribute of that name, and "
-            "<k-slot></k-slot> is where content written inside the <k-use> goes. One root "
-            "element; a <style> block is allowed and travels with the part. Dialect HTML — flex, "
-            "tokens, data-k names. Pass null as a value to remove one.",
-        },
-        "conventions": {
-            **STR,
-            "description": "Markdown. How screens are built for this product — density, what the "
-            "brand does and does not do, decisions already made. Short: it is read every time a "
-            "screen is drawn. Replaces the file wholesale, so send the whole thing.",
-        },
-        "project": {**INT, "description": "Which project. Leave it out for the bound one."},
-        "replace": {
-            **BOOL,
-            "description": "Replace each section given instead of merging into it. Rarely what "
-            "you want — use it to delete in bulk.",
-        },
-    },
-)
 def update_design_system(path: Path, args: dict):
     try:
         system = systems.save(
@@ -230,29 +164,7 @@ def update_design_system(path: Path, args: dict):
     }
 
 
-@tool(
-    "find_icons",
-    "Icons for a screen, as finished inline SVG to paste where the icon goes. Ask for several "
-    'at once by what each is for — ["search", "calendar", "patients", "inbox", "more"] '
-    "— and each comes back as the best match plus a few alternatives by name. One consistent set "
-    "(Lucide: 24px grid, one stroke weight), coloured by the surrounding text, so an icon in a "
-    "button or a nav item takes the button's colour. Use these instead of Unicode symbols "
-    "(⌂ ▦ ☰ ✚) or hand-written path data, which render in whatever font the machine has and "
-    "never match each other.",
-    {
-        "names": {
-            **LIST_STR,
-            "description": "What each icon is for, in plain words or as an exact icon name: "
-            '"search", "user plus", "chevron-down", "bell".',
-        },
-        "size": {
-            **INT,
-            "description": "Pixels. 16 in dense rows and inline with small text, 20 in buttons "
-            "and nav (the default), 24 for a tab bar. Keep one size per context.",
-        },
-    },
-)
-def find_icons(path: Path, args: dict):
+def find_icons(path: Path, args: dict) -> dict[str, Any]:
     from kith.domain.tooling import many
     from kith.services import icons
 
@@ -287,3 +199,127 @@ def find_icons(path: Path, args: dict):
         "note": "Paste each svg where the icon goes; it takes `color` from its parent. For an "
         "alternative, ask again with its exact name.",
     }
+
+
+def show_canvas(path: Path, args: dict):
+    """Put the canvas in front of them.
+
+    It took a task id until 2026-12-06, and the designs were whatever HTML deliverables that task
+    carried — so showing a screen meant filing a task and attaching the file to it first. Now it
+    takes the files. One board per conversation (`chat-<id>`), so the arrangement a person drags
+    together stays with the conversation that made the designs; older boards stay `task-<id>`.
+
+    Returns what is actually on the board rather than an acknowledgement: a tool that answers
+    "ok" teaches him nothing, and the titles are what his next sentence needs to name.
+    """
+    from kith.infra.workspace import paths
+    from kith.kernel import session_context
+    from kith.services import project_binding, showing
+
+    given = args.get("files") or []
+    if isinstance(given, str):
+        given = [given]
+    designs, missing = [], []
+    for one in given:
+        full = Path(paths.resolve(str(one)))
+        if not full.is_file() or full.suffix.lower() not in (".html", ".htm"):
+            missing.append(str(one))
+            continue
+        designs.append({"title": full.stem.replace("-", " ").replace("_", " "), "file": str(full)})
+    if missing:
+        # Said plainly rather than opening a board with holes in it, which would look broken and
+        # be his fault in a way he could not see.
+        raise ValueError(f"not an HTML file that exists: {', '.join(missing)}")
+    if not designs:
+        raise ValueError("name at least one design file")
+
+    conversation = session_context.current()
+    board = f"chat-{conversation}" if conversation else "chat"
+    project_id = project_binding.bound_project(path)
+    showing.show("board", board, designs, project_id, str(args.get("note") or ""))
+    return {"shown": True, "board": board, "project_id": project_id, "designs": designs}
+
+
+_DS_ACTIONS = {
+    "read": (read_design_system, ()),
+    "update": (update_design_system, ()),
+    "icons": (find_icons, ("names",)),
+    "show": (show_canvas, ("files",)),
+}
+actions.MERGED.add("design")
+
+
+@tool(
+    "design",
+    (
+        "Designing screens. `show`: open the canvas on their screen with the HTML designs you "
+        "name — use it the moment you finish one, and whenever they ask to see something you "
+        "made. `icons`: finished inline SVG icons for a screen, several at once by what each is "
+        "for. `read` / `update`: the project's design system.\n\n`read`: this project's design system — colours, type, spacing, "
+        "radii, fonts, the inventory of components, and its conventions; read it before drawing "
+        "a screen, and compose from the inventory. `update`: when a value or part belongs to the "
+        "product rather than one screen — a colour used three times, a card on a second screen. "
+        "It merges; null removes an entry. `icons`: icons as finished inline SVG to paste where "
+        'the icon goes. Ask for several at once by what each is for — ["search", '
+        '"calendar", "inbox"] — and each comes back as the best match plus alternatives by '
+        "name. One consistent set (Lucide), coloured by the surrounding text. Use these instead "
+        "of Unicode symbols (⌂ ▦ ☰ ✚) or hand-written path data, which render in whatever font "
+        "the machine has and never match each other. `show`: open the canvas on their screen — "
+        "the HTML designs you name, side by side, where they can look, compare, and open one to "
+        "edit; their edits come back to you as a diff. Use it the moment you have finished a "
+        "design, and whenever they ask to see something you made: a paragraph describing four "
+        "screens is not showing them four screens."
+    ),
+    {
+        "action": actions.action(_DS_ACTIONS, "What to do."),
+        "project": {
+            **INT,
+            "description": "read / update: which project. Leave it out for this conversation's.",
+        },
+        "name": {**STR, "description": "update: the system's name, usually the product's."},
+        "colors": {
+            "type": "object",
+            "description": 'update: token -> colour, e.g. {"ink": "#1a1a1a"}; becomes var(--ds-ink).',
+        },
+        "text": {
+            "type": "object",
+            "description": 'update: type roles, e.g. {"body": {"size": 16, "weight": 400}}.',
+        },
+        "radius": {"type": "object", "description": 'update: named radii, e.g. {"card": 12}.'},
+        "fonts": {
+            "type": "object",
+            "description": 'update: font roles, e.g. {"display": "Fraunces, serif"}.',
+        },
+        "space": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "update: the spacing scale, ascending.",
+        },
+        "components": {
+            "type": "object",
+            "description": 'update: {"card.metric": {"html": "<markup>", "use": "when to reach for it"}}. '
+            "Screens use one as <k-use name=…>; the designing-a-screen skill has the dialect.",
+        },
+        "conventions": {**STR, "description": "update: markdown, short; replaces the file whole."},
+        "replace": {**BOOL, "description": "update: replace each section given instead of merging."},
+        "names": {
+            **LIST_STR,
+            "description": 'icons: what each is for, in plain words or as an exact icon name: "search", "user plus", "chevron-down".',
+        },
+        "size": {
+            **INT,
+            "description": "icons: pixels. 16 in dense rows, 20 in buttons and nav (the default), 24 for a tab bar.",
+        },
+        "files": {
+            **LIST_STR,
+            "description": "show: the design files (.html), relative to the project or absolute.",
+        },
+        "note": {
+            **STR,
+            "description": "show: one line to read beside them — what you want their eye on. Optional.",
+        },
+    },
+    required=("action",),
+)
+def design(path: Path, args: dict):
+    return actions.dispatch("design", path, args, _DS_ACTIONS)

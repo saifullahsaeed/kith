@@ -1,7 +1,7 @@
 """Projects: what there is, which one you are standing in, and pinning that by hand.
 
-Read-only, on purpose. The CLI talks *to* Kith; it does not edit his mind. Projects, tasks,
-memory and the journal are things he maintains by working, and a second writer would mean two
+Read-only, on purpose. The CLI talks *to* Kith; it does not edit his mind. Projects and
+memory are things he maintains by working, and a second writer would mean two
 accounts of the same state with no way to tell which one is the record. ``project use`` is the
 exception and it does not touch the server at all — it writes a line in this machine's own CLI
 state saying which project this directory means.
@@ -26,7 +26,7 @@ def add(subparsers) -> None:
     use.add_argument("name", help="project name or id")
     use.set_defaults(run=_use)
 
-    show = inner.add_parser("show", help="a project and its tasks")
+    show = inner.add_parser("show", help="a project: its status, folder and description")
     show.add_argument("name", nargs="?", default="", help="default: the one this directory belongs to")
     show.add_argument("--json", action="store_true")
     show.set_defaults(run=_show)
@@ -93,25 +93,12 @@ def _show(client: Client, args) -> int:
             FAILED,
             "pin it with: kith project use <name>",
         )
-    identifier = int(project.get("id") or 0)
-    tasks = (client.get(f"/projects/{identifier}/tasks") or {}).get("tasks") or []
     if args.json:
-        render.emit_json({**project, "tasks": tasks})
+        render.emit_json(project)
         return 0
     print(f"{project.get('name')}  ({project.get('status')})")
     if project.get("directory"):
         print(f"  {project.get('directory')}")
     if project.get("description"):
         print(f"  {' '.join(str(project.get('description')).split())}")
-    # The board, one column after another, in the order work moves through it. Dropped work is
-    # left off: it is on the board in the app for anyone who wants it, and here it is noise.
-    for status in ("working", "approved", "planning", "done"):
-        rows = [task for task in tasks if task.get("status") == status]
-        if not rows:
-            continue
-        print(f"\n  {status} ({len(rows)})")
-        for task in rows:
-            total = int(task.get("checklist_total") or 0)
-            steps = f"  {task.get('checklist_done') or 0}/{total}" if total else ""
-            print(f"    #{task.get('id')} {task.get('goal')}{steps}")
     return 0

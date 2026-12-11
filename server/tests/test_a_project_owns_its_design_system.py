@@ -219,7 +219,7 @@ class TestTheTools:
 
         answer = read_design_system(tmp_path / "agent.db", {})
         assert answer["system"] == "none"
-        assert "update_design_system" in answer["note"]
+        assert "`design` update" in answer["note"]
 
     def test_the_inventory_comes_back_as_a_list_he_can_compose_from(self, tmp_path, project):
         from kith.tools.design import read_design_system

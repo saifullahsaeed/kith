@@ -62,7 +62,7 @@ export function Preview({
   if (!entry) {
     return (
       <section aria-label="Preview" className="border-border flex min-h-0 min-w-0 items-center justify-center border-l">
-        <p className="text-muted-foreground/80 text-[13px]">Nothing selected.</p>
+        <p className="text-muted-foreground/80 text-ui">Nothing selected.</p>
       </section>
     );
   }
@@ -79,7 +79,7 @@ export function Preview({
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-[3px]">
           <span className="truncate text-[15px] font-semibold">{entry.name}</span>
-          <span className="text-muted-foreground/80 truncate font-mono text-[11.5px]" title={hostPath}>
+          <span className="text-muted-foreground/80 truncate font-mono text-ui-sm" title={hostPath}>
             {homeShort(hostPath)}
           </span>
         </div>
@@ -127,7 +127,7 @@ export function Preview({
       <div className="border-border/80 flex shrink-0 items-center gap-2 border-t px-5 pt-3 pb-4">
         <button type="button" onClick={onOpen} className={cn(BUTTON.primary, "gap-2")}>
           Open
-          <span aria-hidden className="font-mono text-[11px] font-medium opacity-60">
+          <span aria-hidden className="font-mono text-ui-xs font-medium opacity-60">
             ↵
           </span>
         </button>
@@ -165,7 +165,7 @@ function Meta({ label, children }: { label: string; children: ReactNode }) {
 function Quiet({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center px-8 text-center">
-      <p className="text-muted-foreground/80 text-[12.5px] leading-[1.5]">{children}</p>
+      <p className="text-muted-foreground/80 text-ui leading-[1.5]">{children}</p>
     </div>
   );
 }
@@ -210,7 +210,7 @@ function ImagePreview({ path, name }: { path: string; name: string }) {
   if (loading) return <Quiet>Loading it…</Quiet>;
   return (
     <>
-      <div className="border-border/80 text-muted-foreground/80 flex h-8 shrink-0 items-center border-b px-3 text-[11px]">
+      <div className="border-border/80 text-muted-foreground/80 flex h-8 shrink-0 items-center border-b px-3 text-ui-xs">
         <span>{classify(name).label}</span>
         <span className="flex-1" />
         {size ? <span className="tabular-nums">{`${size.w.toLocaleString()} × ${size.h.toLocaleString()}`}</span> : null}
@@ -301,14 +301,14 @@ function TextPreview({ path, name, label }: { path: string; name: string; label:
 
   return (
     <>
-      <div className="border-border/80 text-muted-foreground/80 flex h-8 shrink-0 items-center border-b px-3 text-[11px]">
+      <div className="border-border/80 text-muted-foreground/80 flex h-8 shrink-0 items-center border-b px-3 text-ui-xs">
         <span>{label}</span>
         <span className="flex-1" />
         <span className="tabular-nums">
           Lines {view[0]}–{view[1]} of {total.toLocaleString()}
         </span>
       </div>
-      <div ref={scroller} onScroll={measure} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-[11.5px] leading-[19px]">
+      <div ref={scroller} onScroll={measure} className="min-h-0 flex-1 overflow-auto py-2 font-mono text-ui-sm leading-[19px]">
         <div className="flex min-w-max">
           {/* Two columns rather than numbers woven into the markup — the highlighted HTML is one
               blob whose spans cross lines, as `Code` in files/code-block.tsx explains. Sticky, so
@@ -324,7 +324,7 @@ function TextPreview({ path, name, label }: { path: string; name: string; label:
           </pre>
         </div>
         {total > PREVIEW_LINES ? (
-          <p className="text-muted-foreground/80 sticky left-0 px-[58px] pt-2 font-sans text-[11.5px]">
+          <p className="text-muted-foreground/80 sticky left-0 px-[58px] pt-2 font-sans text-ui-sm">
             The first {PREVIEW_LINES.toLocaleString()} lines — Open shows all {total.toLocaleString()}.
           </p>
         ) : null}

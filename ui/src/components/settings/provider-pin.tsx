@@ -95,7 +95,7 @@ export function ProviderPin({
           screen was built to end, so it is said before the list rather than left to be noticed
           by its absence from the list. */}
       {!state.pinnedServesModel ? (
-        <div className="border-destructive/30 bg-destructive/5 text-destructive mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-[11.5px] leading-snug">
+        <div className="border-destructive/30 bg-destructive/5 text-destructive mb-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-ui-sm leading-snug">
           <AlertTriangle className="mt-px size-3.5 shrink-0" />
           <span>
             <Slug>{state.pinned}</Slug> doesn’t serve <Slug>{state.model}</Slug>, so this pin is
@@ -129,7 +129,7 @@ export function ProviderPin({
         ))}
       </div>
 
-      <p className="text-muted-foreground/70 mt-2 text-[11px] leading-snug">
+      <p className="text-muted-foreground/70 mt-2 text-ui-xs leading-snug">
         Price is the prompt, cache-read and completion rates blended at the share each actually
         arrives in — not the headline rate, which on a cache-heavy agent is the wrong number.
         Speed and uptime are OpenRouter’s own measurements over the last half hour. A pin keeps
@@ -174,29 +174,29 @@ function Row({
       />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className="truncate text-[12.5px]">{name}</span>
+          <span className="truncate text-ui">{name}</span>
           {/* Unhealthy hosts are shown rather than hidden: they still serve rounds as
               fallbacks, and a list that quietly omitted one would be lying about what can
               happen. They simply never lead. */}
           {host && !host.healthy ? (
-            <span className="text-destructive/80 text-[10px]">deranked</span>
+            <span className="text-destructive/80 text-ui-2xs">deranked</span>
           ) : null}
           {host?.quantization ? (
-            <span className="text-muted-foreground/70 font-mono text-[10px]">
+            <span className="text-muted-foreground/70 font-mono text-ui-2xs">
               {host.quantization}
             </span>
           ) : null}
         </div>
         {detail ? (
-          <div className="text-muted-foreground/70 mt-0.5 text-[11px] leading-snug">{detail}</div>
+          <div className="text-muted-foreground/70 mt-0.5 text-ui-xs leading-snug">{detail}</div>
         ) : slug ? (
-          <div className="text-muted-foreground/50 mt-0.5 truncate font-mono text-[10px]">
+          <div className="text-muted-foreground/50 mt-0.5 truncate font-mono text-ui-2xs">
             {slug}
           </div>
         ) : null}
       </div>
       {host ? (
-        <div className="flex shrink-0 items-baseline gap-4 font-mono text-[11px] tabular-nums">
+        <div className="flex shrink-0 items-baseline gap-4 font-mono text-ui-xs tabular-nums">
           <Cell label="/Mtok" value={formatPrice(host.effectivePerMtok)} />
           <Cell label="tok/s" value={host.throughput ? Math.round(host.throughput).toString() : "—"} />
           <Cell label="ctx" value={formatContext(host.contextLength)} />
@@ -210,7 +210,7 @@ function Row({
 function Cell({ label, value }: { label: string; value: string }) {
   return (
     <div className="w-[4.5rem] text-right leading-tight">
-      <div className="text-muted-foreground/40 text-[9px] tracking-[0.1em] uppercase">{label}</div>
+      <div className="text-muted-foreground/40 text-ui-2xs tracking-[0.1em] uppercase">{label}</div>
       <div>{value}</div>
     </div>
   );
@@ -218,12 +218,12 @@ function Cell({ label, value }: { label: string; value: string }) {
 
 function Note({ children }: { children: ReactNode }) {
   return (
-    <p className="text-muted-foreground max-w-[58ch] px-4 py-3 text-[11.5px] leading-[1.45]">
+    <p className="text-muted-foreground max-w-[58ch] px-4 py-3 text-ui-sm leading-[1.45]">
       {children}
     </p>
   );
 }
 
 function Slug({ children }: { children: ReactNode }) {
-  return <code className="font-mono text-[11px]">{children}</code>;
+  return <code className="font-mono text-ui-xs">{children}</code>;
 }

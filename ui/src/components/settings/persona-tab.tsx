@@ -325,7 +325,7 @@ export function PersonaTab({ connection }: { connection: ConnectionState }) {
             persona costs was promising "free after the first time" to precisely the people for
             whom it is not. */}
         <span
-          className="text-muted-foreground/70 font-mono text-[11px] tabular-nums"
+          className="text-muted-foreground/70 font-mono text-ui-xs tabular-nums"
           title={
             connection.kind === "ollama"
               ? "Every request carries all of this, and a local model re-reads it in full every time — there is no provider cache to hold it."
@@ -349,7 +349,7 @@ export function PersonaTab({ connection }: { connection: ConnectionState }) {
               onClick={() => setShowing(view)}
               aria-pressed={showing === view}
               className={cn(
-                "rounded-md px-2.5 py-1 text-[11px] transition-colors",
+                "rounded-md px-2.5 py-1 text-ui-xs transition-colors",
                 showing === view
                   ? "bg-background text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
@@ -414,11 +414,11 @@ export function PersonaTab({ connection }: { connection: ConnectionState }) {
           {current ? (
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="border-border/60 flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2">
-                <code className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-[11px]">
+                <code className="text-muted-foreground min-w-0 flex-1 truncate font-mono text-ui-xs">
                   {current.name}
                 </code>
                 <span
-                  className="text-muted-foreground/60 shrink-0 font-mono text-[10px] tabular-nums"
+                  className="text-muted-foreground/60 shrink-0 font-mono text-ui-2xs tabular-nums"
                   title={`${current.chars.toLocaleString()} characters in the file; the rest is notes in <!-- -->, stripped before he reads it`}
                 >
                   {current.promptChars.toLocaleString()} chars
@@ -484,7 +484,7 @@ export function PersonaTab({ connection }: { connection: ConnectionState }) {
                 aria-label={`${current.title} — what he reads`}
                 onChange={(event) => write({ text: event.target.value })}
                 placeholder="Write in the second person — you are telling him who he is."
-                className="min-h-0 w-full flex-1 resize-none bg-transparent px-5 py-4 text-[13.5px] leading-[1.75] outline-none"
+                className="min-h-0 w-full flex-1 resize-none bg-transparent px-5 py-4 text-ui-lg leading-[1.75] outline-none"
               />
 
               <div className="border-border/60 flex shrink-0 items-center gap-3 border-t px-4 py-2.5">
@@ -633,13 +633,13 @@ function FragmentRow({
           ) : null}
           <span className="flex-1" />
           <span
-            className="text-muted-foreground/60 shrink-0 font-mono text-[10px] tabular-nums"
+            className="text-muted-foreground/60 shrink-0 font-mono text-ui-2xs tabular-nums"
             title={`${fragment.promptChars.toLocaleString()} of ${fragment.chars.toLocaleString()} characters reach him — the rest is notes to yourself`}
           >
             {fragment.promptChars.toLocaleString()}
           </span>
         </span>
-        <span className="text-muted-foreground/50 block truncate font-mono text-[10px]">
+        <span className="text-muted-foreground/50 block truncate font-mono text-ui-2xs">
           {fragment.name}
         </span>
       </button>
@@ -663,7 +663,7 @@ function FragmentRow({
 function MergedPrompt({ parts, unsaved }: { parts: PersonaPart[]; unsaved: number }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <p className="text-muted-foreground/70 border-border/60 shrink-0 border-b px-5 py-2 text-[11px]">
+      <p className="text-muted-foreground/70 border-border/60 shrink-0 border-b px-5 py-2 text-ui-xs">
         The fragments joined in merge order with your notes stripped out — the exact text at the
         front of every request.
         {unsaved > 0 ? (
@@ -682,10 +682,10 @@ function MergedPrompt({ parts, unsaved }: { parts: PersonaPart[]; unsaved: numbe
                   and refuses to answer "so where do I change it", which is the next question
                   every single time. The rule is still no re-merging here: these are the
                   server's own pieces, in its own order, joined by the same blank line. */}
-              <h3 className="text-muted-foreground/50 mb-1.5 font-mono text-[10px]">
+              <h3 className="text-muted-foreground/50 mb-1.5 font-mono text-ui-2xs">
                 {part.name}
               </h3>
-              <pre className="font-mono text-[12px] leading-[1.7] whitespace-pre-wrap">
+              <pre className="font-mono text-ui-sm leading-[1.7] whitespace-pre-wrap">
                 {part.text}
               </pre>
             </section>
@@ -735,15 +735,15 @@ function NoteField({
             open && "rotate-90",
           )}
         />
-        <span className="text-muted-foreground/70 shrink-0 text-[10px] tracking-wide uppercase">
+        <span className="text-muted-foreground/70 shrink-0 text-ui-2xs tracking-wide uppercase">
           Your note
         </span>
         {open ? null : (
-          <span className="text-muted-foreground/50 min-w-0 flex-1 truncate text-[11px] italic">
+          <span className="text-muted-foreground/50 min-w-0 flex-1 truncate text-ui-xs italic">
             {note || "none"}
           </span>
         )}
-        <span className="ms-auto shrink-0 pl-2 text-[10px] text-muted-foreground/40">
+        <span className="ms-auto shrink-0 pl-2 text-ui-2xs text-muted-foreground/40">
           not sent to him
         </span>
       </button>
@@ -754,7 +754,7 @@ function NoteField({
           aria-label="Your note about this fragment — not sent to him"
           onChange={(event) => onChange(event.target.value)}
           placeholder="Why this fragment exists, what it was measured against — anything you want to remember and he does not need."
-          className="text-muted-foreground h-28 w-full resize-y bg-transparent px-5 pb-3 text-[12.5px] leading-[1.65] outline-none"
+          className="text-muted-foreground h-28 w-full resize-y bg-transparent px-5 pb-3 text-ui leading-[1.65] outline-none"
         />
       ) : null}
     </div>

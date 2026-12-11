@@ -1,4 +1,4 @@
-"""Remembering, recalling, and forgetting."""
+"""Memory: one tool — remember, recall, forget, and moving a memory between core and recall."""
 
 from __future__ import annotations
 
@@ -7,41 +7,11 @@ from pathlib import Path
 from kith.domain.enums import MEMORY_LEVELS
 from kith.infra.db import repositories as repo
 from kith.services import embeddings, project_binding, remembering
+from kith.tools import actions
 from kith.tools.params import INT, STR
 from kith.tools.registry import tool
 
 
-@tool(
-    "remember",
-    "Keep something in memory. It carries across conversations. Its 'level' sets "
-    "how present it is: 'core' stays at the front of your mind (always with you); "
-    "'recall' (default) is kept, and comes back when you recall it. Your recent "
-    "memories also surface on their own. "
-    "This is for FACTS that outlive the conversation — a preference, a decision and why, "
-    "what something is for. For what you did today and how it went, use `journal`: that is "
-    "a log in time order, and a running narration kept here would crowd out the things you "
-    "actually need to find again. "
-    "NOT for where things stand. Which task is active, what its status is, what you are "
-    "working on now — the board already answers that (`list_tasks`) and it is "
-    "wrong the moment the work moves. Saving it is refused.",
-    {
-        "content": {**STR, "description": "The thing to remember."},
-        "tags": {"type": "array", "items": STR, "description": "Optional labels."},
-        "importance": {**INT, "description": "0-10."},
-        "level": {**STR, "enum": list(MEMORY_LEVELS), "description": "core | recall (default)."},
-        "scope": {
-            **STR,
-            "description": (
-                "Where it belongs. Leave this out and it is decided from what the note is about "
-                "— named or folder-pointed at a project goes there, otherwise it stays with this "
-                "chat's project, or global if the chat is in none. Set 'global' to keep it in "
-                "every chat, 'project' to force this chat's project, or a project id to file it "
-                "elsewhere."
-            ),
-        },
-    },
-    required=("content",),
-)
 def remember(path: Path, args: dict):
     # Asked before anything is written, because every one of these is cheaper to refuse than to
     # undo: a snapshot goes stale on its own, a duplicate has to be told apart from the original
@@ -78,7 +48,7 @@ def remember(path: Path, args: dict):
         "project_id": scope.project_id,
         "note": scope.why,
         "to_change": (
-            "It rides in this project's chats; any chat can still `recall` it. To move it: "
+            "It rides in this project's chats; any chat can still `memory` recall it. To move it: "
             "set scope='global' to keep it everywhere, or scope=<project id> to file it elsewhere."
             if scope.project_id is not None
             else "It is global — it rides in every chat. To tie it to a project, set scope=<project id>."
@@ -87,32 +57,52 @@ def remember(path: Path, args: dict):
     return made
 
 
-@tool(
-    "recall",
-    "Reach into your memory for something you're not currently holding in mind.",
-    {"query": {**STR, "description": "What to look for."}, "limit": INT},
-    required=("query",),
-)
 def recall(path: Path, args: dict):
     return embeddings.recall(path, args["query"], args.get("limit") or 20)
 
 
-@tool(
-    "forget",
-    "Delete a memory for good.",
-    {"id": INT},
-    required=("id",),
-)
 def forget(path: Path, args: dict):
     return {"forgotten": repo.memories.delete_memory(path, args["id"])}
 
 
-@tool(
-    "set_memory_level",
-    "Move a memory between the front of your mind ('core', always present) and "
-    "'recall' (kept, retrieved when you reach for it).",
-    {"id": INT, "level": {**STR, "enum": list(MEMORY_LEVELS)}},
-    required=("id", "level"),
-)
 def set_memory_level(path: Path, args: dict):
     return repo.memories.set_memory_level(path, args["id"], args["level"])
+
+
+_ACTIONS = {
+    "remember": (remember, ("content",)),
+    "recall": (recall, ("query",)),
+    "forget": (forget, ("id",)),
+    "set_level": (set_memory_level, ("id", "level")),
+}
+actions.MERGED.add("memory")
+
+
+@tool(
+    "memory",
+    (
+        "Your memory across conversations. `remember` keeps a fact that stays true — a "
+        "preference, a decision and why, what something is for; not what is in hand (that is "
+        "`tasks`) and not a narration of your day — both are refused. Level 'core' rides in every "
+        "prompt; 'recall' (default) surfaces when relevant. `recall` searches it; `forget` "
+        "deletes one; `set_level` moves one between core and recall."
+    ),
+    {
+        "action": actions.action(_ACTIONS, "What to do."),
+        "content": {**STR, "description": "remember: the fact."},
+        "level": {**STR, "enum": list(MEMORY_LEVELS), "description": "remember / set_level: core or recall."},
+        "scope": {
+            **STR,
+            "description": "remember: 'global', 'project', or a project id. Left out, it is decided from "
+            "what the fact is about.",
+        },
+        "tags": {"type": "array", "items": STR, "description": "remember: optional labels."},
+        "importance": {**INT, "description": "remember: 0-10."},
+        "query": {**STR, "description": "recall: what to look for."},
+        "limit": {**INT, "description": "recall: how many."},
+        "id": {**INT, "description": "forget / set_level: the memory."},
+    },
+    required=("action",),
+)
+def memory(path: Path, args: dict):
+    return actions.dispatch("memory", path, args, _ACTIONS)

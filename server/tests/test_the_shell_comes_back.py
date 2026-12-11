@@ -34,16 +34,16 @@ def workspace_root(tmp_path, monkeypatch):
 
 
 class TestBackgroundingIsRefused:
-    def test_nohup_is_sent_to_start_process(self, workspace_root):
+    def test_nohup_is_sent_to_a_background_shell(self, workspace_root):
         """The exact command he was writing, because the description told him to."""
         with pytest.raises(WorkspaceError) as caught:
             workspace.run_command("nohup .venv/bin/python manage.py runserver 8012 > /tmp/be.log 2>&1 &")
-        assert "start_process" in str(caught.value)
+        assert "`background` and a `name`" in str(caught.value)
 
     def test_a_trailing_ampersand_is_too(self, workspace_root):
         with pytest.raises(WorkspaceError) as caught:
             workspace.run_command("sleep 30 &")
-        assert "start_process" in str(caught.value)
+        assert "`background` and a `name`" in str(caught.value)
 
     def test_it_is_refused_before_anything_runs(self, workspace_root):
         """A warning would arrive with the result, by which point the thing is already
@@ -112,7 +112,7 @@ class TestWhenItGenuinelyTakesTooLong:
         with pytest.raises(WorkspaceError) as caught:
             workspace.run_command("sleep 20", timeout=2)
         message = str(caught.value)
-        assert "start_process" in message
+        assert "`background` and a `name`" in message
         assert "stuck" in message
 
     def test_the_default_is_minutes_not_a_quarter_of_an_hour(self):
@@ -124,17 +124,21 @@ class TestWhenItGenuinelyTakesTooLong:
 class TestTheAdviceMatchesTheTools:
     def test_the_shell_no_longer_recommends_what_it_refuses(self):
         """The description told him to use `nohup … &` for years after `start_process`
-        existed. He was following instructions."""
+        existed. He was following instructions. Starting one is `shell` with `background`
+        now, and the description has to say so."""
         from kith.tools import registry
 
         described = registry.require("shell").description
-        assert "start_process" in described
+        assert "pass `background` with a `name`" in described
         assert "nohup … &`, which returns" not in described
 
     def test_the_timeout_message_points_at_a_tool_that_exists(self, workspace_root):
+        """What the message tells him to pass has to be something `shell` declares."""
         from kith.tools import registry
 
-        assert registry.get("start_process") is not None
+        shell = registry.get("shell")
+        assert shell is not None
+        assert {"command", "background", "name", "stop"} <= set(shell.properties)
         with pytest.raises(WorkspaceError) as caught:
             workspace.run_command("sleep 20", timeout=2)
-        assert "check_process" in str(caught.value)
+        assert "`shell` with just the `name`" in str(caught.value)

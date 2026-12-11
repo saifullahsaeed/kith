@@ -612,7 +612,14 @@ def check_path(kind: Kind, target: Path, root: Path, purpose: str = "") -> Decis
     where = "somewhere sensitive" if sensitive else "outside his workspace"
     # `plugin` cannot reach here — a program grant is not a path — but the map is total so a
     # future caller gets a sentence rather than a KeyError inside a refusal.
-    verb = {"read": "read", "write": "write to", "delete": "delete", "command": "use", "plugin": "use", "site": "use"}[kind]
+    verb = {
+        "read": "read",
+        "write": "write to",
+        "delete": "delete",
+        "command": "use",
+        "plugin": "use",
+        "site": "use",
+    }[kind]
     return _refuse(kind, str(resolved), f"he wants to {verb} something {where}", signature, purpose)
 
 

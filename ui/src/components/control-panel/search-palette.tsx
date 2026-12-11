@@ -2,8 +2,8 @@
  *
  * Built from the "Search" board. The top bar's field used to be the panel's only search, and it
  * filtered whichever page was open — so finding a memory from Today meant guessing it was a memory,
- * going to Memory, and typing again. This searches every kind at once (projects, memory, journal,
- * tasks, chats, files, and reminders and sources under All), groups what it finds in a fixed order,
+ * going to Memory, and typing again. This searches every kind at once (projects, memory, chats,
+ * files, and reminders under All), groups what it finds in a fixed order,
  * and shows the selected one in full on the right, so most searches end without opening anything.
  *
  * Filtering a page still exists; it is an action here now ("filter this page", ⇧↵) rather than the
@@ -24,13 +24,10 @@ import {
   Check,
   Copy,
   FileCode,
-  FileText,
   Folder,
   FolderKanban,
   MessageCircle,
-  NotebookPen,
   Search,
-  SquareCheckBig,
   X,
 } from "lucide-react";
 
@@ -38,7 +35,8 @@ import { fetchConversations, fetchPermissions } from "@/lib/backend";
 import { fetchWorkspace, type BrainSnapshot, type WorkspaceEntry } from "@/lib/backend/brain";
 import { searchWorkspace, type WorkspaceHit } from "@/lib/backend/workspace";
 import { formatBytes } from "@/lib/bytes";
-import { copyText, useFileViewer } from "@/lib/files";
+import { copyText } from "@/lib/files";
+import { openFileInFront } from "@/lib/file-panel";
 import { keys } from "@/lib/query-keys";
 import { pathForConversation } from "@/lib/router";
 import { cn } from "@/lib/utils";
@@ -99,24 +97,18 @@ let lastText = "";
 const ICON: Record<SearchKind, ReactNode> = {
   project: <FolderKanban />,
   memory: <Brain />,
-  journal: <NotebookPen />,
-  task: <SquareCheckBig />,
   chat: <MessageCircle />,
   file: <FileCode />,
   reminder: <BellRing />,
-  source: <FileText />,
 };
 
 /** What Enter does to the selected row, said on the button that does the same. */
 const OPEN_LABEL: Record<SearchKind, string> = {
   project: "Open project",
   memory: "Open in Memory",
-  journal: "Open in Journal",
-  task: "Open task",
   chat: "Open chat",
   file: "Open file",
   reminder: "Open in Reminders",
-  source: "Open in Sources",
 };
 
 export interface PaletteProps {
@@ -127,11 +119,10 @@ export interface PaletteProps {
   seed: string;
   /** Narrow the page behind to this text, the way the top bar's field used to. */
   onFilter: (text: string) => void;
-  /** Go to a tab, filtered to `filter` — how a memory or journal entry is opened, since those
+  /** Go to a tab, filtered to `filter` — how a memory or a reminder is opened, since those
    *  pages are lists and the filter is what brings the one you picked to the top of it. */
   onOpenTab: (tab: Tab, filter: string) => void;
   onOpenProject: (id: number) => void;
-  onOpenTask: (id: number) => void;
 }
 
 export function SearchPalette(props: PaletteProps) {
@@ -171,7 +162,6 @@ function Palette({
   onFilter,
   onOpenTab,
   onOpenProject,
-  onOpenTask,
   input,
 }: PaletteProps & { input: RefObject<HTMLInputElement | null> }) {
   const navigate = useNavigate();
@@ -282,22 +272,16 @@ function Palette({
     switch (row.kind) {
       case "project":
         return onOpenProject(row.value.id);
-      case "task":
-        return onOpenTask(row.value.id);
       case "chat":
         // The route for a chat is not a panel route, so opening one is also leaving here.
         return navigate(pathForConversation(row.value.id));
       case "file":
         // A folder has nowhere narrower to go than the Files page.
-        return row.value.type === "dir" ? onOpenTab("workspace", "") : useFileViewer.getState().open(row.value.path);
+        return row.value.type === "dir" ? onOpenTab("workspace", "") : openFileInFront(row.value.path);
       case "memory":
         return onOpenTab("memory", text.trim());
-      case "journal":
-        return onOpenTab("journal", text.trim());
       case "reminder":
         return onOpenTab("reminders", text.trim());
-      case "source":
-        return onOpenTab("sources", text.trim());
     }
   };
 
@@ -341,7 +325,7 @@ function Palette({
       <div className="border-border flex h-[60px] shrink-0 items-center gap-3 border-b pr-3.5 pl-[18px]">
         <Search className="text-muted-foreground size-[18px] shrink-0" aria-hidden />
         <label htmlFor="palette-query" className="sr-only">
-          Search memory, journal, tasks, chats and files
+          Search memory, projects, chats and files
         </label>
         <input
           id="palette-query"
@@ -357,7 +341,7 @@ function Palette({
           value={text}
           onChange={(event) => type(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="Search memory, journal, tasks, files…"
+          placeholder="Search memory, projects, files…"
           className="text-foreground placeholder:text-muted-foreground/80 caret-kith h-10 min-w-0 flex-1 bg-transparent text-[17px] outline-none"
         />
         {searching ? (
@@ -392,7 +376,7 @@ function Palette({
               aria-pressed={on}
               onClick={() => choose(one)}
               className={cn(
-                "flex h-7 items-center rounded-full border px-[11px] text-[12.5px] transition-colors",
+                "flex h-7 items-center rounded-full border px-[11px] text-ui transition-colors",
                 on ? "border-input bg-muted text-foreground" : "text-muted-foreground hover:text-foreground border-transparent",
               )}
             >
@@ -402,7 +386,7 @@ function Palette({
           );
         })}
         <span className="flex-1" />
-        <span className="text-muted-foreground/80 flex items-center gap-1.5 text-[11.5px]">
+        <span className="text-muted-foreground/80 flex items-center gap-1.5 text-ui-sm">
           <Key>Tab</Key>next kind
         </span>
       </div>
@@ -414,7 +398,7 @@ function Palette({
           filter={filter}
           totals={totals}
           inside={inside}
-          // Only where files are among what is shown: a Journal search has nothing to wait for.
+          // Only where files are among what is shown: a Memory search has nothing to wait for.
           looking={looking && (filter === "all" || filter === "file")}
           searching={searching}
           suggestion={suggestion}
@@ -439,10 +423,10 @@ function Palette({
             {shown.map((group) => (
               <div key={group.kind} role="group" aria-label={KIND_CHIP[group.kind]} className="flex flex-col">
                 <div className="flex h-7 shrink-0 items-baseline gap-2 px-2.5 pt-2.5">
-                  <span className="text-muted-foreground/80 text-[10.5px] font-semibold tracking-[0.1em] uppercase">
+                  <span className="text-muted-foreground/80 text-ui-xs font-semibold tracking-[0.1em] uppercase">
                     {KIND_CHIP[group.kind]}
                   </span>
-                  <span className="text-muted-foreground/50 text-[11px] tabular-nums">{group.count}</span>
+                  <span className="text-muted-foreground/50 text-ui-xs tabular-nums">{group.count}</span>
                 </div>
                 {group.rows.map((row) => {
                   const index = rows.indexOf(row);
@@ -462,19 +446,19 @@ function Palette({
                     >
                       <KindTile>{row.kind === "file" && row.value.type === "dir" ? <Folder /> : ICON[row.kind]}</KindTile>
                       <span className="flex min-w-0 flex-1 flex-col gap-px">
-                        <span className="text-muted-foreground truncate text-[13px]">
+                        <span className="text-muted-foreground truncate text-ui">
                           {row.prefix}
                           <Marked text={snippet(row.title, words)} words={words} />
                         </span>
                         {row.kind === "file" && row.value.match === "content" ? (
                           // A line inside the file: its number, then the line, cut to keep the match
                           // on screen — the reason this row exists is that text.
-                          <span className="text-muted-foreground/80 truncate font-mono text-[11px]">
+                          <span className="text-muted-foreground/80 truncate font-mono text-ui-xs">
                             <span className="text-muted-foreground/50 me-1.5 tabular-nums">{row.value.line}</span>
                             <Marked text={snippet(row.meta, words, 18)} words={words} />
                           </span>
                         ) : (
-                          <span className="text-muted-foreground/80 truncate text-[11.5px]">
+                          <span className="text-muted-foreground/80 truncate text-ui-sm">
                             <Marked text={row.meta} words={words} />
                           </span>
                         )}
@@ -511,7 +495,7 @@ function Palette({
       )}
 
       {/* Keyboard */}
-      <div className="border-border text-muted-foreground/80 flex h-10 shrink-0 items-center gap-4 border-t px-4 text-[11.5px]">
+      <div className="border-border text-muted-foreground/80 flex h-10 shrink-0 items-center gap-4 border-t px-4 text-ui-sm">
         <Hint keys={["↑", "↓"]}>move</Hint>
         <Hint keys={["↵"]}>open</Hint>
         {/* Where the board has "open beside": the panel is one surface with nothing to open a
@@ -526,7 +510,7 @@ function Palette({
         </button>
         <Hint keys={["Esc"]}>close</Hint>
         <span className="flex-1" />
-        <span className="truncate">Across his memory, journal, projects, tasks, chats and files</span>
+        <span className="truncate">Across his memory, projects, chats and files</span>
       </div>
     </>
   );
@@ -540,7 +524,7 @@ function Key({ children, className }: { children: ReactNode; className?: string 
   return (
     <kbd
       className={cn(
-        "text-muted-foreground/80 inline-flex h-[18px] shrink-0 items-center rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_14%,transparent)] px-[5px] font-mono text-[11px] leading-none",
+        "text-muted-foreground/80 inline-flex h-[18px] shrink-0 items-center rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_14%,transparent)] px-[5px] font-mono text-ui-xs leading-none",
         className,
       )}
     >
@@ -605,20 +589,20 @@ function NoResults({
 }) {
   if (!searching) {
     return (
-      <div role="status" className="text-muted-foreground/80 flex min-h-0 flex-1 items-center justify-center text-[12.5px]">
+      <div role="status" className="text-muted-foreground/80 flex min-h-0 flex-1 items-center justify-center text-ui">
         {filter === "all" ? "Nothing to search yet." : `No ${KIND_CHIP[filter].toLowerCase()} yet.`}
       </div>
     );
   }
   if (looking) {
     return (
-      <div role="status" className="text-muted-foreground/80 flex min-h-0 flex-1 items-center justify-center text-[12.5px]">
+      <div role="status" className="text-muted-foreground/80 flex min-h-0 flex-1 items-center justify-center text-ui">
         Looking through his folder…
       </div>
     );
   }
   // What widening would add: every kind but the one the chip narrowed to.
-  const others = (["memory", "task", "project", "chat", "file", "journal", "source"] as SearchKind[])
+  const others = (["memory", "project", "chat", "file"] as SearchKind[])
     .filter((kind) => kind !== filter)
     .map((kind) => (kind === "memory" ? "memory" : KIND_CHIP[kind].toLowerCase()));
   return (
@@ -627,18 +611,18 @@ function NoResults({
       <span className="text-muted-foreground/80 mt-[5px] max-w-[560px] text-xs">{searchedLine(filter, totals, inside)}</span>
       {suggestion ? (
         <div className="mt-[18px] flex items-center gap-2">
-          <span className="text-muted-foreground text-[12.5px]">Did you mean</span>
+          <span className="text-muted-foreground text-ui">Did you mean</span>
           <button
             type="button"
             onClick={() => onSuggest(suggestion)}
-            className="border-input bg-muted/60 text-foreground hover:bg-muted flex h-[26px] items-center gap-1.5 rounded-full border pr-1.5 pl-2.5 text-[12.5px] transition-colors"
+            className="border-input bg-muted/60 text-foreground hover:bg-muted flex h-[26px] items-center gap-1.5 rounded-full border pr-1.5 pl-2.5 text-ui transition-colors"
           >
             {suggestion}
-            <kbd className="text-muted-foreground/80 inline-flex h-4 items-center rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_14%,transparent)] px-1 font-mono text-[10.5px] leading-none">
+            <kbd className="text-muted-foreground/80 inline-flex h-4 items-center rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_14%,transparent)] px-1 font-mono text-ui-xs leading-none">
               ↵
             </kbd>
           </button>
-          <span className="text-muted-foreground text-[12.5px]">?</span>
+          <span className="text-muted-foreground text-ui">?</span>
         </div>
       ) : null}
       {filter !== "all" ? (
@@ -646,12 +630,12 @@ function NoResults({
           <button
             type="button"
             onClick={onWiden}
-            className="text-foreground/80 hover:text-foreground mt-4 flex items-center gap-1.5 text-[12.5px] transition-colors"
+            className="text-foreground/80 hover:text-foreground mt-4 flex items-center gap-1.5 text-ui transition-colors"
           >
             Search everything instead
             <ArrowRight className="size-[13px]" />
           </button>
-          <span className="text-muted-foreground/80 mt-1 text-[11px]">
+          <span className="text-muted-foreground/80 mt-1 text-ui-xs">
             {others.slice(0, -1).join(", ")} and {others[others.length - 1]} too
           </span>
         </>
@@ -661,10 +645,6 @@ function NoResults({
 }
 
 /* ── Preview ────────────────────────────────────────────────────────────── */
-
-const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n).trimEnd()}…` : text);
-/** Two things written within this long of each other were written together. */
-const TOGETHER = 120_000;
 
 function Preview({
   row,
@@ -724,8 +704,6 @@ function Preview({
       // Its project when it was filed with one; otherwise the one it names, if it names exactly one.
       const named = projects.filter((p) => shortName(p.name).length >= 4 && lower.includes(shortName(p.name).toLowerCase()));
       const about = project(m.project_id) ?? (named.length === 1 ? named[0] : undefined);
-      const at = Date.parse(m.created_at);
-      const diary = (snap?.journal ?? []).find((j) => Math.abs(Date.parse(j.created_at) - at) < TOGETHER);
       body = (
         <>
           <Text words={words}>{m.content}</Text>
@@ -744,45 +722,16 @@ function Preview({
         </>
       );
       fact("Project", about?.name);
-      fact("Written with", diary ? `His journal entry, the same minute — “${clip(diary.entry.replace(/\s+/g, " "), 90)}”` : null);
       copy = { label: "Copy memory text", text: m.content };
-      break;
-    }
-    case "journal": {
-      const j = row.value;
-      heading = "Journal entry";
-      sub = `Written ${stamp(j.created_at).replace(/^(Today|Yesterday)/, (d) => d.toLowerCase())}`;
-      const about = project(j.project_id);
-      chips = about ? <Chip>{shortName(about.name)}</Chip> : null;
-      const at = Date.parse(j.created_at);
-      const kept = (snap?.memories ?? []).find((m) => Math.abs(Date.parse(m.created_at) - at) < TOGETHER);
-      body = (
-        <Text words={words} serif>
-          {j.entry}
-        </Text>
-      );
-      fact("Remembered with", kept ? `Memory #${kept.id} — “${clip(kept.content.replace(/\s+/g, " "), 90)}”` : null);
-      copy = { label: "Copy entry text", text: j.entry };
       break;
     }
     case "project": {
       const p = row.value;
-      const own = (snap?.tasks ?? []).filter((t) => t.project_id === p.id);
-      const of = (status: string) => own.filter((t) => t.status === status).length;
-      const board = [
-        [of("planning"), "planning"],
-        [of("approved"), "up next"],
-        [of("working"), "working"],
-        [of("done"), "done"],
-      ]
-        .filter(([n]) => (n as number) > 0)
-        .map(([n, label]) => `${n} ${label}`)
-        .join(" · ");
       const talks = chats.filter((c) => c.projectId === p.id).length;
       heading = <Marked text={p.name} words={words} />;
       sub = row.meta.split(" · ").slice(0, 2).join(" · ");
-      chips = of("planning") > 0 ? <Chip tone="attention">{of("planning")} to approve</Chip> : <Chip>{statusLabel(p.status)}</Chip>;
-      body = p.description ? <Text words={words}>{p.description}</Text> : <p className="text-muted-foreground/80 mt-[18px] text-[13px]">No description.</p>;
+      chips = <Chip>{statusLabel(p.status)}</Chip>;
+      body = p.description ? <Text words={words}>{p.description}</Text> : <p className="text-muted-foreground/80 mt-[18px] text-ui">No description.</p>;
       fact(
         "Folder",
         p.directory ? (
@@ -791,43 +740,9 @@ function Preview({
           </span>
         ) : null,
       );
-      fact("Board", board);
       fact("Conversations", talks ? String(talks) : null);
       fact("Last active", stamp(p.updated_at));
       copy = p.directory ? { label: "Copy folder path", text: p.directory } : null;
-      break;
-    }
-    case "task": {
-      const t = row.value;
-      const about = project(t.project_id);
-      heading = (
-        <>
-          Task <span className="text-muted-foreground font-mono text-xs font-normal">#{t.id}</span>
-        </>
-      );
-      sub = about ? shortName(about.name) : "No project";
-      chips = (
-        <>
-          <Chip tone={t.status === "planning" ? "attention" : t.status === "working" ? "live" : "neutral"}>
-            {t.status === "planning" ? "Waiting for your OK" : statusLabel(t.status)}
-          </Chip>
-          {t.priority === "high" ? <Chip>High priority</Chip> : null}
-        </>
-      );
-      body = (
-        <>
-          <p className="text-foreground mt-[18px] text-[15px] leading-[1.5] font-medium">
-            <Marked text={t.goal} words={words} />
-          </p>
-          {t.description ? <Text words={words} small>{t.description}</Text> : null}
-        </>
-      );
-      fact("Project", about ? <Marked text={about.name} words={words} /> : null);
-      fact("Checklist", t.checklist_total ? `${t.checklist_done ?? 0} of ${t.checklist_total} done` : null);
-      fact("Deliverables", t.outputs ? String(t.outputs) : null);
-      fact("Filed by", t.created_by === "user" ? "You" : "Him");
-      fact("Last changed", stamp(t.updated_at));
-      copy = { label: "Copy task goal", text: t.goal };
       break;
     }
     case "chat": {
@@ -843,7 +758,7 @@ function Preview({
           </p>
           {c.lastSaid ? (
             <>
-              <p className="text-muted-foreground/80 mt-4 text-[10.5px] font-semibold tracking-[0.1em] uppercase">Where it was left</p>
+              <p className="text-muted-foreground/80 mt-4 text-ui-xs font-semibold tracking-[0.1em] uppercase">Where it was left</p>
               <Text words={words} small>{c.lastSaid}</Text>
             </>
           ) : null}
@@ -866,18 +781,18 @@ function Preview({
       body =
         f.match === "content" ? (
           <>
-            <div className="border-border bg-card mt-[18px] flex gap-3 overflow-hidden rounded-[10px] border px-3 py-2.5 font-mono text-[12px] leading-[1.55]">
+            <div className="border-border bg-card mt-[18px] flex gap-3 overflow-hidden rounded-[10px] border px-3 py-2.5 font-mono text-ui-sm leading-[1.55]">
               <span className="text-muted-foreground/50 shrink-0 tabular-nums select-none">{f.line}</span>
               <span className="text-foreground/80 min-w-0 break-words whitespace-pre-wrap">
                 <Marked text={f.text ?? ""} words={words} />
               </span>
             </div>
-            <p className="text-muted-foreground/80 mt-3 text-[12.5px] leading-normal">
+            <p className="text-muted-foreground/80 mt-3 text-ui leading-normal">
               Found inside the file, on line {f.line}. Opening it shows the whole file.
             </p>
           </>
         ) : (
-          <p className="text-muted-foreground/80 mt-[18px] text-[12.5px] leading-normal">
+          <p className="text-muted-foreground/80 mt-[18px] text-ui leading-normal">
             {inside
               ? "Found by its name."
               : "Found by its name. Files are searched by name in his folder and in the folders you’ve opened on the Files page — not by what’s inside them."}
@@ -902,16 +817,6 @@ function Preview({
       fact("Set", stamp(r.created_at));
       break;
     }
-    case "source": {
-      const s = row.value;
-      heading = <Marked text={s.title} words={words} />;
-      sub = s.origin;
-      body = null;
-      fact("From", s.origin ? <Marked text={s.origin} words={words} /> : null);
-      fact("Length", s.chars ? `${s.chars.toLocaleString()} characters` : null);
-      fact("Added", stamp(s.created_at));
-      break;
-    }
   }
 
   const action = copy;
@@ -923,8 +828,8 @@ function Preview({
       <div className="flex shrink-0 items-center gap-2.5">
         <KindTile>{row.kind === "file" && row.value.type === "dir" ? <Folder /> : ICON[row.kind]}</KindTile>
         <span className="flex min-w-0 flex-col gap-px">
-          <span className="text-foreground truncate text-[13px] font-semibold">{heading}</span>
-          {sub ? <span className="text-muted-foreground/80 truncate text-[11.5px]">{sub}</span> : null}
+          <span className="text-foreground truncate text-ui font-semibold">{heading}</span>
+          {sub ? <span className="text-muted-foreground/80 truncate text-ui-sm">{sub}</span> : null}
         </span>
         <span className="flex-1" />
         {chips ? <span className="flex shrink-0 items-center gap-1.5">{chips}</span> : null}
@@ -933,7 +838,7 @@ function Preview({
       <div className="min-h-0 flex-1 overflow-y-auto">
         {body}
         {facts.length ? (
-          <dl className="border-border/80 mt-5 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-t pt-3.5 text-[12.5px] leading-[18px]">
+          <dl className="border-border/80 mt-5 grid grid-cols-[96px_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-t pt-3.5 text-ui leading-[18px]">
             {facts.map(([label, value]) => (
               <div key={label} className="contents">
                 <dt className="text-muted-foreground/80">{label}</dt>
@@ -969,13 +874,12 @@ function Preview({
 }
 
 /** The selected thing's text in full, matches bold, line breaks kept. */
-function Text({ children, words, serif, small }: { children: string; words: string[]; serif?: boolean; small?: boolean }) {
+function Text({ children, words, small }: { children: string; words: string[]; small?: boolean }) {
   return (
     <p
       className={cn(
         "text-foreground/80 mt-[18px] whitespace-pre-line",
-        small ? "mt-2 text-[13px] leading-[1.6]" : "text-sm leading-[1.65]",
-        serif && "font-serif text-[15px] [font-family:ui-serif,'New_York',Georgia,serif]",
+        small ? "mt-2 text-ui leading-[1.6]" : "text-sm leading-[1.65]",
       )}
     >
       <Marked text={children} words={words} />

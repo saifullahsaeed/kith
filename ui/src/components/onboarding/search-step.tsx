@@ -202,7 +202,7 @@ function OptionRow({
           {option.tradeoff}
         </span>
         {option.unavailableBecause ? (
-          <span className="text-muted-foreground/70 mt-1.5 block text-[11px] italic">
+          <span className="text-muted-foreground/70 mt-1.5 block text-ui-xs italic">
             {option.unavailableBecause}
           </span>
         ) : null}

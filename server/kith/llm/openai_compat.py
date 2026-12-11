@@ -29,6 +29,7 @@ from kith.domain.chat import Config, Routing
 from kith.domain.enums import REASONING_EFFORTS
 from kith.kernel import session_context, stopping
 from kith.llm import budget, caching
+from kith.llm.tool_text import as_text
 
 #: What share of ``max_tokens`` each effort level hands to thinking, from OpenRouter's own
 #: documentation: "max" allocates approximately 95% of max_tokens, xhigh 95%, high 80%,
@@ -227,34 +228,91 @@ def output_ceiling(config: Config) -> int:
     return config.num_predict + thinking_budget(config)
 
 
-def _reasoning_options(config: Config) -> dict[str, Any]:
+def _reasoning_options(config: Config, supported: tuple[str, ...] = ()) -> dict[str, Any]:
     """Whether he reasons before answering, and how hard.
 
     Pure, for the same reason `_routing_options` is: a payload fragment out of settings alone
-    can be tested without opening a socket. Sent only to OpenRouter — where it is a documented
-    extension, and a strict OpenAI-compatible host 400s the whole request rather than ignoring
-    an unknown key — never to Ollama, which reads `config.think` on its own instead.
+    can be tested without opening a socket — ``supported``, the levels this model accepts, is
+    looked up by the caller (`_supported_efforts`). Sent only to OpenRouter — where it is a
+    documented extension, and a strict OpenAI-compatible host 400s the whole request rather than
+    ignoring an unknown key — never to Ollama, which reads `config.think` on its own instead.
 
-    One spelling per request. `effort`, `max_tokens` and `enabled` are alternative spellings of
-    the same field, and sending two makes the provider pick, which is not a decision to leave
-    to it. Blank effort means "you decide", which is the right default — the sensible amount of
-    thinking for a model is a thing its maker knows better.
+    One spelling per request. Blank effort means "reasoning on, the model decides", which is the
+    right default — the sensible amount of thinking for a model is a thing its maker knows best.
 
-    **`max_tokens` is the spelling whenever there is an answer cap to protect**, because it is
-    the only one that bounds thinking independently of the ceiling it shares with the answer.
-    `effort` cannot: it *is* a share of that ceiling, so at the top of the scale there is no
-    ceiling that leaves the cap intact — 95% of anything leaves 5%. Nothing is lost in the
-    translation on the families that matter here, since a budget is what OpenRouter converts
-    effort into for Gemini, Anthropic and Qwen anyway; on a model that only understands effort
-    it converts back, by the same percentages, so a budget of 32,768 against a 40,960 ceiling
-    arrives as "high" rather than "max". That is the one cost of this, and it is worth it: a
-    "max" that cannot answer is not more thinking than a "high" that can.
+    **A chosen effort goes as `reasoning.effort`, moved to the nearest level the model lists.**
+    It went as a token budget (`max_tokens`) whenever there was an answer cap, to keep thinking
+    from eating the answer, and on 2026-12-04 that turned out to defeat the setting: medium, high
+    and max all became the same 32,768 budget, and minimax-m4 ignores a budget outright (14k and
+    24k tokens of reasoning against 8,000). `effort` is OpenRouter's own control; it translates
+    it per provider — a share of `max_tokens` for the budget-based ones — and OpenCode sends the
+    same. The cost is that on a budget-based model, under a tight answer cap, the top levels
+    leave less room for the answer; the default is no answer cap, where that does not arise.
+    See `tests/test_effort_reaches_the_model.py`.
     """
     effort = (config.effort or "").strip().lower()
     if effort in REASONING_EFFORTS:
-        budget = thinking_budget(config)
-        return {"reasoning": {"max_tokens": budget}} if budget else {"reasoning": {"effort": effort}}
+        return {"reasoning": {"effort": _nearest_effort(effort, supported)}}
     return {"reasoning": {"enabled": bool(config.think)}}
+
+
+#: Reasoning levels, least to most. OpenRouter publishes which of these each model accepts.
+_EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def _nearest_effort(wanted: str, supported: tuple[str, ...]) -> str:
+    """``wanted`` if the model lists it, else the closest level it does — the higher on a tie.
+
+    Unknown lists (another provider, a catalogue that could not be read) send it as asked, which
+    is what happened before and what OpenRouter then translates or refuses itself.
+    """
+    if not supported or wanted in supported:
+        return wanted
+    rank = {level: at for at, level in enumerate(_EFFORT_ORDER)}
+    if wanted not in rank:
+        return wanted
+    known = [level for level in supported if level in rank and level != "none"]
+    if not known:
+        return wanted
+    return min(known, key=lambda level: (abs(rank[level] - rank[wanted]), -rank[level]))
+
+
+#: Each OpenRouter model's accepted effort levels, read once from its public catalogue and kept
+#: for the process, with when it was read. None until first asked.
+_efforts: tuple[float, dict[str, tuple[str, ...]]] | None = None
+#: How long a read of the catalogue is trusted, and how soon a failed one is tried again.
+_EFFORTS_FRESH_SECONDS = 6 * 3600.0
+_EFFORTS_RETRY_SECONDS = 600.0
+
+
+def _fetch_efforts(base_url: str) -> dict[str, tuple[str, ...]]:
+    """Model id to the effort levels it accepts, off OpenRouter's public `/models`."""
+    response = requests.get(f"{base_url.rstrip('/')}/models", timeout=8)
+    response.raise_for_status()
+    out: dict[str, tuple[str, ...]] = {}
+    for entry in response.json().get("data") or []:
+        levels = ((entry or {}).get("reasoning") or {}).get("supported_efforts") or []
+        if entry.get("id") and levels:
+            out[str(entry["id"])] = tuple(str(level) for level in levels)
+    return out
+
+
+def _supported_efforts(config: Config) -> tuple[str, ...]:
+    """The levels this model accepts, or () when that is not known. Never raises."""
+    global _efforts
+    if not connection.is_openrouter(config.base_url):
+        return ()
+    now = time.time()
+    if _efforts is None or (now - _efforts[0]) > (
+        _EFFORTS_FRESH_SECONDS if _efforts[1] else _EFFORTS_RETRY_SECONDS
+    ):
+        try:
+            _efforts = (now, _fetch_efforts(config.base_url))
+        except Exception:
+            _efforts = (now, {})
+    table = _efforts[1]
+    model = config.model or ""
+    return table.get(model) or table.get(model.split(":", 1)[0]) or ()
 
 
 #: How long a request waits for the network to come back before calling the model unreachable.
@@ -319,7 +377,7 @@ def stream_once(
         # everything after it carries the clock, so it is the only region that can be
         # cached across turns rather than only within one.
         "messages": caching.apply(
-            _to_openai(messages),
+            _to_openai(messages, model=config.model),
             config.model,
             prefix_extra_chars=len(json.dumps(tools or [])),
             persona=config.system or "",
@@ -359,7 +417,7 @@ def stream_once(
         # preferences, and whether/how hard he reasons — all resolved from settings and
         # assembled in one tested place.
         payload.update(_routing_options(config, routing or Routing()))
-        payload.update(_reasoning_options(config))
+        payload.update(_reasoning_options(config, _supported_efforts(config)))
     if tools:
         payload["tools"] = tools
         # "none" is how the API says "you may not call anything this turn". It matters
@@ -367,7 +425,7 @@ def stream_once(
         # asked to stop by prose alone, keeps emitting calls — as *text*, in whatever
         # pseudo-markup it was trained on (``<FUNCTION>web_search(...)</FUNCTION>``).
         # That text is indistinguishable from an answer, so it reaches the transcript,
-        # the journal, and anything he files. Withholding the schemas caused it;
+        # and anything he files. Withholding the schemas caused it;
         # sending them with tool_choice="none" is the fix.
         payload["tool_choice"] = tool_choice
     # The answer's cap plus the room thinking will take out of the ceiling, never the cap on
@@ -427,6 +485,16 @@ def stream_once(
 
     if response.status_code == 400 and "reasoning" in payload and _refuses_reasoning(response):
         response.close()
+        # Said out loud. The match is wide — any 400 that mentions reasoning — so it would also
+        # swallow a provider refusing a request for *missing* reasoning (DeepSeek documents a
+        # 400 for that once tools are present) and quietly send it again with thinking off.
+        # Whether that happens is a question for the server log, and it could not be answered.
+        print(
+            f"[kith] {config.model} refused the reasoning field "
+            f"({json.dumps(payload.get('reasoning'))}); sending again without it. "
+            f"Provider said: {failed_body[:300]}",
+            flush=True,
+        )
         payload.pop("reasoning")
         try:
             response = _post(url, payload, headers)
@@ -469,15 +537,24 @@ def stream_once(
     # saying `length` on both. See `REASONING_SHARE`.
     finish = ""
     # The upstream's own word for it, which OpenRouter passes beside its normalised one. It is
-    # the only place a Gemini `MALFORMED_FUNCTION_CALL` shows: the normalised reason for that is
-    # "error", with no `error` object, no content, no call and a zero bill — so without this the
-    # loop sees a round that simply had nothing in it. See `agent_loop._MALFORMED_CALL`.
+    # the only place a Gemini `MALFORMED_FUNCTION_CALL` or `MALFORMED_RESPONSE` shows: the
+    # normalised reason is "error" or "stop", with no `error` object, no content and no call — so
+    # without this the loop sees a round that simply had nothing in it. See `agent_loop._MALFORMED`.
     native = ""
     generation = ""
     # Which of the upstream's service tiers served it — "flex", "priority", "default" — as
     # OpenRouter passes it on each chunk. A host pin like `openai/flex` is a preference with
     # fallbacks on, so this is the only record of whether the cheaper tier actually took it.
     tier = ""
+    # Encrypted thought signatures (`reasoning.encrypted` inside `delta.reasoning_details`), keyed
+    # by the upstream call id they sign. Gemini 3/4 attach one to the first tool call of a step and
+    # expect it back on the replayed assistant message; dropping it degrades multi-step tool state.
+    signatures: dict[str, dict] = {}
+    first_signature: dict | None = None
+    #: The round's own reasoning (`reasoning.text` / `reasoning.summary` details), its streamed
+    #: fragments merged back into whole blocks. It goes back to the model with the round — see
+    #: `_merge_thought` and `tests/test_his_own_reasoning_goes_back_with_the_round.py`.
+    thoughts: list[dict] = []
     try:
         for raw_line in response.iter_lines(decode_unicode=True):
             if not raw_line:
@@ -531,6 +608,19 @@ def stream_once(
             reasoning = delta.get("reasoning") or delta.get("reasoning_content")
             if reasoning:
                 yield {"type": "delta", "role": "reasoning", "text": reasoning}
+            for detail in delta.get("reasoning_details") or []:
+                if isinstance(detail, dict) and detail.get("type") in _THOUGHT_TYPES:
+                    _merge_thought(thoughts, detail)
+                if (
+                    isinstance(detail, dict)
+                    and detail.get("type") == "reasoning.encrypted"
+                    and detail.get("data")
+                ):
+                    kept = {k: detail[k] for k in ("type", "data", "format", "index") if k in detail}
+                    if detail.get("id"):
+                        signatures[str(detail["id"])] = kept
+                    elif first_signature is None:
+                        first_signature = kept
             content = delta.get("content")
             if content:
                 answer += content
@@ -556,15 +646,68 @@ def stream_once(
     finally:
         response.close()
 
-    tool_calls = [
-        {"id": slot["id"], "function": {"name": slot["name"], "arguments": slot["arguments"]}}
-        for _, slot in sorted(calls.items())
-        if slot["name"]
-    ]
+    tool_calls = []
+    for position, (_, slot) in enumerate(sorted(calls.items())):
+        if not slot["name"]:
+            continue
+        call_entry: dict[str, Any] = {
+            "id": slot["id"],
+            "function": {"name": slot["name"], "arguments": slot["arguments"]},
+        }
+        sig = signatures.get(str(slot["id"] or "")) or (first_signature if position == 0 else None)
+        if sig is not None:
+            call_entry["thought_signature"] = sig
+        # On the first call, the way OpenRouter's own provider attaches a step's details: one
+        # place per round, which the transcript keeps and the replay finds again.
+        if position == 0 and thoughts:
+            call_entry["reasoning"] = thoughts
+            # Which model thought it — it goes back to that model and no other (`_to_openai`).
+            call_entry["reasoning_model"] = config.model
+        tool_calls.append(call_entry)
     stats = _stats(usage, time.time() - started, config.model, served_by, finish, generation, native, tier)
     if stats is not None:
         stats["prefix"] = fingerprint(payload)
-    yield {"type": "turn", "content": answer, "tool_calls": tool_calls, "stats": stats}
+    ended: dict[str, Any] = {"type": "turn", "content": answer, "tool_calls": tool_calls, "stats": stats}
+    if thoughts and not tool_calls:
+        # A plain answer has no call to carry its reasoning, so it rides on the round itself
+        # and goes back, on later turns, with the answer it led to. See `_merge_thought`.
+        ended["reasoning"] = thoughts
+        ended["reasoning_model"] = config.model
+    yield ended
+
+
+#: The reasoning details that are the model's own thinking, as opposed to an encrypted signature.
+_THOUGHT_TYPES = frozenset({"reasoning.text", "reasoning.summary"})
+
+
+def _merge_thought(thoughts: list[dict], detail: dict) -> None:
+    """Add one streamed reasoning detail, joining it onto the block it continues.
+
+    A block arrives as many fragments of the same `type` and `index`, and a signature, when the
+    provider sends one, arrives as a fragment of its own after the text. The provider wants the
+    block back whole and unchanged, so fragments are joined, not kept one per chunk, and nothing
+    but the text is altered by the joining.
+
+    Sent back on the next request because a reasoning model that is handed its past actions
+    without the thinking behind them plans the whole task again, every round. Measured on the
+    request that killed the engine-sim turn on 2026-12-04: dropped, minimax-m4 reasoned to the cap
+    twice out of two; put back, it called a tool after 14,525 and 18,971 tokens. OpenRouter,
+    DeepSeek and MiniMax's own docs all say to pass it back; OpenCode does, for every turn.
+    """
+    field = "summary" if detail.get("type") == "reasoning.summary" else "text"
+    last = thoughts[-1] if thoughts else None
+    if (
+        last is not None
+        and last.get("type") == detail.get("type")
+        and last.get("index") == detail.get("index")
+    ):
+        for key, value in detail.items():
+            if key == field:
+                last[field] = str(last.get(field) or "") + str(value or "")
+            elif value is not None and key not in last:
+                last[key] = value
+        return
+    thoughts.append({key: value for key, value in detail.items() if value is not None})
 
 
 def fingerprint(payload: dict[str, Any]) -> dict[str, Any]:
@@ -637,7 +780,7 @@ def _writing(slot: dict) -> dict | None:
     return event
 
 
-def _to_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _to_openai(messages: list[dict[str, Any]], model: str = "") -> list[dict[str, Any]]:
     """Translate the agent loop's (Ollama-flavoured) history into OpenAI shape.
 
     Tool results follow their assistant tool-call turn in order, so we pair them
@@ -660,6 +803,7 @@ def _to_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if role == "assistant" and message.get("tool_calls"):
             pending_ids = []
             tool_calls = []
+            reasoning_details = []
             for i, call in enumerate(message["tool_calls"]):
                 function = call.get("function") or {}
                 call_id = f"call_{len(out)}_{i}"
@@ -673,18 +817,40 @@ def _to_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         },
                     }
                 )
+                # The round's own thinking first, as the model produced it, then the signature —
+                # to the model that thought it and no other. One model's reasoning is not another's
+                # to read, and Anthropic and Gemini refuse blocks they did not sign. `model` blank
+                # (a caller with no model in hand) sends it, as before.
+                if not model or call.get("reasoning_model") == model:
+                    reasoning_details.extend(
+                        dict(d) for d in call.get("reasoning") or [] if isinstance(d, dict)
+                    )
+                sig = call.get("thought_signature")
+                if isinstance(sig, dict) and sig.get("type") == "reasoning.encrypted" and sig.get("data"):
+                    reasoning_details.append({**sig, "id": call_id})
                 pending_ids.append(call_id)
             text = message.get("content")
             text = text.strip() if isinstance(text, str) else text
-            out.append({"role": "assistant", "content": text or None, "tool_calls": tool_calls})
+            entry: dict[str, Any] = {"role": "assistant", "content": text or None, "tool_calls": tool_calls}
+            if reasoning_details:
+                entry["reasoning_details"] = reasoning_details
+            out.append(entry)
         elif role == "tool":
             call_id = pending_ids.pop(0) if pending_ids else f"call_{len(out)}"
-            out.append({"role": "tool", "tool_call_id": call_id, "content": message.get("content", "")})
+            # Text, not the JSON envelope the turn keeps it in — see `llm.tool_text`.
+            out.append(
+                {"role": "tool", "tool_call_id": call_id, "content": as_text(message.get("content", ""))}
+            )
         else:
             # Content may be a string or already a list of parts (an image the person
             # attached). Passed through as-is either way: rebuilding it here would mean
             # this function knowing about modalities, which is the route's business.
-            out.append({"role": role, "content": message.get("content", "")})
+            entry = {"role": role, "content": message.get("content", "")}
+            # A closing answer's reasoning, to the model that thought it — as on a call above.
+            thought = message.get("reasoning") if role == "assistant" else None
+            if thought and (not model or message.get("reasoning_model") == model):
+                entry["reasoning_details"] = [dict(d) for d in thought if isinstance(d, dict)]
+            out.append(entry)
     return out
 
 

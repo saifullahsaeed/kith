@@ -431,7 +431,9 @@ def render(mapped: dict[str, Any]) -> str:
                     f"  {symbol['line']:>5}  {'  ' * symbol['depth']}{symbol['kind']} {symbol['name']}"
                 )
         if entry.get("hidden"):
-            out.append(f"         … {entry['hidden']} more in this file — `outline` it to see them")
+            out.append(
+                f"         … {entry['hidden']} more in this file — `repo_map` with `paths` set to it shows them"
+            )
         out.append("")
 
     shown, found = mapped["files_shown"], mapped["files_found"]

@@ -8,18 +8,15 @@
 
 import { Menu, app, session } from "electron";
 
-import { UA_TOKEN } from "./config";
-
-/**
- * Permissions the renderer is allowed to have.
- *
- * Notifications is the only one the UI actually asks for — see the unread-message
- * hook in web/src/hooks/use-messages.ts. Everything else is denied.
- */
-const ALLOWED_PERMISSIONS = new Set(["notifications"]);
+import { BACKEND_ORIGIN, UA_TOKEN } from "./config";
+import { mayGrant, type PermissionAsk } from "./permissions";
+import { fileMenu, installCloseTab } from "./window/close-tab";
 
 /**
  * Deny every permission the app doesn't need.
+ *
+ * Two are granted, and `permissions.ts` says exactly when: notifications, and the
+ * microphone for push to talk — audio only, Kith's own page only, main frame only.
  *
  * This is not belt-and-braces. With no handler installed, Electron **grants every
  * permission automatically** — camera, microphone, screen capture, clipboard read,
@@ -33,16 +30,28 @@ const ALLOWED_PERMISSIONS = new Set(["notifications"]);
  */
 export function lockDownPermissions(): void {
   const target = session.defaultSession;
-  const decide = (permission: string): boolean => {
-    const allowed = ALLOWED_PERMISSIONS.has(permission);
-    if (!allowed) console.warn(`[kith] denied permission request: ${permission}`);
+  const decide = (permission: string, ask: PermissionAsk): boolean => {
+    const allowed = mayGrant(permission, ask, BACKEND_ORIGIN);
+    if (!allowed) {
+      const what = ask.mediaTypes?.length ? ` (${ask.mediaTypes.join("+")})` : "";
+      console.warn(`[kith] denied permission request: ${permission}${what} from ${ask.origin ?? "?"}`);
+    }
     return allowed;
   };
 
-  target.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(decide(permission));
+  target.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    const media = "mediaTypes" in details ? details.mediaTypes : undefined;
+    callback(decide(permission, { origin: details.requestingUrl, isMainFrame: details.isMainFrame, mediaTypes: media }));
   });
-  target.setPermissionCheckHandler((_contents, permission) => decide(permission));
+  // The check is the synchronous path — `navigator.permissions.query`, and Chromium asking
+  // before it opens a device. It names one media type rather than a list.
+  target.setPermissionCheckHandler((_contents, permission, requestingOrigin, details) =>
+    decide(permission, {
+      origin: details.requestingUrl || requestingOrigin,
+      isMainFrame: details.isMainFrame,
+      mediaTypes: details.mediaType ? [details.mediaType] : undefined,
+    }),
+  );
 }
 
 /**
@@ -54,10 +63,13 @@ export function lockDownPermissions(): void {
  */
 export function installApplicationMenu(): void {
   const isMac = process.platform === "darwin";
+  // The page's answer to Close Tab, wired with the menu item that asks.
+  installCloseTab();
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       ...(isMac ? [{ role: "appMenu" as const }] : []),
-      { role: "fileMenu" },
+      // Not the `fileMenu` role: that one binds Cmd+W to Close Window. See `window/close-tab.ts`.
+      fileMenu(),
       { role: "editMenu" },
       { role: "viewMenu" },
       { role: "windowMenu" },

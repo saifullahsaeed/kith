@@ -21,6 +21,7 @@
  */
 
 import { unwrap } from "@/lib/tool-envelope";
+import { legacyCall } from "@/lib/tool-legacy";
 
 export { shortPath } from "@/lib/tool-language";
 
@@ -207,6 +208,8 @@ function browserDigest(command: string, r: Obj, args?: Args): string {
 
 /** The one useful fact about what came back, or "" when the row already says it all. */
 export function digestOf(name: string, args: Args, wrapped: unknown): string {
+  // A merged tool answers exactly as the tool its action used to be, so it is digested as that one.
+  ({ name, args } = legacyCall(name, args));
   const { value, failed } = unwrap(wrapped);
   if (failed) return "";
   const r: Obj = isObj(value) ? value : {};
@@ -337,10 +340,6 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
     case "browse_page":
     case "fetch_url":
       return r.how === "rendered in a browser" ? "rendered in a browser" : r.how ? "downloaded" : "";
-    case "search_sources":
-      return list ? (list.length ? plural(list.length, "hit") : "nothing found") : "";
-    case "read_source":
-      return short(r.title ?? r.note);
     case "remember":
       return r.level ? `${s(r.level)} · importance ${s(r.importance)}` : "";
     case "recall":
@@ -349,8 +348,14 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
       return r.forgotten === false ? "not found" : "";
     case "set_memory_level":
       return s(r.level);
-    case "read_journal":
-      return typeof r.total === "number" ? plural(r.total, "entry", "entries") : "";
+    case "tasks": {
+      // "3 tasks, 2 done" — the list as it stands after the call, which is what the result is.
+      const list = Array.isArray(r.tasks) ? (r.tasks as unknown[]).filter(isObj) : [];
+      if (!list.length) return "list cleared";
+      const done = list.filter((one) => one.status === "done").length;
+      return `${plural(list.length, "task")}, ${done} done`;
+    }
+    // The board's tools, retired with it; their digests stay for the transcripts that hold them.
     case "add_task":
       if (r.duplicate) return "already there";
       return r.id ? `#${s(r.id)} · ${s(r.status)}` : "";
@@ -407,8 +412,6 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
       if (!answers.length) return "";
       return answers.every((one) => isObj(one) && one.skipped) ? "you skipped it" : "answered";
     }
-    case "reach_out":
-      return r.sent ? "in Alerts" : "";
     case "read_skill":
       return r.instructions ? "" : "already open";
     case "read_design_system":

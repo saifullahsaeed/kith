@@ -42,12 +42,15 @@ _SKILL_TOOLS = ("read_skill",)
 _CODE_TOOLS = (
     "read_file",
     "repo_map",
+    "search",
+    "check",
+    # Merged away; still in older transcripts.
     "grep",
     "glob",
     "changes",
     "check_code",
+    "symbols",
     "find_symbol",
-    # Merged away; still in older transcripts.
     "outline",
     "list_files",
     "diagnostics",
@@ -310,7 +313,15 @@ _SUBJECT_KEYS = ("path", "pattern", "command", "query", "name", "id")
 #:
 #: An exception rather than a reordering: moving `name` up would change the subject of every
 #: tool to fix it for one.
-_SUBJECT_FIRST = {"find_symbol": "name", "rename_symbol": "symbol", "start_process": "name"}
+_SUBJECT_FIRST = {
+    "search": "name",
+    "symbols": "name",
+    "process": "name",
+    # Older transcripts.
+    "find_symbol": "name",
+    "rename_symbol": "symbol",
+    "start_process": "name",
+}
 
 #: The `Line.key`s that `itemise` can break down, in the order a screen should show them. Every
 #: other line — persona, system prompt, live block, project region, the three kinds of tool
@@ -331,7 +342,12 @@ ITEMISED_KEYS = ("code", "tool_results", "skills")
 #: deliberately out: `ls` is a look and `rm -rf` is not, and the arguments cannot tell them apart.
 #: Where it cannot be known, claim nothing — an overstated figure is one the person has to go and
 #: check, which is worth less than no figure.
-_A_LOOK = frozenset(_CODE_TOOLS + _SKILL_TOOLS)
+#: `symbols` with no action is a find (its default); with one, only `symbols.find` is a look.
+_A_LOOK = frozenset(
+    _CODE_TOOLS
+    + _SKILL_TOOLS
+    + ("search.files", "search.text", "search.definitions", "check.code", "symbols.find")
+)
 
 
 @dataclass(frozen=True)
@@ -396,6 +412,11 @@ def itemise(
             if isinstance(value, (str, int)) and not isinstance(value, bool) and str(value):
                 subject = str(value)
                 break
+        # A merged tool's action is part of what the call was: `symbols` find is a look whose
+        # later call supersedes the earlier, `symbols` rename is a change that does not.
+        action = pending.get("action")
+        if isinstance(action, str) and action:
+            name = f"{name}.{action}"
         # Consumed: the next tool result without its own assistant turn in front of it has no
         # arguments of its own, and inheriting the previous call's would name the wrong file.
         pending = {}

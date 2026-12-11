@@ -124,7 +124,7 @@ describe("the one connection", () => {
 
   it("always delivers events that belong to no conversation", () => {
     // A change made from the control panel carries no conversation, and a consumer scoped to one
-    // that ignored those would miss the board moving.
+    // that ignored those would miss it.
     const mine = vi.fn();
     renderHook(() => useServerEvent("task", mine, "c-1"));
 
@@ -147,6 +147,19 @@ describe("what a change makes stale", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["permissions"] });
   });
 
+  it("refreshes every task list when an agent moves", () => {
+    /* A task or step handed to an agent shows that agent's state beside it, so an agent starting,
+     * reporting or closing changes the chip. Whole family, like the trees: the change names the
+     * agent's session, and the list that shows it is its handler's. */
+    const { client, invalidate } = watched();
+    mount(client);
+
+    Sources().emit("agents", "agent-1");
+    vi.advanceTimersByTime(60);
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workingOn"] });
+  });
+
   it("makes a turn's own conversation stale, and only that one", () => {
     /* Both of this turn's per-conversation readings — the transcript it just grew, and what that
      * did to the context window. Scoped, because a bare prefix here made every open chat refetch
@@ -166,9 +179,20 @@ describe("what a change makes stale", () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["context", "c-2"] });
   });
 
+  it("refreshes only that conversation's task list when its tasks move", () => {
+    const { client, invalidate } = watched();
+    mount(client);
+
+    Sources().emit("task", "c-1");
+    vi.advanceTimersByTime(60);
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workingOn", "c-1"] });
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["brain"] });
+  });
+
   it("coalesces a burst into one round of invalidation per key", () => {
-    // A turn that files three tasks publishes three `task` events inside a few milliseconds. Before
-    // the cache, that was three rounds of every subscriber's own refetch.
+    // A burst of `task` events inside a few milliseconds. Before the cache, that was three rounds
+    // of every subscriber's own refetch.
     const { client, invalidate } = watched();
     mount(client);
 
@@ -232,7 +256,8 @@ describe("what a change makes stale", () => {
     vi.advanceTimersByTime(60);
 
     expect(invalidate).not.toHaveBeenCalledWith();
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["brain"] });
+    // `task` is a conversation's task list now; with no conversation named it is every list.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workingOn"] });
   });
 
   it("treats the server's own resync the same way", () => {

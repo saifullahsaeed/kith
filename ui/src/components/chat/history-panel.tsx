@@ -264,8 +264,7 @@ export function HistoryPanel({
   /* Names and statuses for the project rows.
    *
    * The same `["projects"]` the control panel holds, so asking for it here is free when that is
-   * already loaded, and a `project` change refreshes both at once. It carries no task counts —
-   * the open project's "6/13" comes from its own board; see `fetchProjectProgress`. */
+   * already loaded, and a `project` change refreshes both at once. */
   const { data: projects = [] } = useQuery({
     queryKey: keys.projects(),
     queryFn: fetchProjects,
@@ -341,31 +340,6 @@ export function HistoryPanel({
       next.set(id, !agentsOpen(id));
       return next;
     });
-
-  /* How far each *open* project has got: tasks done of the tasks not dropped — the "6/13" the
-   * session bar shows.
-   *
-   * `/api/projects` is names and statuses only, on purpose, and `/api/brain` (which has the
-   * counts) is the whole database — its route explains why this panel must not ask for it. One
-   * project's board is about 11KB, and only the open one is asked for — normally exactly one.
-   * Under `["task", …]`, so the `task` change that moves a card invalidates it with no extra
-   * wiring. */
-  const openIds = shownProjects
-    .filter(isOpen)
-    .map((group) => group.projectId)
-    .filter((id): id is number => id !== null);
-  const boards = useQueries({
-    queries: openIds.map((id) => ({
-      queryKey: ["task", "project", id] as const,
-      queryFn: () => fetchProjectProgress(id),
-      staleTime: 30_000,
-    })),
-  });
-  const progressOf = new Map<number, Progress>();
-  openIds.forEach((id, at) => {
-    const found = boards[at]?.data;
-    if (found && found.total > 0) progressOf.set(id, found);
-  });
 
   /** Start a chat in a project, and keep that project open while it is being started. */
   const startIn = (projectId: number | null) => {
@@ -513,7 +487,7 @@ export function HistoryPanel({
       <div className="px-3 pt-3 pb-2">
         <label
           className={cn(
-            "border-input bg-muted/50 flex h-[34px] cursor-text items-center gap-2 rounded-[10px] border px-3 text-[13px] transition-colors",
+            "border-input bg-muted/50 flex h-[34px] cursor-text items-center gap-2 rounded-[10px] border px-3 text-ui transition-colors",
             "focus-within:border-ring",
           )}
         >
@@ -539,7 +513,7 @@ export function HistoryPanel({
               <X className="size-3.5" />
             </button>
           ) : (
-            <kbd className={cn("shrink-0 font-mono text-[11px]", FAINT)}>
+            <kbd className={cn("shrink-0 font-mono text-ui-xs", FAINT)}>
               ⌘K
             </kbd>
           )}
@@ -572,16 +546,16 @@ export function HistoryPanel({
                       )}
                     >
                       <span className="flex items-baseline gap-2">
-                        <span className="min-w-0 flex-1 truncate text-[13px]">
+                        <span className="min-w-0 flex-1 truncate text-ui">
                           {hit.title}
                         </span>
                         {/* Who said it, because "did I ask for that or did he offer it" is
                             most of why you are looking. */}
-                        <span className={cn("shrink-0 text-[11px]", FAINT)}>
+                        <span className={cn("shrink-0 text-ui-xs", FAINT)}>
                           {hit.role === "user" ? "you" : "him"}
                         </span>
                       </span>
-                      <span className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">
+                      <span className="text-muted-foreground line-clamp-2 text-ui-xs leading-snug">
                         {hit.snippet}
                       </span>
                     </button>
@@ -646,7 +620,7 @@ export function HistoryPanel({
                     type="button"
                     onClick={() => navigate(pathForTab("projects"))}
                     className={cn(
-                      "hover:text-foreground rounded text-[11px] font-normal tracking-normal normal-case transition-colors",
+                      "hover:text-foreground rounded text-ui-xs font-normal tracking-normal normal-case transition-colors",
                       FAINT,
                     )}
                   >
@@ -663,11 +637,6 @@ export function HistoryPanel({
                     <ProjectRow
                       group={group}
                       open={open}
-                      progress={
-                        group.projectId === null
-                          ? undefined
-                          : progressOf.get(group.projectId)
-                      }
                       asking={
                         states.filter((one) => one.kind === "waiting").length
                       }
@@ -733,7 +702,7 @@ export function HistoryPanel({
                     >
                       Chats
                       <span className="flex-1" />
-                      <span className="text-[11px] font-normal tracking-normal tabular-nums">
+                      <span className="text-ui-xs font-normal tracking-normal tabular-nums">
                         {chats.items.length}
                       </span>
                     </BandLabel>
@@ -770,14 +739,14 @@ export function HistoryPanel({
                   onClick={() =>
                     setLimit((was) => Math.min(MAX, was + 2 * PAGE))
                   }
-                  className="text-muted-foreground hover:text-foreground hover:bg-accent/50 mt-1 w-full rounded-[8px] px-2 py-2 text-[11px] transition-colors"
+                  className="text-muted-foreground hover:text-foreground hover:bg-accent/50 mt-1 w-full rounded-[8px] px-2 py-2 text-ui-xs transition-colors"
                 >
                   Load more
                 </button>
               ) : capped ? (
                 <p
                   className={cn(
-                    "px-2 py-2 text-center text-[10px] leading-snug",
+                    "px-2 py-2 text-center text-ui-2xs leading-snug",
                     FAINT,
                   )}
                 >
@@ -821,7 +790,7 @@ function BandLabel({
     <div
       {...rest}
       className={cn(
-        "flex items-center gap-1.5 px-2 pb-1.5 text-[10px] font-semibold tracking-[0.12em] uppercase",
+        "flex items-center gap-1.5 px-2 pb-1.5 text-ui-2xs font-semibold tracking-[0.12em] uppercase",
         first ? "pt-2.5" : "pt-3",
         tone === "kith" ? "text-kith" : FAINT,
         className,
@@ -861,22 +830,22 @@ function NeedCard({
 }) {
   const body = (
     <>
-      <span className="bg-kith/16 text-kith flex size-5 shrink-0 items-center justify-center rounded-[6px] text-[11px] font-bold">
+      <span className="bg-kith/16 text-kith flex size-5 shrink-0 items-center justify-center rounded-[6px] text-ui-xs font-bold">
         {glyph}
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span
           className={cn(
             "truncate",
-            mono ? "font-mono text-[12px]" : "text-[13px]",
+            mono ? "font-mono text-ui-sm" : "text-ui",
           )}
         >
           {title}
         </span>
-        <span className={cn("truncate text-[11px]", KITH_MUTED)}>{why}</span>
+        <span className={cn("truncate text-ui-xs", KITH_MUTED)}>{why}</span>
       </span>
       <span
-        className={cn("shrink-0 text-[10px] tabular-nums", FAINT)}
+        className={cn("shrink-0 text-ui-2xs tabular-nums", FAINT)}
         title={whenTitle}
       >
         {when}
@@ -989,11 +958,10 @@ function PermissionCard({
   );
 }
 
-/** A project's own row: fold, name, what is happening inside, and how far along it is. */
+/** A project's own row: fold, name, what is happening inside, and how many conversations. */
 function ProjectRow({
   group,
   open,
-  progress: known,
   asking,
   permitting,
   working,
@@ -1003,8 +971,6 @@ function ProjectRow({
 }: {
   group: Group;
   open: boolean;
-  /** Present only for an open project whose board has answered — see `fetchProjectProgress`. */
-  progress?: Progress;
   /** How many of its conversations are parked on a question, on a permission, and live — from
    *  the same `stateOf` its rows are drawn from, so a badge and a row cannot disagree. */
   asking: number;
@@ -1014,11 +980,9 @@ function ProjectRow({
   onNewChat: () => void;
   onOpenProjects: () => void;
 }) {
-  /* The number on the right answers the question the row's state raises. Folded, it is how many
-   * conversations are behind it — the reason to open it. Open, those are on screen, so it becomes
-   * how far the project has got: tasks done of the ones not dropped, the same "6/13" the session
-   * bar shows. A project with no tasks keeps its conversation count. */
-  const progress = open && known ? known : null;
+  /* The number on the right is how many conversations are in it. (Open, it used to become how far
+   * the project's board had got — "6/13" tasks done; the board went, and tasks are each
+   * conversation's own now.) */
   return (
     // Sticky, so the project you are looking at is named while you are inside it. The rail's own
     // background under it, so the rows scrolling past do not show through.
@@ -1038,7 +1002,7 @@ function ProjectRow({
           onClick={onToggle}
           className={cn(
             ROW,
-            "hover:bg-accent/50 items-center gap-2 px-2 py-1.5 text-[13px] font-normal",
+            "hover:bg-accent/50 items-center gap-2 px-2 py-1.5 text-ui font-normal",
             open
               ? "text-foreground"
               : group.finished
@@ -1091,18 +1055,12 @@ function ProjectRow({
           ) : null}
           <span
             className={cn(
-              "shrink-0 text-[11px] tabular-nums transition-opacity group-focus-within/heading:opacity-0 group-hover/heading:opacity-0",
+              "shrink-0 text-ui-xs tabular-nums transition-opacity group-focus-within/heading:opacity-0 group-hover/heading:opacity-0",
               FAINT,
             )}
-            title={
-              progress
-                ? `${progress.done} of ${progress.total} tasks done`
-                : `${group.items.length} ${group.items.length === 1 ? "conversation" : "conversations"}`
-            }
+            title={`${group.items.length} ${group.items.length === 1 ? "conversation" : "conversations"}`}
           >
-            {progress
-              ? `${progress.done}/${progress.total}`
-              : group.items.length}
+            {group.items.length}
           </span>
         </button>
       </ItemMenu>
@@ -1136,7 +1094,7 @@ function Badge({
     <span
       title={title}
       className={cn(
-        "flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-[5px] text-[10px] font-bold tabular-nums",
+        "flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-[5px] text-ui-2xs font-bold tabular-nums",
         tone === "kith" ? "bg-kith/16 text-kith" : "bg-roam/16 text-roam",
       )}
     >
@@ -1260,9 +1218,9 @@ function ProjectChatRow({
       >
         <StateDot state={state} className="mt-[7px]" />
         <span className="flex min-w-0 flex-1 flex-col gap-px">
-          <span className="truncate text-[13px]">{rowTitle(item.title)}</span>
+          <span className="truncate text-ui">{rowTitle(item.title)}</span>
           {sub.text ? (
-            <span className={cn("truncate text-[11px]", sub.tone)}>
+            <span className={cn("truncate text-ui-xs", sub.tone)}>
               {sub.text}
             </span>
           ) : null}
@@ -1300,7 +1258,7 @@ function ChatRow({
             : "text-foreground/80 hover:bg-accent/50",
         )}
       >
-        <span className="min-w-0 flex-1 truncate text-[13px]">
+        <span className="min-w-0 flex-1 truncate text-ui">
           {rowTitle(item.title)}
         </span>
         {/* The same states as a project's rows, as a dot beside the stamp — absent when there is
@@ -1309,7 +1267,7 @@ function ChatRow({
           <StateDot state={state} className="self-center" />
         ) : null}
         <span
-          className={cn("shrink-0 text-[11px] tabular-nums", FAINT)}
+          className={cn("shrink-0 text-ui-xs tabular-nums", FAINT)}
           title={`${dayLabel(item.updatedAt)} ${time(item.updatedAt)}`}
         >
           {stamp(item.updatedAt)}
@@ -1361,7 +1319,7 @@ export function AgentsUnder({
         title={open ? "Fold its agents away" : "Show the agents this chat started"}
         className={cn(
           ROW,
-          "hover:bg-accent/40 hover:text-foreground items-center gap-1.5 py-0.5 pr-2 text-[11px]",
+          "hover:bg-accent/40 hover:text-foreground items-center gap-1.5 py-0.5 pr-2 text-ui-xs",
           FAINT,
         )}
         style={{ paddingInlineStart: indent }}
@@ -1432,9 +1390,9 @@ function AgentList({
             >
               <AgentDot look={look} className="mt-[6px]" />
               <span className="flex min-w-0 flex-1 flex-col gap-px">
-                <span className="truncate text-[12.5px]">{node.name}</span>
+                <span className="truncate text-ui">{node.name}</span>
                 {node.lastSaid ? (
-                  <span className={cn("truncate text-[11px]", FAINT)}>{node.lastSaid}</span>
+                  <span className={cn("truncate text-ui-xs", FAINT)}>{node.lastSaid}</span>
                 ) : null}
               </span>
             </button>
@@ -1447,7 +1405,7 @@ function AgentList({
             type="button"
             onClick={() => setClosed((was) => !was)}
             aria-pressed={closed}
-            className={cn(ROW, "hover:text-foreground py-0.5 pr-2 text-[11px]", FAINT)}
+            className={cn(ROW, "hover:text-foreground py-0.5 pr-2 text-ui-xs", FAINT)}
             style={{ paddingInlineStart: start }}
           >
             {closed ? "Hide closed" : `Show ${hidden} closed`}
@@ -1456,32 +1414,6 @@ function AgentList({
       ) : null}
     </ul>
   );
-}
-
-/* ── Project progress ─────────────────────────────────────────────────── */
-
-interface Progress {
-  done: number;
-  total: number;
-}
-
-/** One project's tasks, counted: done, of every task not dropped. Zero on any failure — the row
- *  then keeps its conversation count, which is a smaller loss than a rail that will not draw. */
-async function fetchProjectProgress(projectId: number): Promise<Progress> {
-  try {
-    const response = await fetch(`/api/projects/${projectId}/tasks`);
-    if (!response.ok) return { done: 0, total: 0 };
-    const body = (await response.json()) as {
-      tasks?: { status?: string }[];
-    } | null;
-    const tasks = body?.tasks ?? [];
-    return {
-      done: tasks.filter((one) => one.status === "done").length,
-      total: tasks.filter((one) => one.status !== "dropped").length,
-    };
-  } catch {
-    return { done: 0, total: 0 };
-  }
 }
 
 /* ── Grouping ───────────────────────────────────────────────────────────── */

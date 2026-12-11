@@ -24,9 +24,11 @@ import { ANIMATION_DURATION } from "./disclosure";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { callText, describeCall } from "@/lib/tool-language";
+import { legacyName } from "@/lib/tool-legacy";
 import { digestOf, outcomeOf, type Outcome } from "@/lib/tool-row";
 import { useProjectRoot } from "@/lib/project-root";
 import { ToolArgs, ToolResultBody, parseArgs } from "@/components/assistant-ui/tool-result";
+import { LiveOutput, liveOutputOf } from "@/components/assistant-ui/live-output";
 import { Button } from "@/components/ui/button";
 
 
@@ -262,20 +264,20 @@ function ToolFallbackTrigger({
           )}
         </span>
         {call.badge ? (
-          <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-px text-[10px] font-medium">
+          <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-px text-ui-2xs font-medium">
             {call.badge}
           </span>
         ) : null}
         {outcome?.ranAs ? (
           <span
-            className="bg-muted text-muted-foreground/80 shrink-0 rounded px-1.5 py-px font-mono text-[10px]"
+            className="bg-muted text-muted-foreground/80 shrink-0 rounded px-1.5 py-px font-mono text-ui-2xs"
             title={`${toolName} is a retired name — this ran as ${outcome.ranAs}`}
           >
             ran as {outcome.ranAs}
           </span>
         ) : null}
         {recovered ? (
-          <span className="bg-roam-soft text-roam shrink-0 rounded px-1.5 py-px text-[10px] font-medium">
+          <span className="bg-roam-soft text-roam shrink-0 rounded px-1.5 py-px text-ui-2xs font-medium">
             recovered
           </span>
         ) : null}
@@ -310,7 +312,7 @@ function ToolFallbackTrigger({
         <span
           data-slot="tool-fallback-trigger-reason"
           className={cn(
-            "block w-full truncate ps-5.5 pt-0.5 text-[11.5px] leading-snug",
+            "block w-full truncate ps-5.5 pt-0.5 text-ui-sm leading-snug",
             state === "refused" ? "text-kith/80" : "text-destructive/80",
           )}
         >
@@ -630,6 +632,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   argsText,
   result,
   status,
+  artifact,
   addResult,
   resume,
   interrupt,
@@ -653,14 +656,16 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   /* Recovered: this call worked, and the last call of the same tool before it in this message did
    * not. A failure followed by its own fix is routine — he tried a flag the command did not take,
    * then the right one — and without saying so a turn with four red rows reads as four problems
-   * when it had none left. A boolean out of the selector, so rows re-render only when it flips. */
+   * when it had none left. A boolean out of the selector, so rows re-render only when it flips.
+   * "The same tool" by its old name: a `process` start that failed is not fixed by a `process` check. */
+  const tool = legacyName(toolName, args);
   const recovered = useAuiState((state) => {
     if (outcome?.state !== "done") return false;
     const parts = state.message.parts;
     const at = parts.findIndex((part) => part.type === "tool-call" && part.toolCallId === toolCallId);
     for (let i = at - 1; i >= 0; i--) {
       const part = parts[i];
-      if (part?.type !== "tool-call" || part.toolName !== toolName) continue;
+      if (part?.type !== "tool-call" || legacyName(part.toolName, part.args) !== tool) continue;
       return part.result !== undefined && outcomeOf(part.toolName, part.result).state === "failed";
     }
     return false;
@@ -676,6 +681,9 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         digest={finished ? digestOf(toolName ?? "", args, result) : undefined}
         recovered={recovered}
       />
+      {/* What it is printing, while it runs — outside the disclosure, so it shows without
+          opening the row. Gone the moment the result lands; the result has all of it. */}
+      {status?.type === "running" && liveOutputOf(artifact) ? <LiveOutput text={liveOutputOf(artifact)} /> : null}
       <ToolFallbackContent>
         <ToolFallbackError status={status} />
         <ToolFallbackArgs

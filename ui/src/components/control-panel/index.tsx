@@ -5,8 +5,8 @@
  * forty-five components in it, and the pages share nothing but `props` and the furniture in
  * `chrome.tsx`, so the seams were already there.
  *
- * The open tab and open task come from the URL (react-router), so deep links, refresh, and
- * back/forward all work; project drill-down stays local state.
+ * The open tab comes from the URL (react-router), so deep links, refresh, and back/forward all
+ * work; project drill-down stays local state.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -14,10 +14,8 @@ import {
   BellRing,
   Brain,
   Clock,
-  FileText,
   FolderKanban,
   FolderTree,
-  NotebookPen,
   Repeat,
   Search,
   Sun,
@@ -25,25 +23,23 @@ import {
 } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { TaskDetailPage } from "@/components/control-panel/task-detail";
 import { useConfirm } from "@/components/ui/confirm";
 import { useNow } from "@/hooks/use-now";
 import {
   createBrainItem,
   deleteBrainItem,
   fetchBrain,
-  ingestSource,
   setMemoryLevel,
   updateBrainItem,
 } from "@/lib/backend/brain";
 import { keys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { Kbd, NavItem, NavLabel } from "./chrome";
+import { ScreenClose } from "@/components/ui/screen-close";
 import { PresencePill } from "@/components/shell/presence";
 import type { Presence } from "@/components/shell/chat-states";
 import { WorkspaceFiles } from "./files";
-import { matches, projectLabel } from "./format";
-import { Journal } from "./journal";
+import { matches } from "./format";
 import { Memories } from "./memories";
 import { Lifetime } from "./lifetime";
 import { Today } from "./today";
@@ -51,7 +47,6 @@ import { ProjectPage } from "./project-page";
 import { Projects } from "./projects";
 import { Reminders } from "./reminders";
 import { Schedules } from "./schedules";
-import { Sources } from "./sources";
 import { PanelError, PanelLoading, RETRY_EVERY, STALE_AFTER, StaleBanner } from "./panel-states";
 import { SearchPalette } from "./search-palette";
 import { useTimelinePages } from "./timeline-pages";
@@ -61,19 +56,14 @@ import { Layer, useLayer } from "@/hooks/use-layer";
 
 export function ControlPanel({
   tab,
-  openTask,
   onSelectTab,
-  onOpenTask,
   onNewConversation,
   onClose,
   presence,
 }: {
   tab: Tab;
-  openTask: number | null;
   onSelectTab: (tab: Tab) => void;
-  onOpenTask: (id: number) => void;
-  /** Start a chat inside a project (or none — a task may have no project), from that project's
-   *  page or a task's composer. */
+  /** Start a chat inside a project (or none), from that project's page. */
   onNewConversation?: (projectId: number | null) => void;
   onClose: () => void;
   /** Kith's presence, as the app's own bar says it — this screen covers that bar. */
@@ -91,7 +81,7 @@ export function ControlPanel({
     if (held instanceof HTMLElement && root.current && !root.current.contains(held)) held.blur();
   }, []);
   const [query, setQuery] = useState("");
-  // Work drills down: projects list → one project → one task.
+  // Work drills down: projects list → one project.
   const [openProject, setOpenProject] = useState<ProjectRef | null>(null);
   /* ⌘K search. It was a field that filtered the open page; it is a palette over everything now,
      and filtering the page is one of the things it can do (`query` is what that sets). */
@@ -145,8 +135,8 @@ export function ControlPanel({
    * was tuned to whether anything was happening — 3 seconds while a task was working, 20 otherwise,
    * later 30 flat as "a backstop" once events arrived.
    *
-   * None of that is here now. `task`, `project`, `message` and `process` all invalidate `["brain"]`
-   * through `STALE_ON`, so the board refetches when the board moves; refetch-on-focus is in the
+   * None of that is here now. `project`, `message` and `schedule` all invalidate `["brain"]`
+   * through `STALE_ON`, so the snapshot refetches when what it holds moves; refetch-on-focus is in the
    * cache's defaults, so coming back to the window asks once. What is left is Cmd-R, because it is
    * what someone would try, and it is one line rather than a lifecycle.
    */
@@ -190,14 +180,10 @@ export function ControlPanel({
     await updateBrainItem(kind, key, data);
     load();
   };
-  const ingest = async (input: { url?: string; text?: string; title?: string }) => {
-    await ingestSource(input);
-    load();
-  };
 
   const openTab = (t: Tab) => {
     setOpenProject(null);
-    onSelectTab(t); // drives the URL; clears any open task
+    onSelectTab(t); // drives the URL
   };
 
   /* Keyboard, at the panel level.
@@ -247,7 +233,7 @@ export function ControlPanel({
         return;
       }
       // A bare "/" is the other search convention, but only when not already typing — and not
-      // when the page has a search of its own that took it first (Journal does).
+      // when the page has a search of its own that took it first.
       if (event.key === "/" && !typing && !event.defaultPrevented && layer.frontmost()) {
         event.preventDefault();
         setPalette(true);
@@ -258,9 +244,8 @@ export function ControlPanel({
   }, [query, onClose, palette, layer]);
 
   const counts = snap?.counts ?? {};
-  /* The nav's numbers are what is there to *do*, not how much exists: plans waiting for your OK on
-     Projects, reminders still to fire, standing jobs that are on. */
-  const waiting = (snap?.tasks ?? []).filter((task) => task.status === "planning").length;
+  /* The nav's numbers are what is there to *do*, not how much exists: active projects, reminders
+     still to fire, standing jobs that are on. */
   const activeProjects = (snap?.projects ?? []).filter((project) => project.status === "active").length;
   const upcoming = (snap?.reminders ?? []).filter((reminder) => reminder.status === "pending").length;
   const standing = (snap?.schedules ?? []).filter((schedule) => schedule.status === "active").length;
@@ -316,7 +301,7 @@ export function ControlPanel({
           >
             <ArrowLeft className="size-[15px]" />
           </button>
-          <span className="truncate text-[13px] font-semibold">Control panel</span>
+          <span className="truncate text-ui font-semibold">Control panel</span>
         </div>
         <div className="flex flex-1 items-center px-5">
           {/* A button that opens the palette, as the board draws it. While a page filter is on it
@@ -327,8 +312,8 @@ export function ControlPanel({
               type="button"
               onClick={() => setPalette(true)}
               aria-haspopup="dialog"
-              aria-label={query ? `Search — this page is filtered to “${query}”` : "Search memory, journal, tasks, files"}
-              className="border-input bg-card text-muted-foreground/80 hover:border-ring/60 focus-visible:border-ring flex h-[30px] w-full items-center gap-2 rounded-lg border px-2.5 text-[13px] transition-colors outline-none"
+              aria-label={query ? `Search — this page is filtered to “${query}”` : "Search memory, projects, files"}
+              className="border-input bg-card text-muted-foreground/80 hover:border-ring/60 focus-visible:border-ring flex h-[30px] w-full items-center gap-2 rounded-lg border px-2.5 text-ui transition-colors outline-none"
             >
               <Search className="size-3.5 shrink-0" />
               {query ? (
@@ -337,7 +322,7 @@ export function ControlPanel({
                   <span className="shrink-0 text-xs">filtering this page</span>
                 </span>
               ) : (
-                <span className="flex-1 truncate text-left">Search memory, journal, tasks, files…</span>
+                <span className="flex-1 truncate text-left">Search memory, projects, files…</span>
               )}
               {query ? <span className="w-5 shrink-0" /> : <Kbd>⌘K</Kbd>}
             </button>
@@ -359,7 +344,7 @@ export function ControlPanel({
               control. The dot says whether a refetch is in flight; the words, when the answer on
               screen arrived. */}
           <span
-            className="text-muted-foreground/80 hidden items-center gap-1.5 font-mono text-[11px] tabular-nums sm:flex"
+            className="text-muted-foreground/80 hidden items-center gap-1.5 text-ui-xs tabular-nums sm:flex"
             title="Updates when something changes, and whenever you come back to the window"
           >
             <span
@@ -371,17 +356,7 @@ export function ControlPanel({
             {freshness}
           </span>
           {presence ? <PresencePill presence={presence} /> : null}
-          <span className="flex items-center gap-1.5">
-            <Kbd>Esc</Kbd>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close control panel"
-              className="text-muted-foreground hover:bg-muted/60 hover:text-foreground flex size-[30px] items-center justify-center rounded-lg transition-colors"
-            >
-              <X className="size-4" />
-            </button>
-          </span>
+          <ScreenClose onClose={onClose} label="Close control panel" />
         </div>
       </header>
 
@@ -398,8 +373,6 @@ export function ControlPanel({
           <NavItem
             icon={<FolderKanban />}
             active={tab === "projects"}
-            alert={waiting}
-            alertLabel={`${waiting} plan${waiting === 1 ? "" : "s"} waiting for your OK`}
             count={activeProjects}
             onClick={() => openTab("projects")}
           >
@@ -418,22 +391,16 @@ export function ControlPanel({
           <NavItem icon={<Brain />} active={tab === "memory"} count={counts.memories} onClick={() => openTab("memory")}>
             Memory
           </NavItem>
-          <NavItem icon={<NotebookPen />} active={tab === "journal"} count={counts.journal} onClick={() => openTab("journal")}>
-            Journal
-          </NavItem>
           <NavItem icon={<Clock />} active={tab === "lifetime"} onClick={() => openTab("lifetime")}>
             Lifetime
           </NavItem>
 
           <NavLabel>Library</NavLabel>
-          <NavItem icon={<FileText />} active={tab === "sources"} count={counts.sources} onClick={() => openTab("sources")}>
-            Sources
-          </NavItem>
           <NavItem icon={<FolderTree />} active={tab === "workspace"} onClick={() => openTab("workspace")}>
             Files
           </NavItem>
 
-          <div className="text-muted-foreground/80 mt-auto flex gap-1 border-t border-border px-2 pt-3 pb-0.5 text-[11px] whitespace-nowrap">
+          <div className="text-muted-foreground/80 mt-auto flex gap-1 border-t border-border px-2 pt-3 pb-0.5 text-ui-xs whitespace-nowrap">
             <span>⌘K search</span>
             <span className="text-muted-foreground/50">·</span>
             <span>⌘R refresh</span>
@@ -442,20 +409,15 @@ export function ControlPanel({
           </div>
         </nav>
 
-        {/* A task page manages its own scrolling — two panels, independently — so the
-            scroll container moves inside it. Everything else still scrolls here. */}
-        {/* A column so the stale banner can sit above whatever page is open — the task page
+        {/* A column so the stale banner can sit above whatever page is open — a project's page
             included, which is exactly the window's height and would be pushed off the bottom by
             anything placed inside its own scroller. */}
         <div className="flex min-w-0 flex-1 flex-col">
         {stale ? <StaleBanner since={board.dataUpdatedAt} now={now} /> : null}
-        <main
-          className={cn("min-h-0 min-w-0 flex-1", openTask != null ? "overflow-hidden" : "overflow-y-auto")}
-        >
+        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           {unreachable ? (
             <PanelError
               tab={tab}
-              task={openTask != null}
               error={board.error}
               since={board.errorUpdatedAt}
               now={now}
@@ -463,24 +425,7 @@ export function ControlPanel({
               onRetry={load}
             />
           ) : !snap ? (
-            <PanelLoading tab={tab} task={openTask != null} />
-          ) : openTask != null ? (
-            <div key={`task-${openTask}`} className="h-full animate-[kith-rise_0.35s_ease-out]">
-              <TaskDetailPage
-                taskId={openTask}
-                projects={snap.projects ?? []}
-                // Back goes where you came from: the project, or the projects list.
-                trail={openProject != null ? projectLabel(snap, openProject) : undefined}
-                onBack={() => onSelectTab("projects")}
-                onChanged={load}
-                onOpenTask={onOpenTask}
-                onOpenProject={(ref) => {
-                  onSelectTab("projects");
-                  setOpenProject(ref);
-                }}
-                onNewConversation={onNewConversation}
-              />
-            </div>
+            <PanelLoading tab={tab} />
           ) : openProject != null ? (
             <div
               key={`project-${openProject}`}
@@ -491,7 +436,6 @@ export function ControlPanel({
                 snap={snap}
                 projectRef={openProject}
                 onBack={() => setOpenProject(null)}
-                onOpenTask={onOpenTask}
                 onNewConversation={onNewConversation}
               />
             </div>
@@ -500,7 +444,7 @@ export function ControlPanel({
               key={tab}
               // Generous rather than unbounded. These are lists of cards, so the width is
               // useful — but a 2,000px line of prose inside one is worse than a gutter, and
-              // some of these hold his notes and journal entries.
+              // some of these hold his notes.
               className="animate-[kith-rise_0.35s_ease-out] px-10 pt-7 pb-7"
             >
               {tab === "overview" ? (
@@ -509,11 +453,6 @@ export function ControlPanel({
                   timeline={timeline}
                   query={query}
                   onNavigate={openTab}
-                  onOpenProject={(ref) => {
-                    onSelectTab("projects");
-                    setOpenProject(ref);
-                  }}
-                  onOpenTask={onOpenTask}
                   create={create}
                 />
               ) : tab === "lifetime" ? (
@@ -522,21 +461,16 @@ export function ControlPanel({
                   events={timeline.filter((event) => matches(query, event.text))}
                   searching={query.trim() !== ""}
                   paging={paging}
-                  onOpenTask={onOpenTask}
                   onNavigate={openTab}
                 />
               ) : tab === "memory" ? (
                 <Memories {...props} snap={snap} />
-              ) : tab === "journal" ? (
-                <Journal snap={snap} query={query} remove={remove} onNavigate={openTab} onOpenProject={(ref) => { onSelectTab("projects"); setOpenProject(ref); }} />
               ) : tab === "projects" ? (
                 <Projects {...props} snap={snap} onOpenProject={setOpenProject} />
               ) : tab === "reminders" ? (
                 <Reminders {...props} snap={snap} />
               ) : tab === "schedules" ? (
                 <Schedules {...props} snap={snap} />
-              ) : tab === "sources" ? (
-                <Sources snap={snap} query={query} remove={remove} ingest={ingest} onNewConversation={onNewConversation} />
               ) : (
                 <WorkspaceFiles />
               )}
@@ -560,7 +494,6 @@ export function ControlPanel({
           onSelectTab("projects");
           setOpenProject(id);
         }}
-        onOpenTask={onOpenTask}
       />
     </div>
   );

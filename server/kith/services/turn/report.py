@@ -30,6 +30,7 @@ from collections import Counter
 from kith.config import default_config
 from kith.llm import ledger
 from kith.llm.budget import SEED_CHARS_PER_TOKEN, message_chars
+from kith.llm.tool_text import as_text
 from kith.services import conversations, project_context
 from kith.services.turn.prompt import as_sent as prompt_as_sent
 from kith.settings import AGENT_DB_PATH
@@ -303,45 +304,19 @@ def _calls_of(message: dict) -> list[dict]:
 def _preview(message: dict) -> str:
     """A line you can scan, which is not the same job as the message body.
 
-    A tool result's content is `json.dumps(result)`, and a result that was itself a JSON string
-    comes out doubly encoded — the first version of this listed `"\\"ok\\": true, \\"result\\":
-    {\\"name\\": ...` for every tool row, which is unreadable and is most of the list. Unwrapped
-    here and only here: the detail pane still shows the literal text the provider receives, since
-    that is the entire point of the screen.
+    A tool result is kept as a JSON envelope inside the turn and sent as text (`llm.tool_text`), so
+    it is previewed — and shown whole, in `one_message` — as the text the provider receives.
     """
     content = message.get("content")
     if isinstance(content, list):
         # An attachment-carrying message: its parts, not a JSON dump of the envelope.
         text = " ".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
     else:
-        text = _unwrapped(str(content or "")) if message.get("role") == "tool" else str(content or "")
+        text = as_text(str(content or "")) if message.get("role") == "tool" else str(content or "")
     if not text.strip() and message.get("tool_calls"):
         names = [str((call.get("function") or {}).get("name") or "") for call in message["tool_calls"]]
         text = f"calls {', '.join(n for n in names if n)}"
     return _one_line(text)
-
-
-def _unwrapped(text: str) -> str:
-    """The readable part of a JSON-encoded tool result, or the text unchanged.
-
-    Peels at most twice — a result that is a JSON string inside a JSON envelope is the shape the
-    loop actually produces — and gives up quietly on anything that is not JSON, which is most
-    shell output.
-    """
-    for _ in range(2):
-        try:
-            value = json.loads(text)
-        except (ValueError, TypeError):
-            return text
-        if isinstance(value, dict):
-            # `{"ok": true, "result": ...}` — the result is the part worth showing.
-            inner = value.get("result", value)
-            text = inner if isinstance(inner, str) else json.dumps(inner)
-        elif isinstance(value, str):
-            text = value
-        else:
-            return json.dumps(value)
-    return text
 
 
 def _last_round(conversation_id: str) -> dict | None:
@@ -461,7 +436,7 @@ def _content_text(message: dict) -> str:
         return "\n\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
     if not str(content or "").strip() and message.get("tool_calls"):
         return json.dumps(message["tool_calls"], indent=2)
-    return str(content or "")
+    return as_text(str(content or "")) if message.get("role") == "tool" else str(content or "")
 
 
 def _plugin_digest(conversation_id: str, project: dict | None) -> str:
@@ -631,7 +606,7 @@ def one_message(conversation_id: str, index: int, tool_chars: int) -> dict:
     if isinstance(content, list):
         text = "\n\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
     else:
-        text = str(content or "")
+        text = as_text(str(content or "")) if message.get("role") == "tool" else str(content or "")
     if not text.strip() and message.get("tool_calls"):
         text = json.dumps(message["tool_calls"], indent=2)
     return {

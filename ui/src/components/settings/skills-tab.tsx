@@ -148,7 +148,7 @@ export function SkillsTab() {
             {problems.length} folder{problems.length === 1 ? "" : "s"} couldn&rsquo;t be read
           </p>
           {problems.map((problem) => (
-            <p key={problem.name} className="text-muted-foreground pl-6 text-[11px]">
+            <p key={problem.name} className="text-muted-foreground pl-6 text-ui-xs">
               <span className="font-mono">{problem.name}</span> — {problem.error}
             </p>
           ))}
@@ -170,12 +170,12 @@ export function SkillsTab() {
                     >
                       {skill.name}
                     </button>
-                    <span className="text-muted-foreground/60 font-mono text-[10px] tabular-nums">
+                    <span className="text-muted-foreground/60 font-mono text-ui-2xs tabular-nums">
                       {estimateTokens(skill.bodyChars).toLocaleString()} tokens when read
                       {skill.resources.length > 0 ? ` · ${skill.resources.length} files` : ""}
                     </span>
                     {skill.license ? (
-                      <span className="text-muted-foreground/50 text-[10px]">{skill.license}</span>
+                      <span className="text-muted-foreground/50 text-ui-2xs">{skill.license}</span>
                     ) : null}
                   </div>
                   <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
@@ -183,7 +183,7 @@ export function SkillsTab() {
                   </p>
 
                   {skill.compatibility ? (
-                    <p className="text-muted-foreground/70 mt-1 text-[11px]">
+                    <p className="text-muted-foreground/70 mt-1 text-ui-xs">
                       Needs: {skill.compatibility}
                     </p>
                   ) : null}
@@ -191,7 +191,7 @@ export function SkillsTab() {
                   {/* A skill asking for pre-approved tools is worth seeing before it runs
                       anything, not after. */}
                   {skill.allowedTools.length > 0 ? (
-                    <p className="text-muted-foreground/70 mt-1 flex items-start gap-1.5 text-[11px]">
+                    <p className="text-muted-foreground/70 mt-1 flex items-start gap-1.5 text-ui-xs">
                       <ShieldAlert className="mt-0.5 size-3 shrink-0 text-orange-400/80" />
                       <span>
                         Asks to use without prompting:{" "}
@@ -203,7 +203,7 @@ export function SkillsTab() {
                   {/* Fields from a newer or different tool. Said out loud so a skill that
                       half-works here is not a mystery. */}
                   {skill.unsupportedFields.length > 0 ? (
-                    <p className="text-muted-foreground/50 mt-1 text-[11px]">
+                    <p className="text-muted-foreground/50 mt-1 text-ui-xs">
                       Expects features Kith doesn&rsquo;t have:{" "}
                       <span className="font-mono">{skill.unsupportedFields.join(", ")}</span>
                     </p>
@@ -211,26 +211,26 @@ export function SkillsTab() {
 
                   {open === skill.name ? (
                     <div className="border-border/50 mt-2 border-t pt-2">
-                      <p className="text-muted-foreground/60 mb-1 text-[10px] tracking-wide uppercase">
+                      <p className="text-muted-foreground/60 mb-1 text-ui-2xs tracking-wide uppercase">
                         In its folder
                       </p>
                       <div className="flex flex-wrap gap-1">
                         {skill.resources.length === 0 ? (
-                          <span className="text-muted-foreground/50 text-[11px]">
+                          <span className="text-muted-foreground/50 text-ui-xs">
                             Just SKILL.md
                           </span>
                         ) : (
                           skill.resources.slice(0, 24).map((file) => (
                             <code
                               key={file}
-                              className="bg-muted/60 rounded px-1.5 py-0.5 font-mono text-[10px]"
+                              className="bg-muted/60 rounded px-1.5 py-0.5 font-mono text-ui-2xs"
                             >
                               {file}
                             </code>
                           ))
                         )}
                         {skill.resources.length > 24 ? (
-                          <span className="text-muted-foreground/50 text-[11px]">
+                          <span className="text-muted-foreground/50 text-ui-xs">
                             +{skill.resources.length - 24} more
                           </span>
                         ) : null}
@@ -284,7 +284,7 @@ export function SkillsTab() {
         </div>
       )}
 
-      <p className="text-muted-foreground/60 text-[11px] leading-relaxed">
+      <p className="text-muted-foreground/60 text-ui-xs leading-relaxed">
         Installed in <code className="font-mono">{snapshot.root}</code>. A skill is instructions and
         code from somewhere else, so install ones you wrote or trust — read the folder first.
         Anything a skill has him run still goes through the same permission check as everything

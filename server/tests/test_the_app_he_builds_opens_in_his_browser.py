@@ -55,10 +55,19 @@ def server(monkeypatch) -> dict:
 @pytest.mark.parametrize(
     ("printed", "url"),
     [
-        ("\x1b[32m  ➜  Local:   \x1b[1mhttp://localhost:\x1b[22m5173\x1b[1m/\x1b[22m\x1b[39m\n  ➜  Network: use --host", "http://localhost:5173/"),
+        (
+            "\x1b[32m  ➜  Local:   \x1b[1mhttp://localhost:\x1b[22m5173\x1b[1m/\x1b[22m\x1b[39m\n  ➜  Network: use --host",
+            "http://localhost:5173/",
+        ),
         ("Serving HTTP on 0.0.0.0 port 8000 (http://0.0.0.0:8000/) ...", "http://localhost:8000/"),
-        ("   - Local:        http://localhost:3000\n   - Network:      http://192.168.1.5:3000", "http://localhost:3000"),
-        ("INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)", "http://127.0.0.1:8001"),
+        (
+            "   - Local:        http://localhost:3000\n   - Network:      http://192.168.1.5:3000",
+            "http://localhost:3000",
+        ),
+        (
+            "INFO:     Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)",
+            "http://127.0.0.1:8001",
+        ),
         ("webpack compiled successfully", ""),
     ],
 )
@@ -68,7 +77,9 @@ def test_the_address_a_server_prints_is_found(printed: str, url: str):
 
 def test_a_dev_server_he_starts_opens_in_his_browser(shell, server):
     with session_context.working_in("chat-1"):
-        said = browser_tool.preview_server("dev", {"alive": True, "command": "npm run dev", "output": "  ➜  Local:   http://localhost:5173/"})
+        said = browser_tool.preview_server(
+            "dev", {"alive": True, "command": "npm run dev", "output": "  ➜  Local:   http://localhost:5173/"}
+        )
 
     assert shell["opened"] == ["http://localhost:5173/"]
     assert "opened in your Browser tab (t1)" in said
@@ -89,7 +100,9 @@ def test_a_tab_already_showing_it_is_not_opened_again(shell, server):
     shell["tabs"] = [{"id": "t1", "url": "http://127.0.0.1:5173/settings"}]
 
     with session_context.working_in("chat-1"):
-        said = browser_tool.preview_server("dev", {"alive": True, "command": "npm run dev", "output": "Local: http://localhost:5173/"})
+        said = browser_tool.preview_server(
+            "dev", {"alive": True, "command": "npm run dev", "output": "Local: http://localhost:5173/"}
+        )
 
     assert shell["opened"] == []
     assert "already open in your Browser tab (t1)" in said
@@ -97,7 +110,9 @@ def test_a_tab_already_showing_it_is_not_opened_again(shell, server):
 
 def test_nothing_is_opened_for_a_command_that_never_says_where(shell, server):
     with session_context.working_in("chat-1"):
-        said = browser_tool.preview_server("build", {"alive": True, "command": "npm run build -- --watch", "output": "watching"})
+        said = browser_tool.preview_server(
+            "build", {"alive": True, "command": "npm run build -- --watch", "output": "watching"}
+        )
 
     assert said == ""
     assert shell["opened"] == []
@@ -107,7 +122,9 @@ def test_nothing_is_opened_without_the_app(shell, server, monkeypatch):
     monkeypatch.setattr(renderer, "available", lambda: False)
 
     with session_context.working_in("chat-1"):
-        said = browser_tool.preview_server("dev", {"alive": True, "command": "npm run dev", "output": "Local: http://localhost:5173/"})
+        said = browser_tool.preview_server(
+            "dev", {"alive": True, "command": "npm run dev", "output": "Local: http://localhost:5173/"}
+        )
 
     assert said == ""
 

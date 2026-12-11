@@ -24,7 +24,6 @@ from kith.services.brain.kinds import KINDS
 FORMS: dict[str, tuple[dict, str]] = {
     "memory": ({"content": "a thing worth keeping", "tags": ["probe"]}, "memories"),
     "project": ({"name": "A project", "description": "its point"}, "projects"),
-    "task": ({"goal": "do the thing", "description": "how"}, "tasks"),
     # The two that were broken.
     "reminder": ({"note": "look at this later", "in_minutes": 30}, "reminders"),
     "schedule": ({"note": "every hour", "every_minutes": 60}, "schedules"),
@@ -78,7 +77,7 @@ class TestTheRegistryAndThePanelHaveToAgree:
     from this registry. When the two drift, the symptom is a button that 400s.
     """
 
-    @pytest.mark.parametrize("kind", ["memory", "project", "task", "reminder", "schedule"])
+    @pytest.mark.parametrize("kind", ["memory", "project", "reminder", "schedule"])
     def test_every_kind_with_a_form_is_creatable(self, kind):
         assert KINDS[kind].add is not None, f"the panel has an Add form for {kind}"
 
@@ -89,9 +88,31 @@ class TestTheRegistryAndThePanelHaveToAgree:
         # error distinguishes them, which is how the dead forms were finally identified.
         assert "unknown kind" in str(caught.value)
 
-    def test_a_kind_that_genuinely_cannot_be_created_says_that_instead(self, db):
-        # His journal is his. The refusal is correct here — what was wrong was reminders and
-        # schedules giving the same answer while having a form in front of them.
+    def test_sources_are_not_a_kind_any_more(self, db):
+        # The one kind that could not be created here — it came in through its own upload — went
+        # with the sources library on 2026-12-06. Every kind left has its form.
         with pytest.raises(ValueError) as caught:
-            brain.create(db, "journal", {"entry": "not yours to write"})
-        assert "cannot" in str(caught.value)
+            brain.create(db, "source", {"title": "not made here"})
+        assert "unknown kind" in str(caught.value)
+        assert "sources" not in brain.snapshot(db)
+
+
+class TestTheBoardIsNotAKindAnyMore:
+    """The task board went on 2026-12-06. A conversation's task list lives in its transcript, so
+    the panel has nothing to create, list or delete under that name."""
+
+    def test_creating_a_task_is_an_unknown_kind(self, db):
+        with pytest.raises(ValueError) as caught:
+            brain.create(db, "task", {"goal": "do the thing"})
+        assert "unknown kind" in str(caught.value)
+
+    def test_the_snapshot_carries_no_board(self, db):
+        brain.create(db, "project", {"name": "A workspace", "description": "its folder and its chats"})
+
+        snap = brain.snapshot(db)
+
+        assert "tasks" not in snap
+        assert "tasks" not in (snap.get("counts") or {})
+        assert snap["projects"], "no project in the snapshot, so the next line proves nothing"
+        for project in snap["projects"]:
+            assert not any(key.startswith("tasks_") for key in project), project

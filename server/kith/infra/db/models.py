@@ -38,86 +38,6 @@ class Memory(Base):
     project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
-class JournalEntry(Base):
-    __tablename__ = "journal"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    entry: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-    #: Which project this belongs to, when it belongs to one.
-    #:
-    #: Nullable on purpose: work outside any project is a real thing, and a NOT NULL here would
-    #: mean inventing a project to hold it. Recorded at write time from the session rather than
-    #: inferred later by a join — see migration v47 for what inferring it cost.
-    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-
-class Task(Base):
-    __tablename__ = "tasks"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    goal: Mapped[str] = mapped_column(Text, nullable=False)
-    status: Mapped[str] = mapped_column(Text, nullable=False, default="planning")
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
-    priority: Mapped[str] = mapped_column(Text, nullable=False, default="normal")
-    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: The conversation working this task, while it is being worked. Set when the status
-    #: becomes `working`, cleared when it leaves — see `update_task`. Null for everything
-    #: started before there was anywhere to record it, and for a reminder firing unattended.
-    conversation_id: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_by: Mapped[str] = mapped_column(Text, nullable=False, default="kith")
-    #: Whose. `created_by` says him-or-you; this says which him and which you, and only the
-    #: pair survives `.kith/` being shared. Blank for anything filed before it existed — see
-    #: `v39_task_account` on why that is not backfilled.
-    account: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: What "the same task" means once `.kith/` is shared. The id above is a local handle and
-    #: differs between machines by construction — see `domain/keys`.
-    key: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    #: `tasks.milestone_id` is still a column in the database and deliberately not mapped here.
-    #: Milestones are gone; the column and the `milestones`/`milestone_deps` tables stay with
-    #: their rows so a checkout from before the change still opens the same database.
-    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-
-class TaskComment(Base):
-    __tablename__ = "task_comments"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    task_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    author: Mapped[str] = mapped_column(Text, nullable=False)
-    body: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class ChecklistItem(Base):
-    __tablename__ = "checklist_items"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    task_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    text: Mapped[str] = mapped_column(Text, nullable=False)
-    done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-
-
-class Deliverable(Base):
-    __tablename__ = "deliverables"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    task_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    #: Which project this belongs to, when it belongs to one.
-    #:
-    #: Nullable on purpose: work outside any project is a real thing, and a NOT NULL here would
-    #: mean inventing a project to hold it. Recorded at write time from the session rather than
-    #: inferred later by a join — see migration v47 for what inferring it cost.
-    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    kind: Mapped[str] = mapped_column(Text, nullable=False, default="text")
-    title: Mapped[str] = mapped_column(Text, nullable=False)
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-
-
 class Project(Base):
     __tablename__ = "projects"
 
@@ -164,30 +84,6 @@ class Message(Base):
     #: Which project this message is about (resolved from its link), or NULL for a general
     #: note that belongs everywhere. See `v43_message_project`.
     project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-
-class Source(Base):
-    __tablename__ = "sources"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    title: Mapped[str] = mapped_column(Text, nullable=False)
-    origin: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    content: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
-    #: Which project this belongs to, when it belongs to one. See migration v47 — nullable
-    #: because work outside any project is a real thing.
-    project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-
-class SourceChunk(Base):
-    __tablename__ = "source_chunks"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    source_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    ord: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    text: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
 
 
 class Schedule(Base):

@@ -223,7 +223,7 @@ function CodeIntelligence() {
               {!one.served && !one.installable && one.manual ? (
                 <p className="text-muted-foreground/80 mt-1.5 flex gap-1.5 text-xs">
                   <AlertTriangle className="mt-px size-3 shrink-0" />
-                  <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-[11px]">
+                  <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-ui-xs">
                     {one.manual}
                   </code>
                 </p>
@@ -246,7 +246,7 @@ function CodeIntelligence() {
       </div>
       {failed ? <p className="text-destructive mt-2 text-xs">{failed}</p> : null}
       {state.root ? (
-        <p className="text-muted-foreground/70 mt-2 text-[11px]">Looked at {state.root}</p>
+        <p className="text-muted-foreground/70 mt-2 text-ui-xs">Looked at {state.root}</p>
       ) : null}
     </section>
   );
@@ -266,7 +266,7 @@ function CheckRow({ check }: { check: ReadinessCheck }) {
           <p className="text-muted-foreground/80 mt-1.5 flex gap-1.5 text-xs leading-relaxed">
             <AlertTriangle className="mt-px size-3 shrink-0" />
             {isCommand(check.remedy) ? (
-              <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-[11px]">
+              <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-ui-xs">
                 {check.remedy}
               </code>
             ) : (

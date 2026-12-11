@@ -84,9 +84,7 @@ def _turn(db, conversation_id: str, said: str, script, monkeypatch, sent) -> Non
     _record_present(conversation_id, messages)
     monkeypatch.setattr(agent_loop, "_stream_once", _model(script, sent))
     recorder = _Recorder(conversation_id)
-    for event in agent_loop._run_turn(
-        messages, default_config(), "host", db, _host(), max_rounds=30, landing_reserve=0
-    ):
+    for event in agent_loop._run_turn(messages, default_config(), "host", db, _host(), max_rounds=30):
         recorder.saw(event)
     recorder.finish()
 
@@ -216,7 +214,6 @@ class TestMailThatArrivesTogether:
                 db,
                 host,
                 max_rounds=30,
-                landing_reserve=0,
                 steer=lambda: chat._deliver_steer(cid),
             ):
                 recorder.saw(event)

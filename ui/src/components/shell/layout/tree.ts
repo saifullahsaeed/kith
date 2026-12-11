@@ -43,6 +43,8 @@ export type SurfaceId =
    * plugin surface, `plugin:browser/page`, until a plugin that could not supply the browser it
    * was named for turned out to be only a switch. */
   | "browser"
+  /* The project's folder, beside the chat it is about — its files and nothing else. */
+  | "files"
   /* Every plugin surface, under one member.
    *
    * Not `SurfaceId = string`, and not a member per plugin. Widening to `string` produces **zero**
@@ -147,7 +149,7 @@ export type Edge = "left" | "right" | "top" | "bottom" | "center";
  *
  * `board` and `settings` are deliberately absent — they are about Kith, not about a chat.
  */
-export const BOUND: ReadonlySet<SurfaceId> = new Set(["work", "context", "browser", "plugin"]);
+export const BOUND: ReadonlySet<SurfaceId> = new Set(["work", "context", "browser", "files", "plugin"]);
 
 /**
  * The surfaces that are not panes at all, and cannot be put in this tree.

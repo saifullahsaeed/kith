@@ -261,6 +261,10 @@ export function senderLabel(from: TurnSender): { before: string; name: string; a
     // Kith itself, after a restart: no one to link to, and "from Kith" says less than this does.
     case "resume":
       return { before: "Kith restarted", name: "", after: "" };
+    // The person, writing to an agent directly. Headed for the agent, which needs to know whose
+    // words they are; on screen they are simply yours.
+    case "person":
+      return { before: "You", name: "", after: "" };
     default:
       return { before: "From ", name: from.name, after: "" };
   }

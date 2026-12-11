@@ -13,15 +13,17 @@ result without a prompt in any mode; ``.kith`` keeps it out of the file browser 
 git. Outside the root — the databases' ``DATA_DIR`` — a read would prompt, which defeats the
 point.
 
-**Lifecycle.** A conversation's spill is cleared at the start of each of its turns. A past
-turn's tool results never re-enter the prompt (``conversations.messages`` replays only prose),
-so nothing beyond the turn that wrote a spill can ever refer to it — there is nothing to keep.
+**Lifecycle.** Kept a week — OpenCode keeps tool output as long — and pruned when any turn starts,
+across every conversation's folder, so a chat nobody opens again is cleaned up too. It used to be
+cleared at the start of the chat's next turn, on the grounds that a past turn's tool results never
+re-enter the prompt; they do now (`conversations.full_messages` replays them), and the path a
+result names has to still be there when it does. Git never sees it: `.kith/.gitignore` lists it.
 """
 
 from __future__ import annotations
 
 import hashlib
-import shutil
+import time
 from pathlib import Path
 
 from kith.infra import workspace
@@ -30,7 +32,7 @@ from kith.infra import workspace
 def _dir(conversation_id: str) -> Path:
     """Where one conversation's spilled results live. Hidden, inside the workspace.
 
-    ``configured_root`` rather than ``root`` so merely locating the folder — which ``clear``
+    ``configured_root`` rather than ``root`` so merely locating the folder — which ``prune``
     does every turn — never creates the workspace as a side effect. Only ``save`` makes
     directories, and only when there is actually something to spill.
     """
@@ -60,9 +62,27 @@ def save(conversation_id: str, name: str, content: str) -> str:
     return str(path)
 
 
-def clear(conversation_id: str) -> None:
-    """Remove a conversation's spilled results. Best-effort: never fatal to a turn."""
+#: How long a saved output is kept.
+KEEP_SECONDS = 7 * 24 * 3600
+
+
+def prune(now: float | None = None) -> None:
+    """Remove every saved output older than `KEEP_SECONDS`, in every conversation's folder.
+
+    Best-effort: never fatal to a turn. Empty folders go with their last file.
+    """
+    cutoff = (time.time() if now is None else now) - KEEP_SECONDS
+    top = _dir("").parent
     try:
-        shutil.rmtree(_dir(conversation_id))
-    except (OSError, FileNotFoundError):
-        pass
+        folders = [one for one in top.iterdir() if one.is_dir()]
+    except OSError:
+        return
+    for folder in folders:
+        try:
+            for saved in folder.iterdir():
+                if saved.is_file() and saved.stat().st_mtime < cutoff:
+                    saved.unlink()
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        except OSError:
+            continue

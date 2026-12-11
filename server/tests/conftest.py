@@ -450,3 +450,18 @@ def no_host_ranking(monkeypatch):
     monkeypatch.setattr(routing, "_fetch", lambda config, by: ())
     yield
     routing.forget()
+
+
+@pytest.fixture(autouse=True)
+def no_live_effort_catalogue(monkeypatch):
+    """No test reads OpenRouter's model catalogue over the network.
+
+    `openai_compat._supported_efforts` fetches each model's accepted effort levels once per
+    process, on the first OpenRouter request — and test configs point at OpenRouter's real url.
+    The same hazard as the routing table above: a live request in every turn test, and outcomes
+    that depend on the network. Tests that want the lookup patch `_fetch_efforts` themselves.
+    """
+    from kith.llm import openai_compat
+
+    monkeypatch.setattr(openai_compat, "_efforts", None)
+    monkeypatch.setattr(openai_compat, "_fetch_efforts", lambda base_url: {})

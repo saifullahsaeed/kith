@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { DesignView } from "@/components/design/design-view";
 import { fetchWorkspaceFile } from "@/lib/backend/brain";
 import { useBoardOverlay } from "@/lib/design/board-overlay";
+import { taskBoard } from "@/lib/design/board";
+import { useConversationProject } from "@/components/design/designs-in-turn";
 import { looksLikeADesign } from "@/lib/design/detect";
 import { unwrap } from "@/lib/tool-envelope";
 import { memo, useState, type FC, type ReactNode } from "react";
@@ -36,11 +38,13 @@ import {
 } from "@/components/assistant-ui/tool-cards";
 import { outcomeOf } from "@/lib/tool-row";
 import { describeCall, shortPath } from "@/lib/tool-language";
+import { legacyCall } from "@/lib/tool-legacy";
 import { useProjectRoot } from "@/lib/project-root";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/files";
 import { useMedia } from "@/components/files/media";
-import { copyText, useFileViewer } from "@/lib/files";
+import { copyText } from "@/lib/files";
+import { useOpenFile } from "@/lib/file-panel";
 import { cn } from "@/lib/utils";
 
 /**
@@ -105,7 +109,7 @@ function paged(value: unknown): { items: unknown[]; total: number } | null {
 // Not uppercase. LIMIT / OFFSET / CONTAINS / ITEMS / TOTAL / SHOWING read as a database
 // dump rather than as an answer, and shouting six field names at someone is not clarity.
 const Label: FC<{ children: ReactNode }> = ({ children }) => (
-  <span className="shrink-0 text-[11px] font-medium text-muted-foreground/60">{children}</span>
+  <span className="shrink-0 text-ui-xs font-medium text-muted-foreground/60">{children}</span>
 );
 
 /** The command line's own copy button — small enough to sit inline in the terminal header
@@ -138,12 +142,12 @@ const Shell: FC<{ command: string; output: string; code: number }> = ({
 }) => (
   <div className="overflow-hidden rounded-lg ring-1 ring-border/60">
     <div className="flex items-center gap-2 border-b border-border/50 bg-muted/40 px-2.5 py-1.5">
-      <span className="font-mono text-[11px] text-muted-foreground">$</span>
-      <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{command}</span>
+      <span className="font-mono text-ui-xs text-muted-foreground">$</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-ui-xs">{command}</span>
       <CopyCommand command={command} />
       <span
         className={cn(
-          "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums",
+          "shrink-0 rounded px-1.5 py-0.5 text-ui-2xs font-medium tabular-nums",
           code === 0 ? "bg-emerald-500/15 text-emerald-500" : "bg-destructive/15 text-destructive",
         )}
       >
@@ -151,7 +155,7 @@ const Shell: FC<{ command: string; output: string; code: number }> = ({
       </span>
     </div>
     {output.trim() ? (
-      <pre className="max-h-80 overflow-auto bg-background/40 p-2.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap">
+      <pre className="max-h-80 overflow-auto bg-background/40 p-2.5 font-mono text-ui-sm leading-relaxed whitespace-pre-wrap">
         {output}
       </pre>
     ) : (
@@ -163,7 +167,7 @@ const Shell: FC<{ command: string; output: string; code: number }> = ({
 /** A unified diff, coloured. The one shape where plain text is genuinely unreadable. */
 const Diff: FC<{ text: string }> = ({ text }) => (
   <div className="max-h-96 overflow-auto rounded-lg bg-muted/30 ring-1 ring-border/60">
-    <pre className="p-2.5 font-mono text-[11.5px] leading-relaxed">
+    <pre className="p-2.5 font-mono text-ui-sm leading-relaxed">
       {text.split("\n").map((line, i) => {
         const kind =
           line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ")
@@ -195,7 +199,7 @@ const Diff: FC<{ text: string }> = ({ text }) => (
 );
 
 /** Light markdown for a tool result whose text is prose meant to be read structured — a
- *  skill's instructions, a source's content — not chat prose (that has its own renderer one
+ *  skill's instructions, a plan — not chat prose (that has its own renderer one
  *  level up) and not code (that's `CodeBlock`). Deliberately plain rather than a port of the
  *  chat's full markdown component set: this lives inside an already-small card. */
 const proseComponents: Components = {
@@ -214,10 +218,10 @@ const proseComponents: Components = {
     <ol className="mb-2 list-decimal space-y-0.5 ps-4 last:mb-0">{children}</ol>
   ),
   code: ({ children }) => (
-    <code className="rounded bg-muted/60 px-1 py-0.5 font-mono text-[11px]">{children}</code>
+    <code className="rounded bg-muted/60 px-1 py-0.5 font-mono text-ui-xs">{children}</code>
   ),
   pre: ({ children }) => (
-    <pre className="my-2 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-[11px] leading-relaxed">
+    <pre className="my-2 overflow-auto rounded-md bg-muted/40 p-2 font-mono text-ui-xs leading-relaxed">
       {children}
     </pre>
   ),
@@ -273,8 +277,11 @@ function looksLikeDesign(value: Record<string, unknown>): boolean {
  */
 function Design({ value }: { value: Record<string, unknown> }) {
   const path = String(value.content);
-  const taskId = Number(value.task_id);
   const show = useBoardOverlay((state) => state.show);
+  // The deliverable's own project when it carried one, else the conversation's — a board needs an
+  // anchor before it writes its arrangement, or the file lands at the workspace root.
+  const fallback = useConversationProject();
+  const projectId = typeof value.project_id === "number" ? value.project_id : fallback;
   const file = useQuery({
     queryKey: ["design", path, null],
     queryFn: () => fetchWorkspaceFile(path),
@@ -284,7 +291,14 @@ function Design({ value }: { value: Record<string, unknown> }) {
     <div className="overflow-hidden rounded-xl ring-1 ring-border/60">
       <button
         type="button"
-        onClick={() => show({ taskId, projectId: null, title: String(value.title) })}
+        onClick={() =>
+          show({
+            board: taskBoard(Number(value.task_id)),
+            projectId,
+            title: String(value.title),
+            designs: [{ file: path, title: String(value.title) }],
+          })
+        }
         className="group block w-full text-start"
       >
         <div className="relative h-44 overflow-hidden border-b border-border/60 bg-muted/30">
@@ -301,14 +315,14 @@ function Design({ value }: { value: Record<string, unknown> }) {
               {file.error ? "couldn't read that design" : "…"}
             </div>
           )}
-          <span className="absolute end-2 bottom-2 rounded-md bg-background/90 px-2 py-1 text-[11px] font-medium opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
+          <span className="absolute end-2 bottom-2 rounded-md bg-background/90 px-2 py-1 text-ui-xs font-medium opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
             Open canvas
           </span>
         </div>
         <div className="flex items-baseline gap-2 px-3 py-2">
           <Frame className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="truncate text-xs font-medium">{String(value.title)}</span>
-          <span className="truncate font-mono text-[11px] text-muted-foreground">{path}</span>
+          <span className="truncate font-mono text-ui-xs text-muted-foreground">{path}</span>
         </div>
       </button>
     </div>
@@ -324,7 +338,7 @@ function looksLikeSkill(value: Record<string, unknown>): boolean {
 }
 
 const Skill: FC<{ value: Record<string, unknown> }> = ({ value }) => {
-  const open = useFileViewer((s) => s.open);
+  const open = useOpenFile();
   const directory = typeof value.directory === "string" ? value.directory : "";
   const resources = Array.isArray(value.resources) ? value.resources : [];
   const moreResources = typeof value.moreResources === "number" ? value.moreResources : 0;
@@ -339,7 +353,7 @@ const Skill: FC<{ value: Record<string, unknown> }> = ({ value }) => {
         <span className="text-sm font-medium text-foreground">{String(value.name)}</span>
       </div>
       {note ? (
-        <p className="rounded-md bg-muted/40 p-2 text-[11px] leading-relaxed text-muted-foreground">
+        <p className="rounded-md bg-muted/40 p-2 text-ui-xs leading-relaxed text-muted-foreground">
           {note}
         </p>
       ) : null}
@@ -358,14 +372,14 @@ const Skill: FC<{ value: Record<string, unknown> }> = ({ value }) => {
                 <button
                   key={i}
                   onClick={() => void open(directory ? `${directory}/${rel}` : rel)}
-                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-ui-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   {rel}
                 </button>
               );
             })}
             {moreResources > 0 ? (
-              <span className="text-muted-foreground/60 px-1.5 py-0.5 text-[10.5px]">
+              <span className="text-muted-foreground/60 px-1.5 py-0.5 text-ui-xs">
                 +{moreResources} more
               </span>
             ) : null}
@@ -375,7 +389,7 @@ const Skill: FC<{ value: Record<string, unknown> }> = ({ value }) => {
       {allowedTools.length ? (
         <div className="flex flex-wrap gap-1">
           {allowedTools.map((toolName, i) => (
-            <span key={i} className="bg-kith/10 text-kith rounded px-1.5 py-0.5 text-[10px]">
+            <span key={i} className="bg-kith/10 text-kith rounded px-1.5 py-0.5 text-ui-2xs">
               {String(toolName)}
             </span>
           ))}
@@ -385,9 +399,6 @@ const Skill: FC<{ value: Record<string, unknown> }> = ({ value }) => {
   );
 };
 
-/** A source, `read_source`'s result — the full text of something a person handed him to read.
- *  `content` is the whole document; a `pre` block was the same "readable format shown
- *  unformatted" problem as a skill's instructions. */
 /** What `ask` produced: the question, and what came back.
  *
  * It had no card at all, so an answered question rendered through the generic fallback — the
@@ -427,22 +438,22 @@ const Asked: FC<{ args: Args; value: Record<string, unknown> }> = ({ args, value
             {skipped ? (
               /* Skipping is an answer with a meaning — "you choose" — and it reads as no answer
                  unless it says so. */
-              <span className="text-[11px] text-muted-foreground/70">
+              <span className="text-ui-xs text-muted-foreground/70">
                 you skipped it — his call
               </span>
             ) : (
               <div className="flex flex-col gap-1">
                 {chosen.map((one) => (
-                  <span key={one} className="text-kith flex items-center gap-1.5 text-[13px]">
+                  <span key={one} className="text-kith flex items-center gap-1.5 text-ui">
                     <Check className="size-3 shrink-0" strokeWidth={3} />
                     {one}
                   </span>
                 ))}
                 {wrote ? (
-                  <span className="text-[13px] text-muted-foreground">“{wrote}”</span>
+                  <span className="text-ui text-muted-foreground">“{wrote}”</span>
                 ) : null}
                 {!chosen.length && !wrote ? (
-                  <span className="text-[11px] text-muted-foreground/70">no answer recorded</span>
+                  <span className="text-ui-xs text-muted-foreground/70">no answer recorded</span>
                 ) : null}
               </div>
             )}
@@ -453,56 +464,17 @@ const Asked: FC<{ args: Args; value: Record<string, unknown> }> = ({ args, value
   );
 };
 
-function looksLikeSource(value: Record<string, unknown>): boolean {
-  return typeof value.title === "string" && typeof value.content === "string" && "origin" in value;
-}
-
-const Source: FC<{ value: Record<string, unknown> }> = ({ value }) => {
-  const origin = typeof value.origin === "string" ? value.origin : "";
-  const isUrl = /^https?:\/\//.test(origin);
-  return (
-    <div className="flex flex-col gap-2 rounded-lg p-2.5 ring-1 ring-border/60">
-      <span className="min-w-0 truncate text-sm font-medium text-foreground">
-        {String(value.title)}
-      </span>
-      {origin ? (
-        isUrl ? (
-          <a
-            href={origin}
-            target="_blank"
-            rel="noreferrer"
-            className="text-kith truncate text-[11px] underline decoration-dotted underline-offset-2"
-          >
-            {origin}
-          </a>
-        ) : (
-          <span className="truncate text-[11px] text-muted-foreground/70">{origin}</span>
-        )
-      ) : null}
-      <div className="max-h-80 overflow-auto rounded-md bg-muted/30 p-2.5 ring-1 ring-border/40">
-        <Prose text={String(value.content ?? "")} />
-      </div>
-    </div>
-  );
-};
-
-/** A search hit — `web_search`'s and `search_sources`' shared shape: a title, a snippet, and
- *  either a `url` (the web) or an `origin` (an ingested source). Each item of the array used to
- *  go through `Fields`, which turned five results into fifteen labelled rows of the same three
- *  keys repeated; this is what one hit actually is — a link and a sentence about it. */
+/** A search hit — `web_search`'s shape: a title, a snippet, and a `url`. Each item of the array
+ *  used to go through `Fields`, which turned five results into fifteen labelled rows of the same
+ *  three keys repeated; this is what one hit actually is — a link and a sentence about it. */
 function looksLikeSearchHit(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;
-  return (
-    typeof v.title === "string" &&
-    typeof v.snippet === "string" &&
-    (typeof v.url === "string" || typeof v.origin === "string")
-  );
+  return typeof v.title === "string" && typeof v.snippet === "string" && typeof v.url === "string";
 }
 
 const SearchHit: FC<{ value: Record<string, unknown> }> = ({ value }) => {
   const url = typeof value.url === "string" ? value.url : "";
-  const origin = typeof value.origin === "string" ? value.origin : "";
   return (
     <div className="flex flex-col gap-0.5">
       <div className="flex items-baseline gap-2">
@@ -520,16 +492,9 @@ const SearchHit: FC<{ value: Record<string, unknown> }> = ({ value }) => {
             {String(value.title)}
           </span>
         )}
-        {value.id !== undefined ? (
-          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
-            #{String(value.id)}
-          </span>
-        ) : null}
       </div>
-      {url || origin ? (
-        <span className="text-muted-foreground/60 truncate text-[10.5px]">{url || origin}</span>
-      ) : null}
-      <p className="text-[11.5px] leading-relaxed text-foreground/75">{String(value.snippet)}</p>
+      {url ? <span className="text-muted-foreground/60 truncate text-ui-xs">{url}</span> : null}
+      <p className="text-ui-sm leading-relaxed text-foreground/75">{String(value.snippet)}</p>
     </div>
   );
 };
@@ -579,7 +544,7 @@ function parseRepoMap(text: string): {
 }
 
 const RepoMap: FC<{ text: string }> = ({ text }) => {
-  const open = useFileViewer((s) => s.open);
+  const open = useOpenFile();
   const { files, footer } = parseRepoMap(text);
   if (!files.length) {
     return <p className="text-xs text-muted-foreground">{footer || text}</p>;
@@ -591,7 +556,7 @@ const RepoMap: FC<{ text: string }> = ({ text }) => {
           <div key={fi} className="flex flex-col">
             <button
               onClick={() => void open(file.header.split("  (")[0])}
-              className="px-2.5 py-1.5 text-left font-mono text-[11px] font-medium text-foreground/90 hover:bg-accent/50"
+              className="px-2.5 py-1.5 text-left font-mono text-ui-xs font-medium text-foreground/90 hover:bg-accent/50"
             >
               {file.header}
             </button>
@@ -601,11 +566,11 @@ const RepoMap: FC<{ text: string }> = ({ text }) => {
                 onClick={() => void open(file.header.split("  (")[0])}
                 className="flex w-full items-baseline gap-2.5 px-2.5 py-0.5 text-left hover:bg-accent/50"
               >
-                <span className="w-6 shrink-0 text-end font-mono text-[11px] text-muted-foreground/60">
+                <span className="w-6 shrink-0 text-end font-mono text-ui-xs text-muted-foreground/60">
                   {row.line}
                 </span>
                 <span
-                  className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/85"
+                  className="min-w-0 flex-1 truncate font-mono text-ui-sm text-foreground/85"
                   style={{ paddingLeft: `${row.depth * 0.9}em` }}
                 >
                   {row.signature}
@@ -613,21 +578,21 @@ const RepoMap: FC<{ text: string }> = ({ text }) => {
               </button>
             ))}
             {file.note ? (
-              <p className="text-muted-foreground/60 px-2.5 py-1 ps-8 text-[10.5px] italic">
+              <p className="text-muted-foreground/60 px-2.5 py-1 ps-8 text-ui-xs italic">
                 {file.note}
               </p>
             ) : null}
           </div>
         ))}
       </div>
-      {footer ? <p className="text-[11px] text-muted-foreground/70">{footer}</p> : null}
+      {footer ? <p className="text-ui-xs text-muted-foreground/70">{footer}</p> : null}
     </div>
   );
 };
 
 /** `file:line: text` rows, each one openable. What grep and glob actually produce. */
 const Locations: FC<{ text: string }> = ({ text }) => {
-  const open = useFileViewer((s) => s.open);
+  const open = useOpenFile();
   const root = useProjectRoot();
   const rows = text.split("\n").filter((l) => l.trim());
   return (
@@ -639,7 +604,7 @@ const Locations: FC<{ text: string }> = ({ text }) => {
             <button
               key={i}
               onClick={() => void open(row.trim())}
-              className="block w-full truncate px-2.5 py-1.5 text-left font-mono text-[11.5px] hover:bg-accent/50"
+              className="block w-full truncate px-2.5 py-1.5 text-left font-mono text-ui-sm hover:bg-accent/50"
             >
               {row.trim()}
             </button>
@@ -652,11 +617,11 @@ const Locations: FC<{ text: string }> = ({ text }) => {
             onClick={() => void open(file)}
             className="flex w-full items-baseline gap-2 px-2.5 py-1.5 text-left hover:bg-accent/50"
           >
-            <span className="shrink-0 font-mono text-[11px] text-sky-400" title={file}>
+            <span className="shrink-0 font-mono text-ui-xs text-sky-400" title={file}>
               {shortPath(file, root)}
               <span className="text-muted-foreground">:{line}</span>
             </span>
-            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/80">
+            <span className="min-w-0 flex-1 truncate font-mono text-ui-sm text-foreground/80">
               {rest}
             </span>
           </button>
@@ -673,7 +638,7 @@ const Locations: FC<{ text: string }> = ({ text }) => {
 const OUTLINE_ROW = /^(\s*\d+)(\s\s+)(.*)$/;
 
 const Outline: FC<{ text: string; path: string }> = ({ text, path }) => {
-  const open = useFileViewer((s) => s.open);
+  const open = useOpenFile();
   const lines = text.split("\n");
   const rows = lines.slice(1).map((line) => {
     const match = OUTLINE_ROW.exec(line);
@@ -692,11 +657,11 @@ const Outline: FC<{ text: string; path: string }> = ({ text, path }) => {
           onClick={() => void open(path)}
           className="flex w-full items-baseline gap-2.5 px-2.5 py-1 text-left hover:bg-accent/50"
         >
-          <span className="w-6 shrink-0 text-end font-mono text-[11px] text-muted-foreground/60">
+          <span className="w-6 shrink-0 text-end font-mono text-ui-xs text-muted-foreground/60">
             {row.line}
           </span>
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/85"
+            className="min-w-0 flex-1 truncate font-mono text-ui-sm text-foreground/85"
             style={{ paddingLeft: `${row.depth * 0.9}em` }}
           >
             {row.signature}
@@ -721,7 +686,7 @@ const Row: FC<{ value: Record<string, unknown> }> = ({ value }) => {
   return (
     <div className="flex min-w-0 items-baseline gap-2 text-xs">
       {id !== undefined && value.id !== undefined ? (
-        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">#{String(id)}</span>
+        <span className="shrink-0 font-mono text-ui-xs text-muted-foreground">#{String(id)}</span>
       ) : null}
       <span className="min-w-0 flex-1 truncate">
         {String(title ?? JSON.stringify(value)).slice(0, 160)}
@@ -732,7 +697,7 @@ const Row: FC<{ value: Record<string, unknown> }> = ({ value }) => {
        *  neutral chip rather than guessing at a colour for it. */}
       {status ? <StatusBadge status={status} /> : null}
       {other ? (
-        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-ui-2xs text-muted-foreground">
           {String(other)}
         </span>
       ) : null}
@@ -797,7 +762,7 @@ function looksLikePicture(value: Record<string, unknown>): boolean {
 
 const Picture: FC<{ value: Record<string, unknown>; compact?: boolean }> = ({ value, compact }) => {
   const path = String(value.path);
-  const open = useFileViewer((state) => state.open);
+  const open = useOpenFile();
   const { url, error, loading } = useMedia(path);
   const name = path.split("/").pop() || path;
   const size = typeof value.bytes === "number" ? formatBytes(value.bytes) : "";
@@ -811,11 +776,11 @@ const Picture: FC<{ value: Record<string, unknown>; compact?: boolean }> = ({ va
         className="border-border/60 bg-muted/20 hover:border-kith/40 max-w-full self-start overflow-hidden rounded-lg border p-1 transition-colors"
       >
         {loading ? (
-          <span className="text-muted-foreground/60 block px-3 py-6 text-[11px]">loading…</span>
+          <span className="text-muted-foreground/60 block px-3 py-6 text-ui-xs">loading…</span>
         ) : error || !url ? (
           // The read succeeded — he saw it — so this is about *our* second fetch, not about
           // the tool. Saying "failed" would blame the wrong thing.
-          <span className="text-muted-foreground/60 block px-3 py-6 text-[11px]">
+          <span className="text-muted-foreground/60 block px-3 py-6 text-ui-xs">
             can't preview it here
           </span>
         ) : (
@@ -830,7 +795,7 @@ const Picture: FC<{ value: Record<string, unknown>; compact?: boolean }> = ({ va
           />
         )}
       </button>
-      <span className="text-muted-foreground/70 font-mono text-[11px]">
+      <span className="text-muted-foreground/70 font-mono text-ui-xs">
         {name}
         {size ? ` · ${size}` : ""}
       </span>
@@ -877,7 +842,7 @@ const Gallery: FC<{ value: Record<string, unknown> }> = ({ value }) => {
         ))}
       </div>
       {rest.trim() ? (
-        <pre className="bg-muted/30 ring-border/60 max-h-96 overflow-auto rounded-lg p-2.5 text-[11.5px] leading-relaxed whitespace-pre-wrap ring-1">
+        <pre className="bg-muted/30 ring-border/60 max-h-96 overflow-auto rounded-lg p-2.5 text-ui-sm leading-relaxed whitespace-pre-wrap ring-1">
           {rest.trim()}
         </pre>
       ) : null}
@@ -933,7 +898,7 @@ const Fields: FC<{ value: Record<string, unknown> }> = ({ value }) => (
               {raw.map((one, index) => (
                 <li
                   key={`${index}-${one}`}
-                  className="text-foreground/90 truncate font-mono text-[11.5px]"
+                  className="text-foreground/90 truncate font-mono text-ui-sm"
                   title={String(one)}
                 >
                   {String(one)}
@@ -954,7 +919,7 @@ const Fields: FC<{ value: Record<string, unknown> }> = ({ value }) => (
         <div key={key} className={cn("gap-2", long ? "flex flex-col" : "flex items-baseline")}>
           <Label>{key.replace(/_/g, " ")}</Label>
           {long ? (
-            <pre className="max-h-72 overflow-auto rounded-md bg-muted/40 p-2 text-[11.5px] whitespace-pre-wrap">
+            <pre className="max-h-72 overflow-auto rounded-md bg-muted/40 p-2 text-ui-sm whitespace-pre-wrap">
               {text}
             </pre>
           ) : (
@@ -986,7 +951,7 @@ const STATUS_TONE: Record<string, string> = {
 const StatusBadge: FC<{ status: string }> = ({ status }) => (
   <span
     className={cn(
-      "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium capitalize",
+      "shrink-0 rounded px-1.5 py-0.5 text-ui-2xs font-medium capitalize",
       STATUS_TONE[status] ?? "bg-muted text-muted-foreground",
     )}
   >
@@ -1054,12 +1019,12 @@ const Checklist: FC<{ items: unknown[]; done: number }> = ({ items, done }) => {
           />
         </span>
         {!short ? (
-          <span className="text-[10px] text-muted-foreground/60">{open ? "hide" : "show"}</span>
+          <span className="text-ui-2xs text-muted-foreground/60">{open ? "hide" : "show"}</span>
         ) : null}
       </button>
       {!open && label ? (
         <span className="truncate text-xs text-muted-foreground/70">
-          <span className="font-mono text-[10px]">[ ]</span> {label}
+          <span className="font-mono text-ui-2xs">[ ]</span> {label}
         </span>
       ) : null}
       {open ? (
@@ -1076,7 +1041,7 @@ const Checklist: FC<{ items: unknown[]; done: number }> = ({ items, done }) => {
                   checked && "text-muted-foreground/60 line-through",
                 )}
               >
-                <span className="shrink-0 font-mono text-[10px]">{checked ? "[x]" : "[ ]"}</span>
+                <span className="shrink-0 font-mono text-ui-2xs">{checked ? "[x]" : "[ ]"}</span>
                 <span className="min-w-0">{String(row.text ?? row.title ?? "")}</span>
               </li>
             );
@@ -1123,13 +1088,13 @@ const Task: FC<{ value: Record<string, unknown> }> = ({ value }) => {
         </span>
         {status ? <StatusBadge status={status} /> : null}
         {priority === "high" ? (
-          <span className="shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
+          <span className="shrink-0 rounded bg-destructive/15 px-1.5 py-0.5 text-ui-2xs font-medium text-destructive">
             high priority
           </span>
         ) : null}
       </div>
       {value.milestone_title ? (
-        <span className="text-[11px] text-muted-foreground/70">
+        <span className="text-ui-xs text-muted-foreground/70">
           → {String(value.milestone_title)}
         </span>
       ) : null}
@@ -1138,7 +1103,7 @@ const Task: FC<{ value: Record<string, unknown> }> = ({ value }) => {
       ) : null}
       {checklist.length ? <Checklist items={checklist} done={done} /> : null}
       {comments > 0 || deliverables > 0 ? (
-        <div className="flex flex-wrap gap-x-3 text-[11px] text-muted-foreground/70">
+        <div className="flex flex-wrap gap-x-3 text-ui-xs text-muted-foreground/70">
           {comments > 0 ? (
             <span>
               {comments} comment{comments === 1 ? "" : "s"}
@@ -1196,7 +1161,7 @@ const Milestone: FC<{ value: Record<string, unknown> }> = ({ value }) => {
         {status ? <StatusBadge status={status} /> : null}
       </div>
       {value.target_at ? (
-        <span className="text-[11px] text-muted-foreground/70">
+        <span className="text-ui-xs text-muted-foreground/70">
           target {String(value.target_at)}
         </span>
       ) : null}
@@ -1231,7 +1196,7 @@ const Project: FC<{ value: Record<string, unknown> }> = ({ value }) => {
         <p className="text-xs leading-relaxed text-foreground/80">{description}</p>
       ) : null}
       {directory ? (
-        <span className="truncate font-mono text-[11px] text-muted-foreground/70">{directory}</span>
+        <span className="truncate font-mono text-ui-xs text-muted-foreground/70">{directory}</span>
       ) : null}
     </div>
   );
@@ -1314,7 +1279,9 @@ function keyedCard(name: string, args: Args, result: unknown): ReactNode | null 
 }
 
 export const ToolResultBody: FC<{ name: string; args: Args; result: unknown }> = memo(
-  ({ name, args, result: wrapped }) => {
+  ({ name: called, args: sent, result: wrapped }) => {
+    // A merged tool's result is the old tool's, byte for byte, so it draws as that tool's card.
+    const { name, args } = legacyCall(called, sent);
     const { value: result, failed } = unwrap(wrapped);
     if (result === undefined || result === null) return null;
     if (failed) {
@@ -1396,7 +1363,7 @@ export const ToolResultBody: FC<{ name: string; args: Args; result: unknown }> =
           <div className="max-h-96 overflow-auto rounded-lg bg-muted/30 p-2.5 ring-1 ring-border/60">
             <Prose text={String(r.text ?? "")} />
           </div>
-          {r.note ? <p className="text-muted-foreground text-[11px]">{String(r.note)}</p> : null}
+          {r.note ? <p className="text-muted-foreground text-ui-xs">{String(r.note)}</p> : null}
         </div>
       );
     }
@@ -1449,7 +1416,7 @@ export const ToolResultBody: FC<{ name: string; args: Args; result: unknown }> =
         );
       }
       return (
-        <pre className="max-h-96 overflow-auto rounded-lg bg-muted/30 p-2.5 text-[11.5px] leading-relaxed whitespace-pre-wrap ring-1 ring-border/60">
+        <pre className="max-h-96 overflow-auto rounded-lg bg-muted/30 p-2.5 text-ui-sm leading-relaxed whitespace-pre-wrap ring-1 ring-border/60">
           {result}
         </pre>
       );
@@ -1532,7 +1499,6 @@ export const ToolResultBody: FC<{ name: string; args: Args; result: unknown }> =
     if (looksLikeMilestone(object)) return <Milestone value={object} />;
     if (looksLikeProject(object)) return <Project value={object} />;
     if (looksLikeSkill(object)) return <Skill value={object} />;
-    if (looksLikeSource(object)) return <Source value={object} />;
     // A single text-ish field is prose, not a record — printing "output:" above it is noise.
     const keys = Object.keys(object);
     if (keys.length === 1 && typeof object[keys[0]] === "string") {
@@ -1640,11 +1606,14 @@ const SUPERSEDED_BY_RESULT: Record<string, Set<string>> = {
 
 export const ToolArgs: FC<{ argsText?: string; toolName?: string }> = ({ argsText, toolName }) => {
   const root = useProjectRoot();
-  const parsed = parseArgs(argsText);
-  const hidden = (toolName && SUPERSEDED_BY_RESULT[toolName]) || undefined;
+  const sent = parseArgs(argsText);
+  // A merged tool's call shows what the old tool's did: its arguments under their old names, and
+  // no `action` row — the row's verb already says which it was.
+  const { name: tool, args: parsed } = legacyCall(toolName ?? "", sent);
+  const hidden = (tool && SUPERSEDED_BY_RESULT[tool]) || undefined;
   // The row already names this one, whole. A single path or URL printed again as the only field
   // under it is the row said twice; a *list* stays, because the row stops naming after three.
-  const subject = toolName ? describeCall(toolName, parsed, root).subject : "";
+  const subject = toolName ? describeCall(toolName, sent, root).subject : "";
   const onTheRow = (value: unknown) =>
     (typeof value === "string" || typeof value === "number") &&
     subject !== "" &&
@@ -1667,12 +1636,12 @@ export const ToolArgs: FC<{ argsText?: string; toolName?: string }> = ({ argsTex
     else if (Array.isArray(value)) args[key] = value.map((one) => (typeof one === "string" ? shortPath(one, root) : one));
   }
   const keys = Object.keys(args);
-  if (!keys.length && Object.keys(parsed).length) return null; // only defaults — say nothing
+  if (!keys.length && Object.keys(sent).length) return null; // only defaults — say nothing
   if (!keys.length) {
     // Unparsed but present: mid-stream, or a tool that takes a bare string. `{}` is a call with
     // no arguments, and printing its braces is printing nothing.
     return argsText?.trim() && argsText.trim() !== "{}" ? (
-      <pre className="rounded-md bg-muted/40 p-2 text-[11.5px] whitespace-pre-wrap">{argsText}</pre>
+      <pre className="rounded-md bg-muted/40 p-2 text-ui-sm whitespace-pre-wrap">{argsText}</pre>
     ) : null;
   }
   return <Fields value={args} />;

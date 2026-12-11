@@ -9,14 +9,20 @@ plausible comes back, and nobody finds out until the answer was needed.
 So each test below is the *old tool's* job, asked of the new one. Where the old behaviour had
 an edge worth keeping — `glob('**/*.py')` meaning "everything underneath", an explicit `limit`
 beating a default — the edge is asserted too, because those are what a merge quietly rounds off.
+
+The git tools went further than a merge: `changes`, `commit` and `publish` are gone, and an old
+call becomes a git command line run with `shell` (`aliases.RETIRED`). For those the line is
+asserted, and then run, so the old question is still answered by what actually executes.
 """
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
 from kith.infra import workspace as ws
-from kith.tools import registry
+from kith.tools import aliases, registry
 
 
 @pytest.fixture(autouse=True)
@@ -30,8 +36,16 @@ def run(tool: str, db, /, **args):
     return registry.require(tool).run(db, args)
 
 
+def as_shell(old: str, **args) -> str:
+    """The command line a retired git tool's call becomes, through every hop."""
+    tool, spelled = aliases.resolve(old, args, lambda one: one == "shell")
+    assert tool == "shell", f"{old} no longer lands on shell: {tool}"
+    return spelled["command"]
+
+
 class TestGlobStillGlobs:
-    """`list_files` became "glob with no pattern", which is only safe if patterns still work."""
+    """`list_files` became "glob with no pattern", which is only safe if patterns still work —
+    and `glob` is now `search` with action `files`, so that is where they have to work."""
 
     @pytest.fixture(autouse=True)
     def tree(self, workspace_root):
@@ -42,7 +56,7 @@ class TestGlobStillGlobs:
         return workspace_root
 
     def test_no_pattern_lists_the_folder(self, db):
-        listed = str(run("glob", db))
+        listed = str(run("search", db, action="files"))
         assert "top.py" in listed
         assert "deep" in listed, "a listing shows folders; a glob of files would not"
 
@@ -50,12 +64,12 @@ class TestGlobStillGlobs:
         """The one I nearly broke. Treating `**` as "just list it" would have answered a
         request for everything underneath with the top level only — silently, and with a
         listing that looks like a real answer."""
-        found = str(run("glob", db, pattern="**/*.py"))
+        found = str(run("search", db, action="files", patterns=["**/*.py"]))
         assert "under.py" in found, "`**` must still reach into subfolders"
         assert "top.py" in found
 
     def test_a_narrow_pattern_still_narrows(self, db):
-        found = str(run("glob", db, pattern="**/*.md"))
+        found = str(run("search", db, action="files", patterns=["**/*.md"]))
         assert "notes.md" in found
         assert "top.py" not in found
 
@@ -84,57 +98,118 @@ class TestRepoMapStillOutlines:
 
 class TestChangesStillReadsHistory:
     """`history`'s job. A commits window is a different question from an uncommitted diff, and
-    the tool has to answer both without one shadowing the other."""
+    the translation has to answer both without one shadowing the other.
+
+    Commits are made with `ws.commit_all`, which carries its own git identity; the translated
+    `commit` line relies on the machine having one, and that is not what is under test here.
+    """
 
     @pytest.fixture
     def repo_with_a_commit(self, db, workspace_root):
         ws.ensure_repo()
         (workspace_root / "one.txt").write_text("first\n")
-        run("commit", db, message="the first point")
+        assert ws.commit_all("the first point")
         return workspace_root
 
     def test_the_recorded_history_comes_back(self, db, repo_with_a_commit):
-        out = str(run("changes", db, commits=5))
-        assert "the first point" in out
+        command = as_shell("changes", commits=5)
+        assert command == "git log -n 5 --stat"
+
+        out = run("shell", db, command=command)
+        assert out["exitCode"] == 0, out
+        assert "the first point" in out["output"]
 
     def test_and_the_uncommitted_diff_is_still_the_default(self, db, repo_with_a_commit):
         (repo_with_a_commit / "one.txt").write_text("first\nsecond\n")
-        out = str(run("changes", db))
-        assert "second" in out
-        assert "the first point" not in out, "the default must not have become the log"
+        command = as_shell("changes")
+        assert "git log" not in command, "the default must not have become the log"
+
+        out = run("shell", db, command=command)
+        assert "second" in out["output"]
+        assert "the first point" not in out["output"], "the default must not have become the log"
 
     def test_an_explicit_limit_beats_the_default(self, db, repo_with_a_commit):
-        """`history(limit=1)` translates to `changes(commits=1)`, and the translation supplies
-        20 when nothing was said — so an explicit 1 has to win over it."""
+        """`history(limit=1)` is `git log -n 1`, and the translation supplies 20 when nothing
+        was said — so an explicit 1 has to win over it."""
         (repo_with_a_commit / "two.txt").write_text("second\n")
-        run("commit", db, message="the second point")
-        out = str(run("changes", db, commits=1))
-        assert "the second point" in out
-        assert "the first point" not in out
+        assert ws.commit_all("the second point")
+        command = as_shell("history", limit=1)
+        assert command == "git log -n 1 --stat"
+
+        out = run("shell", db, command=command)
+        assert "the second point" in out["output"]
+        assert "the first point" not in out["output"]
 
 
 class TestPublishStillChecksTheRemote:
     """`check_remote`'s job: ask the remote what it has, without moving anything here. Its
     whole point was working on a dirty tree, which `pull` refuses outright."""
 
-    def test_checking_does_not_touch_the_working_tree(self, db, workspace_root):
-        ws.ensure_repo()
-        (workspace_root / "wip.txt").write_text("half-finished\n")
+    @pytest.fixture
+    def behind_and_dirty(self, workspace_root, tmp_path_factory, monkeypatch):
+        """A checkout the remote is one commit ahead of, with unfinished work in it."""
+        far = tmp_path_factory.mktemp("far")
 
-        out = run("publish", db, direction="check")
+        def git(*args: str, cwd) -> None:
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                    *args,
+                ],
+                cwd=cwd,
+                check=True,
+                capture_output=True,
+            )
 
-        assert "remote" in out, out
-        assert (workspace_root / "wip.txt").read_text() == "half-finished\n"
+        # Seeded before anything is cloned, and `-b main` on both: a clone of an empty repository
+        # has no upstream, so `status -sb` would have nothing to be behind.
+        git("init", "--bare", "-q", "-b", "main", str(far / "origin.git"), cwd=far)
+        theirs = far / "theirs"
+        theirs.mkdir()
+        git("init", "-q", "-b", "main", cwd=theirs)
+        (theirs / "a.txt").write_text("one\n")
+        git("add", "-A", cwd=theirs)
+        git("commit", "-q", "-m", "first", cwd=theirs)
+        git("remote", "add", "origin", str(far / "origin.git"), cwd=theirs)
+        git("push", "-q", "-u", "origin", "main", cwd=theirs)
 
-    def test_it_is_reached_without_pulling(self, db, workspace_root, monkeypatch):
-        """The distinction the merge had to preserve: 'check' fetches and must never merge."""
-        ws.ensure_repo()
-        pulled = []
-        monkeypatch.setattr(ws, "pull", lambda *_a: pulled.append(1) or "pulled")
-        monkeypatch.setattr(ws, "fetch", lambda *_a, **_k: "fetched")
+        mine = far / "mine"
+        git("clone", "-q", str(far / "origin.git"), str(mine), cwd=far)
+        (theirs / "b.txt").write_text("theirs\n")
+        git("add", "-A", cwd=theirs)
+        git("commit", "-q", "-m", "theirs", cwd=theirs)
+        git("push", "-q", cwd=theirs)
 
-        assert run("publish", db, direction="check") == {"remote": "fetched"}
-        assert not pulled, "'check' must not pull"
+        (mine / "wip.txt").write_text("half-finished\n")
+        monkeypatch.setattr(ws.paths.settings, "WORKSPACE_DIR", str(mine), raising=False)
+        return mine
+
+    def test_checking_does_not_touch_the_working_tree(self, db, behind_and_dirty):
+        mine = behind_and_dirty
+
+        out = run("shell", db, command=as_shell("check_remote"))
+
+        assert out["exitCode"] == 0, out
+        assert "behind 1" in out["output"], "the remote's news did not arrive"
+        assert (mine / "wip.txt").read_text() == "half-finished\n"
+        assert not (mine / "b.txt").exists(), "'check' merged what it fetched"
+
+    def test_it_is_reached_without_pulling(self):
+        """The distinction the merge had to preserve: 'check' fetches and must never merge —
+        and the other directions must stay the operations they were."""
+        for spelled in (as_shell("check_remote"), as_shell("publish", direction="check")):
+            assert spelled.startswith("git fetch"), spelled
+            assert "pull" not in spelled and "push" not in spelled and "merge" not in spelled
+
+        assert as_shell("publish", direction="in") == "git pull"
+        assert as_shell("publish", direction="out") == "git push"
+        assert as_shell("publish") == "git pull && git push"
 
 
 class TestScheduleDoesBothKinds:
@@ -152,7 +227,7 @@ class TestScheduleDoesBothKinds:
         run("schedule", db, note="one-off thing", in_minutes=30)
         run("schedule", db, note="every-day thing", daily_at="09:00")
 
-        rows = run("list_schedules", db)
+        rows = run("schedule", db, action="list")
         notes = str(rows)
         assert "one-off thing" in notes and "every-day thing" in notes
         kinds = {row["kind"] for row in rows["items"]} if "items" in rows else set()
@@ -160,13 +235,13 @@ class TestScheduleDoesBothKinds:
 
     def test_cancelling_a_reminder_needs_no_kind(self, db):
         made = run("schedule", db, note="one-off thing", in_minutes=30)
-        out = run("cancel_schedule", db, id=int(made["id"]))
+        out = run("schedule", db, action="cancel", id=int(made["id"]))
         assert out["cancelled"], out
         assert out["kind"] == "once"
 
     def test_cancelling_a_standing_job_needs_no_kind_either(self, db):
         made = run("schedule", db, note="daily briefing", daily_at="09:00")
-        out = run("cancel_schedule", db, id=int(made["id"]))
+        out = run("schedule", db, action="cancel", id=int(made["id"]))
         assert out["cancelled"], out
         assert out["kind"] == "repeating"
 
@@ -178,14 +253,14 @@ class TestScheduleDoesBothKinds:
         if int(once["id"]) != int(twice["id"]):
             pytest.skip("the two tables did not collide on an id here")
 
-        out = run("cancel_schedule", db, id=int(once["id"]))
+        out = run("schedule", db, action="cancel", id=int(once["id"]))
 
         assert out["cancelled"] is False
         assert "kind" in out["error"]
 
     def test_and_kind_settles_it(self, db):
         once = run("schedule", db, note="one-off thing", in_minutes=30)
-        out = run("cancel_schedule", db, id=int(once["id"]), kind="once")
+        out = run("schedule", db, action="cancel", id=int(once["id"]), kind="once")
         assert out["cancelled"], out
 
 
@@ -193,29 +268,29 @@ class TestUpdateProjectLinksAFolder:
     """`link_folder`'s job — one column, and the grant that comes with it."""
 
     def test_a_folder_is_linked_and_seeded(self, db, workspace_root, tmp_path):
-        project = run("create_project", db, name="The App", description="an app")
+        project = run("project", db, action="create", name="The App", description="an app")
         codebase = tmp_path / "elsewhere" / "the-app"
         codebase.mkdir(parents=True)
 
-        out = run("update_project", db, id=project["id"], directory=str(codebase))
+        out = run("project", db, action="update", id=project["id"], directory=str(codebase))
 
         assert out["directory"] == str(codebase), out
         assert (codebase / ".kith" / "memory.md").exists(), "the project memory is the point"
 
     def test_an_empty_string_unlinks(self, db, workspace_root, tmp_path):
-        project = run("create_project", db, name="The App", description="an app")
+        project = run("project", db, action="create", name="The App", description="an app")
         codebase = tmp_path / "elsewhere" / "the-app"
         codebase.mkdir(parents=True)
-        run("update_project", db, id=project["id"], directory=str(codebase))
+        run("project", db, action="update", id=project["id"], directory=str(codebase))
 
-        out = run("update_project", db, id=project["id"], directory="")
+        out = run("project", db, action="update", id=project["id"], directory="")
 
         assert not out.get("directory"), out
         assert "no longer yours" in out.get("note", "")
 
     def test_an_ordinary_update_still_works(self, db):
-        project = run("create_project", db, name="The App", description="an app")
-        out = run("update_project", db, id=project["id"], name="The Other App")
+        project = run("project", db, action="create", name="The App", description="an app")
+        out = run("project", db, action="update", id=project["id"], name="The Other App")
         assert out["name"] == "The Other App", out
 
 
@@ -245,7 +320,7 @@ class TestFindSymbolAndCheckCodeWithoutAServer:
 
     def test_find_symbol_answers_from_the_parser(self, db, workspace_root):
         (workspace_root / "m.py").write_text("def target():\n    pass\n\n\ntarget()\n")
-        out = run("find_symbol", db, name="target")
+        out = run("search", db, action="definitions", name="target")
         assert out["engine"] == "parser", out
         assert len(out["definitions"]) == 1
         assert len(out["references"]) == 1
@@ -254,11 +329,11 @@ class TestFindSymbolAndCheckCodeWithoutAServer:
         """The merge's real risk: one tool, two shapes. `definitions` holding a count from one
         engine and a list from the other would be unusable to anything reading the result."""
         (workspace_root / "m.py").write_text("def target():\n    pass\n")
-        out = run("find_symbol", db, name="target")
+        out = run("search", db, action="definitions", name="target")
         assert isinstance(out["definitions"], list)
         assert isinstance(out["references"], list)
 
     def test_check_code_on_a_file_still_answers(self, db, workspace_root):
         (workspace_root / "m.py").write_text("def f():\n    pass\n")
-        out = run("check_code", db, path="m.py")
+        out = run("check", db, action="code", path="m.py")
         assert "unavailable" not in str(out), out

@@ -17,7 +17,7 @@ from pathlib import Path
 from kith.infra import executables, permissions
 from kith.kernel import changes
 
-from .base import _EXEC_TIMEOUT, WorkspaceError, _clip
+from .base import _EXEC_TIMEOUT, WorkspaceError
 from .checkpoints import _checkpoint_before_change
 from .paths import INTERNAL_DIR, display, resolve, root
 from .shell import run_command
@@ -48,16 +48,19 @@ def _wrote() -> None:
 #: page returned 158, so reading it whole cost *two* calls where the second fetched fourteen
 #: lines. A second call is a second round, and a round re-sends the ~20,000-token prompt
 #: floor — twenty thousand tokens to collect fourteen lines of TSX.
-_READ_LIMIT = 16_000
+#: Raised 2026-12-04 from 16,000 with the line window (400 to 2,000, Claude Code's and OpenCode's
+#: figure): with the overshoot it stays under `tools.output.INLINE_CHARS`, the 50 KiB every other
+#: tool's result is held to, because `read_file` is the one tool left to page itself.
+_READ_LIMIT = 40_000
 
 #: How far past the limit to go rather than force another call.
 #:
 #: The cost of stopping is not the characters saved, it is the round the caller must spend to
 #: ask again. Overshooting by half a limit is always cheaper than that, so a file that is
 #: nearly finished gets finished.
-_READ_OVERSHOOT = 8_000
+_READ_OVERSHOOT = 10_000
 _MAX_WRITE = 5_000_000
-_READ_DEFAULT_LINES = 400
+_READ_DEFAULT_LINES = 2_000
 _MAX_UI_READ = 2_000_000
 
 
@@ -293,7 +296,7 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_matches: in
     # 0 found something, 1 found nothing, anything else went wrong — the convention both
     # binaries share. 141 is `head` closing the pipe early, which is not a failure.
     if result.exit_code not in (0, 1, 141) and out:
-        return f"The search failed: {_clip(out)}"
+        return f"The search failed: {out}"
     if not out:
         return f"No matches for {pattern!r} under {path}."
     lines = out.splitlines()
@@ -302,7 +305,7 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_matches: in
         if len(lines) >= max_matches
         else ""
     )
-    return _clip(out + tail)
+    return out + tail
 
 
 def write_file(path: str, content: str) -> str:
@@ -726,7 +729,7 @@ def edit_files(edits: list[dict]) -> dict:
             done = ", ".join(str(p) for p in written) or "none"
             raise WorkspaceError(
                 f"cannot write {target}: {exc}. Already written: {done}. The change is "
-                "partly applied — check `changes` before doing anything else."
+                "partly applied — look at `git status` and `git diff` (with `shell`) before doing anything else."
             ) from None
         written.append(target)
 
@@ -735,7 +738,7 @@ def edit_files(edits: list[dict]) -> dict:
     result = {
         "files": len(texts),
         "replacements": sum(counts.values()),
-        "diff": _clip("\n".join(diffs)),
+        "diff": "\n".join(diffs),
     }
     notes = []
     if tolerant_at:
@@ -814,7 +817,7 @@ def _diff(path: str, before: str, after: str, old: str, replacements: int) -> st
         # replace() found the text and the result is identical — a no-change edit that is not
         # worth reporting as a success without saying so.
         return f"{made}, but the file is unchanged"
-    return made + "\n" + _clip("".join(lines))
+    return made + "\n" + "".join(lines)
 
 
 #: What a project is checked with, in the order the presence of a file decides it. Detection
@@ -899,7 +902,7 @@ def check_code(path: str = ".") -> dict:
             "clean": proc.returncode == 0,
             # On success the output is noise — a build log nobody reads. On failure it is the
             # entire point, so it is kept.
-            "problems": "" if proc.returncode == 0 else _clip(out),
+            "problems": "" if proc.returncode == 0 else out,
         }
     # `clean` is deliberately absent, not `True`.
     #
@@ -947,7 +950,7 @@ def glob(pattern: str, path: str = ".") -> str:
     body = f"under {target}\n" + "\n".join(lines)
     if len(found) > len(shown):
         body += f"\n… [{len(found) - len(shown)} more; narrow the pattern]"
-    return _clip(body)
+    return body
 
 
 def list_files(path: str = ".") -> str:
@@ -955,7 +958,7 @@ def list_files(path: str = ".") -> str:
     permissions.require_path("read", target, root())
     if not target.exists():
         raise WorkspaceError(f"there's no {path}")
-    return _clip(run_command(f"ls -la {shlex.quote(str(target))}").output)
+    return run_command(f"ls -la {shlex.quote(str(target))}").output
 
 
 def list_dir(path: str = ".") -> list[dict]:

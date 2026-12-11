@@ -216,7 +216,7 @@ class TestCallingThroughTheLoop:
     def test_the_allow_list_still_gates_them(self, connected, db: Path):
         """An MCP tool is a tool. The landing reserve and the per-mode sets have to apply to
         it, or adding a server is a way around every narrowing in the loop."""
-        refused = run_tool("mcp__probe__add", {"a": 1, "b": 1}, db, allow={"journal"})
+        refused = run_tool("mcp__probe__add", {"a": 1, "b": 1}, db, allow={"list_tasks"})
         assert refused["ok"] is False and "not available" in refused["error"]
 
 

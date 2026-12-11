@@ -11,7 +11,7 @@ import { rememberSkills, type SlashCommand } from "@/lib/slash";
  * Two kinds, and the difference is worth keeping straight. `/fold` and `/stop` *do* something
  * to the conversation and report back — they never become a message. `/design` and a skill are
  * the start of a request rather than the whole of one, so they stay in the box as a
- * word, with the cursor after it: "use the running-a-project skill" on its own is not an
+ * word, with the cursor after it: "use the brainstorming skill" on its own is not an
  * instruction, and sending it immediately would make him guess what for. What those words mean
  * is spelled out when the message is sent — see `expandCommand` in `lib/slash.ts`.
  *
@@ -86,7 +86,7 @@ export function useSlashCommands(conversationId?: string) {
       },
       /* Ahead of the skill list and separate from it, because it is not the same offer.
        * `/designing-a-screen` would say "read the skill"; this says read it *and* make several
-       * files *and* attach them, which is the difference between a board with options on it and
+       * files *and* show them together, which is the difference between a board with options on it and
        * a paragraph about options. */
       {
         name: "design",

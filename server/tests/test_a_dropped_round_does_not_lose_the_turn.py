@@ -27,7 +27,7 @@ import pytest
 
 from kith import tools
 from kith.config import default_config
-from kith.services import agent_loop, tuning
+from kith.services import agent_loop
 
 
 def _errors(*messages: str):
@@ -109,10 +109,8 @@ class TestWhatIsNotWorthRetrying:
     def test_a_request_the_server_calls_wrong_is_not_sent_again(self, db: Path, monkeypatch, message):
         """It will be just as wrong the second time, only slower.
 
-        "Not sent again" means *this round* is not repeated — not that the turn stops. It still
-        lands, which is a different request: a smaller toolset and a directive asking him to
-        write down what he has. That call may well succeed where the failed one could not, and
-        it is the difference between losing the turn's work and keeping it.
+        The turn ends with the server's own words. (It used to "land" instead — a smaller second
+        request — and landing was removed with the round cap on 2026-12-04.)
         """
         sent: list[str] = []
 
@@ -132,10 +130,7 @@ class TestWhatIsNotWorthRetrying:
             )
         )
 
-        repeats = [one for one in sent[1:] if one == sent[0]]
-        assert not repeats, f"{message!r} was re-sent unchanged: {sent}"
-        if len(sent) > 1:
-            assert agent_loop._LANDING_DIRECTIVE in sent[1], "the second call should be the landing one"
+        assert len(sent) == 1, f"{message!r} was sent again: {sent}"
 
     def test_a_round_that_already_spoke_is_not_replayed(self, db: Path, monkeypatch):
         """The second attempt may answer differently, and the person would watch half of one
@@ -164,10 +159,9 @@ class TestWhatIsNotWorthRetrying:
         assert len(calls) <= 2
 
 
-class TestGivingUpMeansLandingNotDying:
+class TestOneDeadRoundIsSurvived:
     def test_an_exhausted_retry_does_not_end_the_turn(self, db: Path, monkeypatch):
         """The whole point. Five rounds of work must survive the sixth round failing."""
-        tuning.apply({"landing_reserve": 2})
         calls: list[int] = []
 
         def always_fails(convo, config, host, tools=None, tool_choice="auto", routing=None):
@@ -186,14 +180,12 @@ class TestGivingUpMeansLandingNotDying:
             )
         )
 
-        assert len(calls) > 3, "it gave up entirely instead of landing"
-        assert not [e for e in events if e["type"] == "error"], (
-            "a turn that recovered by landing is not an errored turn"
-        )
+        assert len(calls) > 3, "it gave up entirely instead of carrying on"
+        assert not [e for e in events if e["type"] == "error"], "a turn that recovered is not errored"
 
-    def test_failing_again_while_landing_does_end_it(self, db: Path, monkeypatch):
-        """One recovery attempt. A provider that is still refusing during the landing round is
-        not going to be talked round, and a loop that never gives up is worse than an error."""
+    def test_a_second_dead_round_in_a_row_does_end_it(self, db: Path, monkeypatch):
+        """One recovery attempt. A provider still refusing on the next round is not going to be
+        talked round, and a loop that never gives up is worse than an error."""
 
         def always_fails(convo, config, host, tools=None, tool_choice="auto", routing=None):
             yield {"type": "error", "message": "Cloud model returned 502: upstream unavailable"}
@@ -301,14 +293,13 @@ class TestTheErrorSaysWhatWasTried:
         assert _WIFI_OFF in errors[0]["message"], "the original cause must survive"
 
     def test_it_counts_calls_actually_made_not_attempts_allowed(self, db: Path, monkeypatch):
-        """A 401 is never re-sent, so it must not claim three.
-
-        It does say two, and that is right rather than generous: the round failed and then the
-        landing round failed, which is two model calls the person waited through. The count is
-        of what was spent, not of what the retry policy would have permitted.
+        """A 401 is never re-sent, so it must not claim three. It is one call, and the turn
+        ends on it. The count is of what was spent, not of what the policy would have allowed.
         """
+        calls: list[int] = []
 
         def refused(convo, config, host, tools=None, tool_choice="auto", routing=None):
+            calls.append(1)
             yield {"type": "error", "message": "Cloud model returned 401: no credit"}
 
         monkeypatch.setattr(agent_loop, "_stream_once", refused)
@@ -321,7 +312,9 @@ class TestTheErrorSaysWhatWasTried:
         )
 
         errors = [e for e in events if e["type"] == "error"]
-        assert errors and "tried 2 times" in errors[0]["message"], errors[0]["message"]
+        assert len(calls) == 1
+        assert errors and "401" in errors[0]["message"]
+        assert "tried 2 times" not in errors[0]["message"] and "tried 3 times" not in errors[0]["message"]
         assert not [e for e in events if e["type"] == "retrying"], "a 401 is not retried"
 
 

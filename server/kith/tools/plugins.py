@@ -24,10 +24,10 @@ from kith.tools.registry import tool
 
 @tool(
     "plugin_state",
-    "What one of your plugins is holding right now. The line about it in your context is a "
-    "summary taken when the turn began; this is current, and it is the whole of what the "
-    "plugin has stored rather than the few keys the summary shows. Read it when the summary "
-    "is not enough to act on — not before.",
+    (
+        "A plugin's full current state. Your context has a summary from the start of the turn; "
+        "read this only when that is not enough."
+    ),
     {"plugin": {**STR, "description": "The plugin, named the way the summary line names it."}},
     required=("plugin",),
 )

@@ -111,14 +111,14 @@ export function ContextSection({ conversationId }: { conversationId?: string }) 
           type="button"
           onClick={openDetail}
           disabled={!conversationId}
-          className="cursor-pointer text-[13px] font-semibold hover:underline disabled:cursor-default disabled:no-underline"
+          className="cursor-pointer text-ui font-semibold hover:underline disabled:cursor-default disabled:no-underline"
           title="Open the full breakdown — every call, and which of them are repeats"
         >
           Context
         </button>
         {/* The counts, not only the percent. A whole point of a million-token window is that tens
             of thousands of tokens move the count and leave the percent unchanged. */}
-        <span className={cn("min-w-0 truncate text-[12px] tabular-nums", tone)}>
+        <span className={cn("min-w-0 truncate text-ui-sm tabular-nums", tone)}>
           {short(context.used)} of {short(context.window)} · {percent}%
         </span>
         <span className="flex-1" />
@@ -133,7 +133,7 @@ export function ContextSection({ conversationId }: { conversationId?: string }) 
               ? "Wait for the turn to finish — a fold rewrites the history it is reading."
               : "Summarise the older turns now, instead of waiting for the window to fill"
           }
-          className="h-[26px] shrink-0 cursor-pointer rounded-[7px] border border-foreground/14 px-[9px] text-[12px] text-foreground/85 transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-50"
+          className="h-[26px] shrink-0 cursor-pointer rounded-[7px] border border-foreground/14 px-[9px] text-ui-sm text-foreground/85 transition-colors hover:bg-accent disabled:cursor-default disabled:opacity-50"
         >
           Fold now
         </button>
@@ -161,7 +161,7 @@ export function ContextSection({ conversationId }: { conversationId?: string }) 
 
       {/* The legend is what makes the colours legible — the palette clears every contrast gate on
           the dark surface and warns on the light one, and a warn obliges labels, not colour alone. */}
-      <ul className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular-nums text-muted-foreground">
+      <ul className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-xs tabular-nums text-muted-foreground">
         {groups.map((group) => (
           <li key={group.key} className="flex min-w-0 items-center gap-1.5">
             <span aria-hidden className={`size-2 shrink-0 rounded-[2px] ${group.swatch}`} />
@@ -176,7 +176,7 @@ export function ContextSection({ conversationId }: { conversationId?: string }) 
         </li>
       </ul>
 
-      {said ? <p className="text-[11px] text-muted-foreground">{said}</p> : null}
+      {said ? <p className="text-ui-xs text-muted-foreground">{said}</p> : null}
     </section>
   );
 }

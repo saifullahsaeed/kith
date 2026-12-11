@@ -8,10 +8,12 @@ final answer with no tool calls (or a round cap is hit).
 Yields the same delta/stats/error events as a plain chat, plus:
 - ``{"type": "tool_call", "id", "name", "arguments"}``   — the agent is calling a tool
 - ``{"type": "tool_result", "id", "name", "result"}``    — what the tool returned
+- ``{"type": "tool_output", "id", "text"}``           — what a running call printed; live only, never recorded
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import time
@@ -25,7 +27,7 @@ from typing import Any
 from kith.domain.chat import Config
 from kith.domain.tool_markup import ToolMarkupFilter
 from kith.domain.tooling import ToolHost, itself
-from kith.kernel import session_context
+from kith.kernel import live_turns, session_context, tool_output
 from kith.llm import ledger, ollama, openai_compat
 from kith.llm.budget import ContextBudget, conversation_chars
 from kith.services import brief, compaction, conversations, history, tuning
@@ -51,7 +53,6 @@ _PARALLEL_SAFE = frozenset(
     {
         "web_search",
         "browse_page",
-        "search_sources",
     }
 )
 
@@ -65,7 +66,18 @@ _PARALLEL_SAFE = frozenset(
 # `wait_for_agents({"minutes": 20})` once per report, and the third was refused as a stall. The
 # first real tree (2026-10-27, 148 agents) learned to dodge it by counting `minutes` down — 20,
 # 19, 18 … 2 across 94 waits — which also shortened every wait it made.
-_POLL_TOOLS = frozenset({"run_tests", "check_process", "wait_for_agents"})
+#
+# Keys, not names, since 2026-12-06: `process` and `agents` are merged tools, and only their
+# `check` and `wait` actions are polling — see `tools.dispatched`.
+_POLL_TOOLS = frozenset({"check.tests", "shell.follow", "agents.wait"})
+
+#: Rounds in a row of nothing but refused repeats before the turn ends.
+#:
+#: The repeat guard refuses a call made a third time with nothing changed, but it never ended a
+#: turn — one made 146 identical calls on 2026-10-14, every one refused, until the round cap. With
+#: no round cap the spending limit is the brake, and dollars are the wrong measure of a loop that
+#: is plainly going nowhere. One refused round can be the model finding out; three in a row is not.
+_STALLED_ROUNDS_BEFORE_STOPPING = 3
 
 
 #: A name resolved to the tool that will actually run it.
@@ -80,7 +92,7 @@ _POLL_TOOLS = frozenset({"run_tests", "check_process", "wait_for_agents"})
 #: fastidiousness: turns run on their own threads and two conversations can stream at once, so a
 #: module-level resolver set per turn is two turns writing one slot. Identity by default, so a
 #: caller without a tool layer behaves exactly as before.
-Dispatched = Callable[[str], str]
+Dispatched = Callable[..., str]
 
 
 #: How many times one round's model call is attempted before the turn gives up on it.
@@ -256,7 +268,7 @@ _VANISHED_CALL_DIRECTIVE = (
 #: be caught. The loop worth rescuing — check, edit, check — passes through `edit_files`, and
 #: that is enough to move the epoch.
 _CHANGES_FILES = frozenset(
-    {"write_file", "edit_files", "delete_file", "rename_symbol", "apply_patch", "update_design_system"}
+    {"write_file", "edit_files", "delete_file", "search.rename", "apply_patch", "design.update"}
 )
 
 #: Tools the thrash-guard never blocks, because being wrong about them is not symmetrical.
@@ -318,116 +330,28 @@ def _plugin_moved(name: str, bare: str, last: dict[str, str]) -> bool:
     return previous is not None and previous != bare
 
 
-# Rounds held back at the end of every turn for *landing* the work. Without a
-# reserve, research expands to fill the entire budget: he spends all 40 rounds
-# gathering, gets cut off mid-sentence, and the turn ends having produced nothing
-# durable — so the next turn re-reads its notes and researches the same ground
-# again, forever. The last few rounds are therefore taken away from gathering and
-# given to writing it down.
-#
-# Landing is cheap — writing a file and ticking off checklist items is a couple of
-# rounds, and several calls fit in one round — so this stays small. It is also
-# capped at a third of the budget below, since a turn's budget varies (a caller
-# ticks get 16, not the full MAX_ROUNDS) and a fixed reserve could otherwise eat
-# most of a short turn.
-
-# What the reserve actually takes away: gathering. Named as the small set to *remove* rather
-# than as the large set to keep, and that inversion is the fix for a defect this list had three
-# separate times.
-#
-# It was an allowlist of nineteen names, maintained by hand beside a paragraph of English that
-# tells him what to do with them. So a tool the directive commanded could be a tool the toolset
-# forbade, and the comments record it happening three times, each caught in production and each
-# fixed by adding one more name:
-#
-#   * `write_file` was on the list and `edit_file` was not, so a turn that reached its landing
-#     rounds mid-implementation held only the lossy tool, on source it had not fully read. He
-#     noticed and stopped: "the available file tool exposes read/write only, not an edit/patch
-#     operation... Please provide/enable an edit-capable tool." That is `edit_file`'s own
-#     docstring read back to us by something we had quietly disarmed, and it cost a turn plus a
-#     task parked on a question with a one-line answer.
-#   * `commit` was absent from the one phase whose whole job is "land it" — part of why five
-#     hours of work ended with no commits at all.
-#   * `ask` was absent while `_LANDING_DIRECTIVE` names it outright: "and `ask` if you need
-#     something from your person — it waits for the answer." So the one moment the harness tells
-#     him to put a question to his person was the one moment he could not, and a genuinely stuck
-#     turn could only stop — which from the other side reads as giving up rather than as being
-#     unable to speak.
-#
-# Three of a kind is the mechanism, not the entries. Under an allowlist a newly built tool is
-# forbidden by default and nobody finds out until a turn needs it; under this, it is permitted by
-# default and the only thing that has to be maintained is the answer to "does this go and fetch
-# something". That question has a stable answer, and it is already answered next door: this is
-# `_PARALLEL_SAFE`'s membership test almost word for word — network-bound, side-effect-free, the
-# work of going and looking. Kept as its own name rather than aliased, because two ideas that
-# coincide today are still two ideas, and a tool could become parallel-safe without becoming
-# research.
-_GATHERING_TOOLS = frozenset(
-    {
-        "web_search",
-        "browse_page",
-        "search_sources",
-    }
-)
-
-# The reserve's second job, which the allowlist was also doing and which is easy to lose when
-# inverting it: a turn that is finishing must not open a new front. Widening what landing may do
-# so he can finish the work must not turn the reserve back into an unbounded turn.
-#
-# The line is *new* work, not work. `update_task`, `checklist` and
-# `add_deliverable` all describe what this turn did and are exactly what landing is for; a task
-# or a project is a commitment to do something else later, which is the thing the budget is
-# trying to stop.
-# Starting agents is new work at its largest — whole sessions, each with a budget of its own — so
-# a turn with just enough left to finish must not start them.
-_STARTING_TOOLS = frozenset({"add_task", "create_project", "start_agents"})
-
-#: What landing takes away. Everything else he keeps, which is the inversion: a tool built
-#: tomorrow is usable while finishing unless it goes and looks or opens new work.
-_NOT_WHILE_LANDING = _GATHERING_TOOLS | _STARTING_TOOLS
-
-# Filing a task used to end the turn — a `delegated` latch that took the doing-tools away the
-# moment `add_task` succeeded — and it is gone. Kept as a warning rather than as history,
-# because the shape is easy to reinvent: it was a *second* budget mechanism keyed off a tool
-# name, and it went on firing long after `CHAT_DIRECTIVE` was reversed to say the opposite
-# ("start on the first task in the same breath"). Measured over 523 turns: 51 ended with a
-# narrowed toolset and 13 were this, firing on "ok lets start on this" three rounds in, right
-# after filing the task that message asked for. The landing reserve below is the budget
-# mechanism. There is not room for two.
-
-#: Consecutive dead rounds a turn will absorb before it stops trying to work and starts trying
-#: to land. Counted consecutively and reset by any round that succeeds, because the question
-#: this is asking is "is the provider out?", and a blip at round 2 tells you nothing about
-#: round 25.
+#: Consecutive dead rounds a turn absorbs before it gives up and says why. Counted
+#: consecutively and reset by any round that succeeds, because the question is "is the
+#: provider out?", and a blip at round 2 tells you nothing about round 25.
 #:
-#: One, so a single dead round is absorbed and two in a row is an outage. The measured case for
-#: absorbing the first: turn 1244 on 2026-08-12, round 2 of a 40-round budget. One round died
-#: after its three attempts, the loop called that landing, and the next call went out with the
-#: toolset cut from 69 schemas to the 19 landing ones — visible in the turn's own ledger as
-#: built_in_tools dropping 10,601 -> 3,392 tokens — carrying a directive that told him he was
-#: near the end of his budget. He was on round 2. He did as he was told: wrote a seven-point
-#: plan of what he was about to do, called nothing, and ended the turn. His person asked "what
-#: are you waiting for then man", and the next turn — same work, full toolset — did all of it
-#: in 16 rounds and committed.
-#:
-#: The narrowing is not free either: swapping the tools block rewrites the cached prefix, so
-#: that round billed 153,516 cache-*write* tokens and read 0.
-_FAILED_ROUNDS_BEFORE_LANDING = 1
+#: One: a single dead round is answered with `_ROUND_FAILED_DIRECTIVE` and the turn carries on
+#: with its full toolset; two in a row is an outage, and the turn ends with the provider's own
+#: error. It used to "land" instead — narrow the tools and tell him his budget was nearly spent
+#: — which on 2026-08-12 told him that on round 2 of 40, and he obeyed. Landing and the round
+#: cap it served were removed on 2026-12-04: neither OpenCode nor Claude Code caps a turn's
+#: rounds, and the brakes now are the per-turn spending limit and
+#: `_STALLED_ROUNDS_BEFORE_STOPPING`.
+_FAILED_ROUNDS_BEFORE_GIVING_UP = 1
 
 #: Spent when one round's model call died and the turn is carrying on regardless. Its job is to
 #: account for the gap, because from inside the conversation there is one: the dead round left
 #: no assistant message at all, so the history reads as a request he answered with silence. The
 #: likeliest thing to conclude from that is that he already replied, which is how a turn talks
 #: itself into stopping.
-#:
-#: Deliberately not `_LANDING_DIRECTIVE`. Landing says "you are near the end of your tool
-#: budget", and after one bad round that is simply false — saying it costs the turn the work it
-#: was in the middle of, which is the whole of what this constant exists to stop.
 _ROUND_FAILED_DIRECTIVE = (
     "(The last request to the model failed and could not be completed. That was the provider, "
     "not you, and not anything about the work — nothing you did earlier in this turn was lost, "
-    "it is all still above. You have your full toolset and the rest of your rounds. Carry on "
-    "from where you were.)"
+    "it is all still above. Carry on from where you were.)"
 )
 
 #: Consecutive rounds that came back 200 with nothing in them — no answer, no tool call —
@@ -443,27 +367,26 @@ _ROUND_FAILED_DIRECTIVE = (
 #: asked "?" and then "what are you doing man" three times in four minutes.
 _EMPTY_ROUNDS_BEFORE_GIVING_UP = 1
 
-#: Gemini's own finish reason for a round where it started a tool call and could not write one
-#: its decoder would accept. OpenRouter reports it as `finish_reason: "error"` with no error
-#: object, no content, no call and nothing billed — so at the branch below it is a silent round,
-#: and it was handled as one: the empty-round nudge, the identical request again, and a dead turn
-#: blaming "all reasoning". That recovery cannot work. The failure is a property of the prompt,
-#: not a blip, and a trailing system message does not change the prompt where it matters.
+#: Gemini's own finish reasons for a round where it started generating and its decoder rejected
+#: what it wrote: `MALFORMED_FUNCTION_CALL` (normalised by OpenRouter to `finish_reason: "error"`,
+#: zero bill) and `MALFORMED_RESPONSE` (normalised to `finish_reason: "stop"`, zero output and
+#: zero reasoning tokens, prompt billed). Both arrive with no `error` object, no content and no
+#: call — so at the branch below they look like a silent round, and `MALFORMED_RESPONSE` went on
+#: being handled as one: the empty-round nudge (busting the prompt cache), the same `auto` request
+#: again, and a dead turn blaming "all reasoning".
 #:
-#: Measured, 2026-09-30, `20260930-175514809-db351f` on `google/gemini-3.8-flash`, Google AI
-#: Studio: three turns in a row died on it. Replaying the first one's exact prompt, four times
-#: each:
-#:
-#:     as sent                                  4 of 4 malformed
-#:     + the empty-round directive              4 of 4 malformed   (what the loop did)
-#:     temperature 0.7                          4 of 4 malformed
-#:     tool_choice "required"                   0 of 4 — each one the call it had been attempting
+#: Measured, 2026-09-30 (`20260930-175514809-db351f`, `gemini-3.8-flash`) for `MALFORMED_FUNCTION_CALL`
+#: and 2026-11-23 (`20261123-224905969-d5c9bf`, `gemini-4-carbon`) for `MALFORMED_RESPONSE`, where
+#: five turns died across ten rounds, six of them straight after reading screenshots. Replaying the
+#: 266k-token failing prompt live: `tool_choice: "auto"` returned `MALFORMED_RESPONSE` again;
+#: `tool_choice: "required"` returned a clean tool call in 20s.
 #:
 #: "required" is Gemini's function-calling mode ANY, which decodes against the declared schemas,
-#: so the call cannot come out malformed. It also means the round cannot answer in prose, which
-#: costs nothing here: the model had already decided to call something. So the round is sent
-#: once more that way, with nothing added to the conversation, and the next goes back to "auto".
+#: so the call cannot come out malformed. So the round is sent once more that way, with nothing
+#: added to the conversation, and the next goes back to "auto".
 _MALFORMED_CALL = "MALFORMED_FUNCTION_CALL"
+_MALFORMED_RESPONSE = "MALFORMED_RESPONSE"
+_MALFORMED = frozenset({_MALFORMED_CALL, _MALFORMED_RESPONSE})
 
 #: How a provider says a response stopped at its output ceiling. OpenRouter normalises the
 #: finish to `tool_calls` when the response had begun a call, and leaves the real reason in
@@ -515,25 +438,11 @@ def _cut_call(config: Config, ran_out: bool) -> str:
 
 
 #: Spent when a round came back empty and the turn is going again. Deliberately not
-#: `_ROUND_FAILED_DIRECTIVE` — nothing failed, the request got through — and deliberately not
-#: `_LANDING_DIRECTIVE`, because narrowing the toolset rewrites the cached prefix and tells him
-#: he is out of budget when he is on round 3 (see `_FAILED_ROUNDS_BEFORE_LANDING`).
+#: `_ROUND_FAILED_DIRECTIVE` — nothing failed, the request got through.
 _EMPTY_ROUND_DIRECTIVE = (
     "(Your last response arrived with nothing in it — no answer and no tool call. It may have "
     "gone entirely into reasoning. Nothing earlier in this turn was lost, it is all still "
     "above. Answer in plain text, or call a tool, this round.)"
-)
-
-#: Spent when a turn changed code and recorded nothing about the project. Deliberately not
-#: the generic landing nudge: "leave something behind" reads as "file a comment", which he was
-#: already doing, and the comment is about the task rather than about the project. The thing
-#: missing is the sentence a session next week needs and cannot work out again cheaply.
-_LANDING_DIRECTIVE = (
-    "(You're near the end of this turn's tool budget, so stop gathering — you have enough. "
-    "Spend what's left LANDING the work: write what you've found into your working file, "
-    "add_deliverable for anything finished, `checklist` to tick off the steps you've actually "
-    "completed, and `ask` if you need something from your person — it waits for the answer. "
-    "Research you never wrote down is research you'll have to redo next time.)"
 )
 
 
@@ -666,6 +575,14 @@ def _send_round(
             elif kind == "turn":
                 content = event["content"]
                 tool_calls = event["tool_calls"]
+                # The reasoning behind a plain answer, kept for the transcript so a later turn
+                # sends it back with the answer. Not for the window: `chat._turn` records it only.
+                if event.get("reasoning") and not tool_calls:
+                    yield {
+                        "type": "kept_reasoning",
+                        "reasoning": event["reasoning"],
+                        "reasoning_model": str(event.get("reasoning_model") or ""),
+                    }
                 stats = event["stats"]
         if failure is None:
             break
@@ -720,7 +637,6 @@ def _make_room(
        the fold, so caching resumes immediately.
     2. **Shave** — stub old tool results, strip bulky call arguments. Lossy, and it rewrites the
        middle of the history every time it runs, so the prefix cache dies with it.
-
     3. **Drop** whole exchanges. Guaranteed to free room and guaranteed to break the cache,
        which is exactly why it is last.
 
@@ -738,9 +654,7 @@ def _make_room(
     400,483 tokens re-billed in full for a conversation that had grown by 5,424 since the last
     one. Both signals now get the same first response.
 
-    The toolset is deliberately untouched throughout. Reusing the `landing` latch to free room
-    was the obvious move and is wrong: it is one-way, so context pressure at round 3 of a
-    40-round turn would remove shell and every file tool for the remaining 37 and leave him
+    The toolset is deliberately untouched throughout: narrowing it to free room would leave him
     structurally unable to do what he was asked. Trim the history; leave the capability alone.
     """
     # Pictures are capped by bytes, in blocks, before anything is measured (`_compact_images`).
@@ -828,10 +742,7 @@ def stream_agent(
     max_rounds: int | None = None,
     allow: set[str] | None = None,
     conversation_id: str = "",
-    steer: Callable[[], str] | None = None,
-    landing_reserve: int | None = None,
-    landing_directive: str = "",
-    keep: list[dict[str, Any]] | None = None,
+    steer: Callable[[], str | dict] | None = None,
 ) -> Iterator[dict]:
     """Run the tool loop for one turn.
 
@@ -856,9 +767,6 @@ def stream_agent(
             allow=allow,
             conversation_id=conversation_id,
             steer=steer,
-            landing_reserve=landing_reserve,
-            landing_directive=landing_directive,
-            keep=keep,
         )
 
 
@@ -870,8 +778,8 @@ def _came_back_empty(model: str, times: int, stats: dict | None) -> str:
     from a host that failed it — the first report of `_MALFORMED_CALL` read as the former.
     """
     stats = stats or {}
-    if stats.get("finishReason") == "error":
-        native = str(stats.get("nativeFinishReason") or "")
+    native = str(stats.get("nativeFinishReason") or "")
+    if stats.get("finishReason") == "error" or native in _MALFORMED:
         return (
             f"{model} ended its response with an error{f' ({native})' if native else ''} "
             f"{times} times in a row — no answer and no tool call. Nothing was lost, but there "
@@ -887,8 +795,9 @@ def _came_back_empty(model: str, times: int, stats: dict | None) -> str:
 def _directive(convo: list[dict[str, Any]], text: str) -> dict:
     """Say something to him that is the harness speaking, not his person. Returns the event.
 
-    Four things in this loop have to interrupt a turn and tell it something: the reserve opening,
-    a round that died, a round that came back empty, and the budget running out. All four used to
+    A few things in this loop have to interrupt a turn and tell it something: a round that died,
+    a round that came back empty, a call cut off mid-write, and a caller's round cap running
+    out. They used to
     arrive as `{"role": "user"}` — a person who had not spoken, saying something no person would
     say — and that has three costs, none of which is theoretical here.
 
@@ -932,17 +841,13 @@ def _run_turn(
     max_rounds: int | None = None,
     allow: set[str] | None = None,
     conversation_id: str = "",
-    steer: Callable[[], str] | None = None,
-    landing_reserve: int | None = None,
-    landing_directive: str = "",
-    keep: list[dict[str, Any]] | None = None,
+    steer: Callable[[], str | dict] | None = None,
 ) -> Iterator[dict]:
     """Run the tool loop.
 
-    ``landing_directive`` replaces what the reserve says when it opens, for a caller whose way of
-    landing is not this turn's. A builder's work is the edit it makes in its copy, so its landing
-    is "make the change now", and the default — a working file, a deliverable, a checklist —
-    names three tools a builder does not have.
+    ``max_rounds`` is a hard stop for a caller that wants one; a turn has none by default. When it
+    is reached the turn still ends with an answer (`_final_answer`). The brakes on a turn with no
+    cap are the per-turn spending limit and `_STALLED_ROUNDS_BEFORE_STOPPING`.
 
     ``conversation_id`` picks the OpenRouter stickiness id. A conversation is the right
     unit for it: every round in it shares a prompt prefix, and shares it with nothing else,
@@ -953,29 +858,19 @@ def _run_turn(
     reason ``resume`` is: taking new input is the adapter's business, and a loop that imported
     the store would be the loop deciding where messages come from.
 
-    ``keep``, when given, is filled with the turn's conversation as it goes — the list the loop
-    appends to, not a copy. For a workflow agent, whose turn reaches no transcript: it is what
-    is saved for reading afterwards and what a revision continues from.
-
     Nothing arrives mid-round on purpose. A round is the only moment ``convo`` is a list a
     provider will accept — inside one there is a half-read stream and a tool call announced but
     not yet answered — so the wait is at most one round, and a torn message list costs more
     than the seconds.
     """
     convo = list(messages)
-    if keep is not None:
-        # The caller's list *is* the conversation from here on, so what it holds when the turn
-        # ends is exactly what the model was sent — every call, every result, every directive.
-        keep[:] = convo
-        convo = keep
     # Everything this turn settles before its first round — the session id, the spill target,
-    # the budget and reserve, the routing, the MCP snapshot and the ledger's name sets. Each is
-    # read once and never re-read, and `services/turn/frozen.py` holds the reasons why. Unpacked
-    # into locals here rather than reached through, so the round loop below reads as it did.
-    turn = frozen.begin(config, agent_db_path, conversation_id, max_rounds, landing_reserve)
+    # the routing, the MCP snapshot and the ledger's name sets. Each is read once and never
+    # re-read, and `services/turn/frozen.py` holds the reasons why. Unpacked into locals here
+    # rather than reached through, so the round loop below reads as it did.
+    turn = frozen.begin(config, agent_db_path, conversation_id, max_rounds)
     config, room, offload_result = turn.config, turn.room, turn.offload
-    budget, reserve, landing_effort = turn.budget, turn.reserve, turn.landing_effort
-    landing_text = landing_directive or _LANDING_DIRECTIVE
+    budget = turn.budget
     routing = turn.routing
     mcp_names = tool_host.mcp_names
     plugin_names = tool_host.plugin_names
@@ -1005,11 +900,10 @@ def _run_turn(
     # explicit breakpoint sits ahead of the system prompt and rewrites the whole cached
     # prefix for the one request the turn cannot skip.
     schemas: list[dict] = []
-    landing = False
     #: What this turn has lost to the provider, counted across the whole turn — see `_Retries`.
     retries = _Retries()
     #: Rounds that died in a row, reset by any round that comes back. See
-    #: `_FAILED_ROUNDS_BEFORE_LANDING` for why consecutive and why the first one is absorbed.
+    #: `_FAILED_ROUNDS_BEFORE_GIVING_UP` for why consecutive and why the first one is absorbed.
     failed_rounds = 0
     #: Rounds that came back with nothing in them, in a row. See
     #: `_EMPTY_ROUNDS_BEFORE_GIVING_UP`.
@@ -1022,8 +916,12 @@ def _run_turn(
     constrain_next = False
     #: Folds this turn has tried, whether or not they came back with notes. See `_MAX_FOLDS`.
     folds = 0
+    #: Rounds in a row that were nothing but refused repeats. See `_STALLED_ROUNDS_BEFORE_STOPPING`.
+    stalled_rounds = 0
 
-    for round_index in range(budget):
+    # No cap unless a caller set one — see the docstring. `count()` never runs out, so the turn
+    # ends only by answering, by a brake, or by being stopped.
+    for _round in range(budget) if budget else itertools.count():
         # Re-read tools each round so a tool Kith just built is usable right away.
         # `allow` scopes the toolset to the current mode (fewer tokens, sharper focus).
         #
@@ -1038,29 +936,26 @@ def _run_turn(
         # because that is what it is — and putting it here makes it the freshest thing in the
         # prompt, which is the whole point: the failure this fixes was a question arriving
         # under a quarter of a million tokens of the previous task and losing to it.
+        #
+        # Words, or — when a picture came with them — `{content, said}`: the message as the model
+        # gets it (text and image parts) and the words to show for it, which are not the same.
         if steer is not None:
             said = steer()
-            if said:
+            if isinstance(said, dict):
+                convo.append({"role": "user", "content": said["content"]})
+                yield {"type": "steered", "text": str(said.get("said") or "")}
+            elif said:
                 convo.append({"role": "user", "content": said})
                 yield {"type": "steered", "text": said}
 
-        # Hand the reserve over to landing — once, so the directive isn't repeated.
-        if not landing and round_index >= budget - reserve:
-            yield _directive(convo, landing_text)
-            landing = True
-        if landing:
-            schemas = [s for s in schemas if s["function"]["name"] not in _NOT_WHILE_LANDING]
-
         # What he was actually offered this round, and — from here on — what he may actually
-        # run. Derived from the finished list rather than from `allow`, so both narrowings
-        # above are enforced by the same line and a third one added later cannot forget to be.
+        # run. Derived from the finished list rather than from `allow`, so a narrowing is
+        # enforced by the same line that offers it.
         #
         # Until now none of them were enforced at all. Every one only ever reached
         # `tool_schemas(only=...)`, which decides what the model is *shown*; `run_tool`
         # resolved any name against the whole registry and ran it. Measured: `breakout` mode
-        # offers six tools, and calling `remember` or `add_task` from it both succeeded. So
-        # the landing reserve — the thing that stops a turn gathering until it runs out of
-        # rounds — was a suggestion, and a model that named a search tool anyway got one.
+        # offers six tools, and calling `remember` or `add_task` from it both succeeded.
         permitted = {s["function"]["name"] for s in schemas}
 
         # What is in the window, by category — the whole request, tool block included. Three
@@ -1105,10 +1000,7 @@ def _run_turn(
         # Measured now, before the request, so it describes what was actually sent.
         sent = conversation_chars(convo, schemas)
 
-        # Only the request itself is lighter — `config` elsewhere in this loop (context
-        # window, persona, num_predict) is untouched, and the override does not survive past
-        # this one call.
-        round_config = replace(config, effort=landing_effort) if landing and landing_effort else config
+        round_config = config
 
         tool_choice = "required" if constrain_next else "auto"
         constrain_next = False
@@ -1124,9 +1016,8 @@ def _run_turn(
             #
             # Not at all when the machine has no route to the provider: every recovery below is
             # a model call and there is nothing to make one on — more failures and more backoff,
-            # spent proving what the last three already established. Same when `landing` is
-            # already set, which means the landing round itself failed.
-            if landing or _unreachable(failure):
+            # spent proving what the last three already established.
+            if _unreachable(failure):
                 yield {**failure, "message": _gave_up(failure, retries.attempts, retries.first_failed_at)}
                 return
 
@@ -1139,20 +1030,16 @@ def _run_turn(
             failed_rounds += 1
             # A transport failure or a 5xx says the provider is unwell and says nothing about
             # the request — so the request is still good, and the honest recovery is to note the
-            # gap and go again with everything intact. Landing here instead is what ended a
-            # turn on round 2 of 40 with a plan and no work; see
-            # `_FAILED_ROUNDS_BEFORE_LANDING` for the measurement.
+            # gap and go again with everything intact. See `_FAILED_ROUNDS_BEFORE_GIVING_UP`.
             #
             # A 400 or a 401 is the opposite: the server calling the request itself wrong or
-            # unpaid, and it will say so again. There the narrowed toolset is not a cost but the
-            # point — it is a *different, smaller* request, and one that may well get through
-            # where the failed one could not.
-            if _worth_retrying(failure) and failed_rounds <= _FAILED_ROUNDS_BEFORE_LANDING:
+            # unpaid, and it will say so again — so that, like a second dead round in a row, ends
+            # the turn with the provider's own words rather than another try.
+            if _worth_retrying(failure) and failed_rounds <= _FAILED_ROUNDS_BEFORE_GIVING_UP:
                 yield _directive(convo, _ROUND_FAILED_DIRECTIVE)
                 continue
-            yield _directive(convo, landing_text)
-            landing = True
-            continue
+            yield {**failure, "message": _gave_up(failure, retries.attempts, retries.first_failed_at)}
+            return
 
         # The provider came back, so whatever went wrong before is not an outage. Reset here
         # rather than at the top of the round: a round is only survived once its model call has
@@ -1208,9 +1095,10 @@ def _run_turn(
                 yield {"type": "error", "message": _cut_off(round_config, stats)}
                 return
 
-            # Nor when it was a call the provider could not parse: the model was not silent, it
-            # was mid-call. Asked again with the call constrained to the schemas, not nudged.
-            if tool_choice == "auto" and (stats or {}).get("nativeFinishReason") == _MALFORMED_CALL:
+            # Nor when the provider could not parse what the model wrote (`MALFORMED_FUNCTION_CALL`
+            # or `MALFORMED_RESPONSE`): the model was not silent, its unconstrained decoder broke.
+            # Asked again with the call constrained to the schemas, not nudged.
+            if tool_choice == "auto" and (stats or {}).get("nativeFinishReason") in _MALFORMED:
                 constrain_next = True
                 continue
 
@@ -1295,7 +1183,7 @@ def _run_turn(
             sig = f"{bare}@{write_epoch}"
             seen = seen_calls.get(sig, 0)
             seen_calls[sig] = seen + 1
-            repeat = not cut and _is_repeat(name, seen, dispatched)
+            repeat = not cut and _is_repeat(dispatched(name, arguments), seen)
             planned.append(
                 {
                     "id": call_id,
@@ -1309,20 +1197,43 @@ def _run_turn(
 
         # Anything in this round that changes files moves the epoch on, so a call repeated
         # after it is judged against the new state rather than the old.
-        if any(dispatched(step["name"]) in _CHANGES_FILES for step in planned):
+        if any(dispatched(step["name"], step["arguments"]) in _CHANGES_FILES for step in planned):
             write_epoch += 1
+
+        # A round of nothing but refused repeats is a loop, not work. Three in a row end the turn
+        # — see `_STALLED_ROUNDS_BEFORE_STOPPING`.
+        stalled_rounds = stalled_rounds + 1 if planned and all(step["repeat"] for step in planned) else 0
+        if stalled_rounds >= _STALLED_ROUNDS_BEFORE_STOPPING:
+            yield {
+                "type": "error",
+                "message": f"Stopped: {config.model} made the same call it had already been "
+                f"refused, {stalled_rounds} rounds running, with nothing changing in between. "
+                "Say how you want it to go on and it will pick up from here.",
+            }
+            return
 
         for batch in _batches(planned, dispatched):
             for step in batch:
-                yield {
+                announced: dict[str, Any] = {
                     "type": "tool_call",
                     "id": step["id"],
                     "name": step["name"],
                     "arguments": step["arguments"],
                 }
+                sig = (step["raw"] or {}).get("thought_signature")
+                if isinstance(sig, dict):
+                    announced["thought_signature"] = sig
+                # The round's reasoning, on its first call, so the transcript keeps it and the
+                # next turn's replay sends it back exactly as this turn's next round will.
+                thought = (step["raw"] or {}).get("reasoning")
+                if isinstance(thought, list) and thought:
+                    announced["reasoning"] = thought
+                    announced["reasoning_model"] = str((step["raw"] or {}).get("reasoning_model") or "")
+                yield announced
 
             if len(batch) == 1:
-                results = [_run(batch[0], tool_host.run, permitted)]
+                with tool_output.streaming(_live_output(batch[0]["id"])):
+                    results = [_run(batch[0], tool_host.run, permitted)]
             else:
                 # He asks for six searches at once and each takes seconds; run them
                 # together. Order of the *results* is still the order he asked in, so
@@ -1473,6 +1384,19 @@ def _stripped(value: dict) -> dict:
 _SHOWN = "(shown to you as a picture below)"
 
 
+def _live_output(call_id: str):
+    """Where a running call's output goes: this conversation's live turn, as `tool_output`
+    events. None when no turn is live here (a script, a test), which turns streaming off."""
+    turn = live_turns.current(session_context.current())
+    if turn is None:
+        return None
+
+    def send(text: str) -> None:
+        live_turns.publish(turn, json.dumps({"type": "tool_output", "id": call_id, "text": text}) + "\n")
+
+    return send
+
+
 def _run(step: dict, run: Callable[..., Any], allow: set[str] | None = None) -> Any:
     if step.get("cut"):
         return {"error": step["cut"]}
@@ -1498,7 +1422,7 @@ def _batches(planned: list[dict], dispatched: Dispatched = itself) -> Iterator[l
     at_once = tuning.value("max_parallel")
     batch: list[dict] = []
     for step in planned:
-        safe = dispatched(step["name"]) in _PARALLEL_SAFE
+        safe = dispatched(step["name"], step["arguments"]) in _PARALLEL_SAFE
         if safe and not step["repeat"] and len(batch) < at_once:
             batch.append(step)
             continue

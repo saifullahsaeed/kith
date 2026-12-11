@@ -22,18 +22,22 @@ waitress rather than gunicorn or uvicorn: it is pure Python with no C extensions
 lets PyInstaller freeze it into the desktop bundle without a compiler on the build machine. It
 is also the one that works unchanged on Windows.
 
-## Why sixteen threads
+## Why sixty-four threads
 
 Every long-running response holds its worker for as long as it lasts, and this app has two
 kinds:
 
 - the event stream, open for the life of a window;
-- a turn's `POST /api/chat`, open for the life of a turn — and a turn parked on an `ask` or a
-  permission prompt can sit there for its full fifteen-minute deadline.
+- a turn's stream — `POST /api/chat`, or `/attach` for a pane following a turn already running —
+  open for the life of the turn. A turn parked on an `ask` or a permission prompt can sit there
+  for its full fifteen-minute deadline.
 
-Sixteen is generous for a single-user machine and cheap. The failure it prevents is the whole
-app appearing to hang because every thread is holding a stream. It is a floor on concurrency,
-not a performance dial.
+It was sixteen while the window could hold only six connections anyway: Chromium's limit per
+origin over HTTP/1.1. Since 2026-12-04 the shell's main process opens the turn streams for the
+window (`desktop/src/server/turn-streams.ts`), so that cap is gone, and a conductor with a dozen
+agents open side by side is a dozen held workers. A thread waiting on a stream costs a stack and
+nothing else, so the floor is set well above any tree a person would watch. It is a floor on
+concurrency, not a performance dial.
 
 `channel_timeout=300` has to outlast a stream that is deliberately idle. The event stream sends
 a keep-alive comment every fifteen seconds, so anything above that is safe; 300 is well above

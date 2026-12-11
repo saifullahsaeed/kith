@@ -34,11 +34,8 @@ function snapshot(schedules: Schedule[] = [], reminders: Reminder[] = REAL): Bra
   return {
     counts: {},
     memories: [],
-    journal: [],
-    tasks: [],
     reminders,
     messages: [],
-    sources: [],
     schedules,
     projects: [],
   };

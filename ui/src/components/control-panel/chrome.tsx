@@ -11,7 +11,7 @@ import { CHIP } from "./types";
 export function NavGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="mt-3 border-t border-border/50 pt-3">
-      <div className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/50">
+      <div className="px-3 pb-1.5 text-ui-2xs font-semibold uppercase tracking-[0.14em] text-muted-foreground/50">
         {label}
       </div>
       <div className="space-y-0.5">{children}</div>
@@ -60,7 +60,7 @@ export function TabButton({
       {count !== undefined ? (
         <span
           className={cn(
-            "text-[11px] tabular-nums transition-colors",
+            "text-ui-xs tabular-nums transition-colors",
             active ? "text-foreground" : "text-muted-foreground/70",
           )}
         >
@@ -102,7 +102,7 @@ export function PageHeader({
             <span className="text-xs font-normal tabular-nums text-muted-foreground">{count}</span>
           ) : null}
         </h2>
-        {subtitle ? <p className="mt-0.5 text-[13px] text-muted-foreground">{subtitle}</p> : null}
+        {subtitle ? <p className="mt-0.5 text-ui text-muted-foreground">{subtitle}</p> : null}
       </div>
       {children ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2">{children}</div>
@@ -141,7 +141,7 @@ export function SectionLabel({ children, hint }: { children: ReactNode; hint?: s
 export function Badge({ children, className = "" }: { children: ReactNode; className?: string }) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] ${className}`}
+      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-border/70 bg-muted/40 px-1.5 py-0.5 text-ui-xs ${className}`}
     >
       {children}
     </span>
@@ -194,7 +194,7 @@ export function EmptyState({ children, icon }: { children: ReactNode; icon?: Rea
 /** A label inside the left nav: WORK, MIND, LIBRARY. */
 export function NavLabel({ children }: { children: ReactNode }) {
   return (
-    <div className="text-muted-foreground/80 px-2.5 pt-4 pb-1.5 text-[10.5px] font-semibold tracking-[0.1em] uppercase">
+    <div className="text-muted-foreground/80 px-2.5 pt-4 pb-1.5 text-ui-xs font-semibold tracking-[0.1em] uppercase">
       {children}
     </div>
   );
@@ -225,7 +225,7 @@ export function NavItem({
       onClick={onClick}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "mb-0.5 flex h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors",
+        "mb-0.5 flex h-[34px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-ui transition-colors",
         active
           ? "bg-muted text-foreground font-medium"
           : "text-foreground/80 hover:bg-muted/50 hover:text-foreground",
@@ -239,12 +239,12 @@ export function NavItem({
         <span
           title={alertLabel}
           aria-label={alertLabel}
-          className="bg-kith/15 text-kith flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-[11px] font-bold tabular-nums"
+          className="bg-kith/15 text-kith flex h-[18px] min-w-[18px] items-center justify-center rounded-full px-1.5 text-ui-xs font-bold tabular-nums"
         >
           {alert}
         </span>
       ) : null}
-      {count ? <span className="text-muted-foreground/80 text-[11.5px] tabular-nums">{count}</span> : null}
+      {count ? <span className="text-muted-foreground/80 text-ui-sm tabular-nums">{count}</span> : null}
     </button>
   );
 }
@@ -272,7 +272,7 @@ export function PageTitle({
             <span className="text-muted-foreground/80 text-[15px] font-normal tabular-nums">{count}</span>
           ) : null}
         </h1>
-        {subtitle ? <p className="text-muted-foreground m-0 text-[13px] leading-[1.25]">{subtitle}</p> : null}
+        {subtitle ? <p className="text-muted-foreground m-0 text-ui leading-[1.25]">{subtitle}</p> : null}
       </div>
       {children ? <div className="flex shrink-0 items-center gap-2">{children}</div> : null}
     </div>
@@ -312,7 +312,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.value)}
             className={cn(
               "flex items-center whitespace-nowrap transition-colors",
-              size === "sm" ? "h-6 rounded-md px-2.5 text-xs" : "h-7 rounded-[7px] px-3 text-[12.5px]",
+              size === "sm" ? "h-6 rounded-md px-2.5 text-xs" : "h-7 rounded-[7px] px-3 text-ui",
               on ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
           >
@@ -376,7 +376,7 @@ export function CardHead({
     >
       {dot === "attention" ? <span className="bg-kith size-[7px] shrink-0 rounded-full" /> : null}
       {dot === "live" ? <LiveDot /> : null}
-      <span className="text-[13px] font-semibold">{children}</span>
+      <span className="text-ui font-semibold">{children}</span>
       {count !== undefined ? (
         <span className={cn("text-xs tabular-nums", tone === "attention" ? "text-kith/80" : "text-muted-foreground/80")}>
           {count}
@@ -403,8 +403,8 @@ export function LiveDot({ className }: { className?: string }) {
 export function Label({ children, count, className }: { children: ReactNode; count?: ReactNode; className?: string }) {
   return (
     <div className={cn("flex items-baseline gap-2", className)}>
-      <span className="text-muted-foreground/80 text-[10.5px] font-semibold tracking-[0.1em] uppercase">{children}</span>
-      {count !== undefined ? <span className="text-muted-foreground/50 text-[11px] tabular-nums">{count}</span> : null}
+      <span className="text-muted-foreground/80 text-ui-xs font-semibold tracking-[0.1em] uppercase">{children}</span>
+      {count !== undefined ? <span className="text-muted-foreground/50 text-ui-xs tabular-nums">{count}</span> : null}
     </div>
   );
 }
@@ -422,7 +422,7 @@ export function Chip({
   return (
     <span
       className={cn(
-        "inline-flex h-[22px] shrink-0 items-center rounded-full border px-2 text-[11px] whitespace-nowrap tabular-nums",
+        "inline-flex h-[22px] shrink-0 items-center rounded-full border px-2 text-ui-xs whitespace-nowrap tabular-nums",
         tone === "attention"
           ? "border-kith/25 bg-kith/10 text-kith"
           : tone === "live"
@@ -439,7 +439,7 @@ export function Chip({
 /** A key, as a key. */
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="text-muted-foreground/80 inline-flex h-[18px] items-center rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_14%,transparent)] px-[5px] font-mono text-[11px] leading-none">
+    <kbd className="text-muted-foreground/80 inline-flex h-[18px] items-center rounded-[5px] border border-[color-mix(in_oklab,var(--foreground)_14%,transparent)] px-[5px] font-mono text-ui-xs leading-none">
       {children}
     </kbd>
   );
@@ -462,14 +462,14 @@ export function KindTile({ children, tone = "neutral" }: { children: ReactNode; 
 /** The design's buttons. Primary is the one amber thing on a surface; never a red fill. */
 export const BUTTON = {
   primary:
-    "bg-kith text-primary-foreground hover:bg-kith/90 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 text-[13px] font-semibold transition-colors disabled:opacity-50",
+    "bg-kith text-primary-foreground hover:bg-kith/90 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3.5 text-ui font-semibold transition-colors disabled:opacity-50",
   secondary:
-    "border-input bg-muted/70 text-foreground hover:bg-muted inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] transition-colors disabled:opacity-50",
+    "border-input bg-muted/70 text-foreground hover:bg-muted inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-ui transition-colors disabled:opacity-50",
   ghost:
-    "text-foreground/80 hover:bg-muted/50 hover:text-foreground inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] transition-colors",
+    "text-foreground/80 hover:bg-muted/50 hover:text-foreground inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-ui transition-colors",
   danger:
-    "text-destructive hover:bg-destructive/10 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-[13px] transition-colors",
-  small: "h-7 rounded-[7px] px-3 text-[12.5px]",
+    "text-destructive hover:bg-destructive/10 inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-ui transition-colors",
+  small: "h-7 rounded-[7px] px-3 text-ui",
 } as const;
 
 /** What an empty list says: one sentence, and the next thing to do. */
@@ -491,8 +491,8 @@ export function Empty({
         className,
       )}
     >
-      {title ? <span className="text-foreground text-[13px] font-semibold">{title}</span> : null}
-      {children ? <span className="text-muted-foreground/80 text-[12.5px] leading-[1.45]">{children}</span> : null}
+      {title ? <span className="text-foreground text-ui font-semibold">{title}</span> : null}
+      {children ? <span className="text-muted-foreground/80 text-ui leading-[1.45]">{children}</span> : null}
       {action ? <div className="mt-1.5">{action}</div> : null}
     </div>
   );

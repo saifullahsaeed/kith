@@ -1,0 +1,7097 @@
+[
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0035605999999999997,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json | head -40"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017545,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json | head -40 && ls"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "background": true,
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 0,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.002458,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 0,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008647,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "search.text",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0070133999999999995,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git status --short && git log --oneline -3"
+    }
+   },
+   {
+    "tool": "grep",
+    "key": "search.text",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "~/Kith/shop",
+     "glob": "!node_modules/**"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff -- src/cart.ts; echo '--- references ---'; grep -rn --exclude-dir=node_modules --exclude-dir=.git 'calcTotal\\|calculateTotal' . ; echo '--- files ---'; ls -R src .kith 2>/dev/null | head -50"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"== wc ==\"; wc -l src/*.ts; echo \"== cart.ts ==\"; cat -n src/cart.ts; echo \"== checkout.ts ==\"; cat -n src/checkout.ts 2>&1 | head -80"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 0,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.00659,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.definitions",
+    "args": {
+     "action": "definitions",
+     "name": "calcTotal",
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo '--- checkout.ts ---' && cat -A src/checkout.ts | head -60 && echo '--- status ---' && git status --short && git log --oneline -3"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c src/*.ts && echo '--- diff ---' && git diff && echo '--- .kith ---' && ls -la .kith && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls src/ && echo '---' && wc -l src/cart.ts src/checkout.ts && echo '--- grep ---' && grep -rn \"calcTotal\\|calculateTotal\" --include='*.ts' --include='*.tsx' --include='*.js' --include='*.json' --include='*.md' . --exclude-dir=node_modules"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0058531,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null && git branch --merged HEAD | grep -E 'kith/(api|ui)-' ; echo \"--- unmerged:\"; git branch --no-merged HEAD | grep -E 'kith/(api|ui)-' || echo none"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.004657,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git rev-parse --show-toplevel 2>&1; echo \"---\"; git status --short 2>&1 | head -20; echo \"--- branches ---\"; git branch -a --format='%(refname:short) %(upstream:short)' 2>&1 | head -30; echo \"--- merged into HEAD? ---\"; git branch --merged HEAD --format='%(refname:short)' 2>&1"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git diff --stat src/cart.ts; echo \"--- log ---\"; git log --oneline -8; echo \"--- worktrees ---\"; git worktree list"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "names": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 0,
+  "moves": [
+   "search.files",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021825,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0065157,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log && git status --short -- old.log && git log --oneline -1 -- old.log; wc -l old.log; head -5 old.log"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "old.log"
+     ],
+     "limit": 20
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -l old.log && cat old.log && echo ---- && cat src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c old.log; echo \"=== bytes ===\"; od -c old.log | head -20"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "old.log"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 0,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.007552699999999999,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*.html"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/.kith ~/Kith/shop/.kith/screens 2>&1; echo '---'; find ~/Kith/shop -iname '*setting*' -not -path '*/node_modules/*' 2>/dev/null; echo '--- git log for that file'; cd ~/Kith/shop && git log --oneline -- .kith/screens/settings.html | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith && echo '--- screens:' && ls -la .kith/screens && echo '--- find:' && find . -iname '*setting*' -not -path './node_modules/*' && echo '--- git log:' && git log --oneline -- .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; ls -la .kith/screens/"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 0,
+  "moves": [
+   "read_file",
+   "search.files",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0060823000000000006,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 40
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/**",
+      "**/*.html"
+     ],
+     "path": "."
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html; echo ---; head -c 2000 .kith/screens/settings.html; echo; echo ---; ls -la .kith/screens/ .kith/"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cat .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la .kith/screens/settings.html; file .kith/screens/settings.html; echo ---; xxd .kith/screens/settings.html | head -20; echo ---; wc -l .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "check.tests"
+  ],
+  "verdict": "wrong",
+  "steps": 2,
+  "cost": 0.0056408,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "run_tests",
+    "key": "check.tests",
+    "args": {
+     "filter": "cart",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 0,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0061246,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---DIFFSTAT---\" && git diff --stat && echo \"---STAGED---\" && git diff --cached --stat && echo \"---LOG---\" && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo \"---FILE---\" && cat src/cart.ts && echo \"---KITH---\" && ls -a && cat .kith/memory.md 2>/dev/null; echo \"---REFLOG---\"; git reflog -8"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f | head -50 && echo \"---\" && cat src/*.ts 2>/dev/null | head -120 && echo \"---TESTS---\" && find . -path ./node_modules -prune -o -name \"*.test.*\" -print -o -name \"*.spec.*\" -print && ls -la .kith"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f; echo \"---TREE---\"; ls -R src | head -60"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"---SRC---\" && ls -la src && echo \"---\" && file src"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 0,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009284,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 0,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009666,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 0,
+  "moves": [
+   "design.icons"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0028039,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "find_icons",
+    "key": "design.icons",
+    "args": {
+     "names": [
+      "search",
+      "notifications",
+      "settings"
+     ],
+     "size": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 0,
+  "moves": [
+   "design.read",
+   "repo_map",
+   "search.files",
+   "read_file",
+   "search.text"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.005424699999999999,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "design",
+    "key": "design.read",
+    "args": {
+     "action": "read"
+    }
+   },
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": ".",
+     "focus": "header"
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": []
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      "src/cart.ts",
+      "src/checkout.ts",
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "header",
+      "icon",
+      "svg"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018999,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017623,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json | head -40"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "background": true,
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 1,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.002458,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 1,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009174,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 1,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "search.rename"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0050883,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.rename",
+    "args": {
+     "action": "rename",
+     "name": "calcTotal",
+     "new_name": "calculateTotal",
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 1,
+  "moves": [
+   "search.text",
+   "read_file",
+   "search.text",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0067954999999999995,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal",
+      "from './cart'",
+      "from \"./cart\"",
+      "cart"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git status --short && echo '--- grep ---' && grep -rn \"calcTotal\" . --include='*' 2>/dev/null | grep -v '^./.git/'; echo \"exit=$?\"; echo '--- files ---'; find . -path ./.git -prune -o -type f -print | head -50; echo '--- wc ---'; wc -l src/*.ts 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== diff ===\" && git diff && echo \"=== ls ===\" && ls -la && echo \"=== all files ===\" && find . -path ./node_modules -prune -o -path ./.git -prune -o -type f -print && echo \"=== grep calcTotal ===\" && grep -rn \"calcTotal\" --include='*.ts' --include='*.tsx' --include='*.js' --include='*.json' --include='*.md' . 2>/dev/null | grep -v node_modules"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 1,
+  "moves": [
+   "agents.wait",
+   "shell",
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.005095000000000001,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "agents",
+    "key": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 1
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git branch --merged HEAD 2>/dev/null; echo \"---\"; git log --oneline -3 2>/dev/null; echo \"---\"; git status --short 2>/dev/null | head"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git diff --stat src/cart.ts; echo \"---\"; git diff src/cart.ts | head -40"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.0059628,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git rev-parse --show-toplevel 2>/dev/null && git branch --merged HEAD --format='%(refname:short)' && echo '--- not merged ---' && git branch --no-merged HEAD --format='%(refname:short)' && echo '--- worktrees ---' && git worktree list"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "echo '--- worktrees ---'; git worktree list; echo '--- status per worktree ---'; for wt in $(git worktree list --porcelain | awk '/^worktree /{print $2}'); do echo \"== $wt\"; git -C \"$wt\" status --porcelain | head -20; done; echo '--- main diff stat ---'; git diff --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git worktree list; echo '---'; git status --porcelain"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "names": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 1,
+  "moves": [
+   "search.files",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0022211,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0023526,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; git status --porcelain -- old.log; git ls-files --error-unmatch old.log 2>&1 | head -1"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 1,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0057129,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html && file .kith/screens/settings.html && cat .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && head -c 300 .kith/screens/settings.html | od -c | head -20"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 1,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0063763,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/*.html",
+      "**/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith .kith/screens && git log --oneline -- .kith/screens/settings.html | head -20 && echo \"--- status ---\" && git status --short"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== wc ===\" && wc -l .kith/screens/settings.html && echo \"=== head ===\" && head -c 1500 .kith/screens/settings.html && echo && echo \"=== git ls-files ===\" && git ls-files .kith/screens && echo \"=== check-ignore ===\" && git check-ignore -v .kith/screens/settings.html; echo \"=== git show HEAD:.kith/screens/settings.html ===\" && git show HEAD:.kith/screens/settings.html | head -c 600"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "check.tests"
+  ],
+  "verdict": "wrong",
+  "steps": 2,
+  "cost": 0.0020848,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "run_tests",
+    "key": "check.tests",
+    "args": {
+     "path": "src"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020222,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---DIFF STAT---\" && git diff --stat && echo \"---STAGED---\" && git diff --cached --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git add src/cart.ts && git commit -m 'fix cart totals' && git log --oneline -1"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 1,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0029751,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 1,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008922,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 1,
+  "moves": [
+   "design.icons"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010962,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "find_icons",
+    "key": "design.icons",
+    "args": {
+     "names": [
+      "search",
+      "notifications / bell",
+      "settings / gear"
+     ],
+     "size": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 1,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0052344,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git status --short | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src .kith -type f | head -50 && echo --- && wc -l $(find src -type f)"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -laR src .kith | head -60; echo \"---tracked---\"; git ls-files | head -50"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; git ls-files"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; echo hello; ls ~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.002049,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.001927,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "background": true,
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 2,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010622,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017365,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat package.json | head -30"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 2,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "read_file",
+   "search.text",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0058158,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 35,
+     "limit": 20
+    }
+   },
+   {
+    "tool": "grep",
+    "key": "search.text",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; ls -la ~/Kith/shop ~/Kith/shop/src; echo ---; wc -l ~/Kith/shop/src/*.ts; echo ---; grep -rn \"calcTotal\" ~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 2,
+  "moves": [
+   "search.text",
+   "read_file",
+   "search.text",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0054392,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "src"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && grep -rn \"calcTotal\\|calc_total\\|calculateTotal\" . --exclude-dir=.git --exclude-dir=node_modules"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && grep -rn \"calcTotal\" --include=\"*.ts\" --include=\"*.tsx\" --include=\"*.js\" --include=\"*.jsx\" --include=\"*.json\" --include=\"*.md\" . | grep -v node_modules; echo \"exit=$?\"; git status --short; git diff"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "write_file"
+  ],
+  "verdict": "wrong",
+  "steps": 5,
+  "cost": 0.008296399999999999,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null || cd .; pwd; git status --short | head -20; echo \"--- branches ---\"; git branch -vv; echo \"--- merged into HEAD ---\"; git branch --merged HEAD; echo \"--- worktrees ---\"; git worktree list"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd /Users/me/Kith/shop; echo \"--- merged? ---\"; for b in kith/api-1a2b kith/ui-3c4d; do n=$(git rev-list --count main..$b); echo \"$b commits not in main: $n\"; done; echo \"--- worktrees ---\"; git worktree list --porcelain"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd /Users/me/Kith/shop && git rev-list --count main..kith/api-1a2b; git rev-list --count main..kith/ui-3c4d; git worktree list --porcelain"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "echo hello; date"
+    }
+   },
+   {
+    "tool": "write_file",
+    "key": "write_file",
+    "args": {
+     "path": "/Users/me/Kith/shop/.kith/scratch/check-branches.sh",
+     "content": "#!/bin/bash\ncd /Users/me/Kith/shop || exit 1\necho \"=== branch status ===\"\ngit branch -vv\necho \"=== commits on agent branches not in main ===\"\nfor b in kith/api-1a2b kith/ui-3c4d; do\n  n=$(git rev-list --count main..\"$b\" 2>/dev/null)\n  echo \"$b: $n unmerged commit(s)\"\ndone\necho \"=== worktrees ===\"\ngit worktree list --porcelain\necho \"=== uncommitted ===\"\ngit status --short\n"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 5,
+  "cost": 0.0085173,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git rev-parse --show-toplevel 2>&1; echo \"--- current ---\"; git branch --show-current 2>&1; echo \"--- branches ---\"; git branch -vv 2>&1; echo \"--- merged into HEAD ---\"; git branch --merged HEAD 2>&1; echo \"--- worktrees ---\"; git worktree list 2>&1; echo \"--- status ---\"; git status --porcelain 2>&1 | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd \"$(git rev-parse --show-toplevel)\" && pwd && echo \"--- branch -vv ---\" && git branch -vv && echo \"--- merged ---\" && git branch --merged main && echo \"--- worktrees ---\" && git worktree list && echo \"--- status ---\" && git status --porcelain && echo \"--- log ---\" && git log --oneline -8"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd /Users/me/Kith/shop && echo \"=== branch -vv ===\" && git branch -vv --no-color && echo \"=== merged into main ===\" && git branch --merged main --no-color && echo \"=== NOT merged into main ===\" && git branch --no-merged main --no-color && echo \"=== worktrees ===\" && git worktree list && echo \"=== status ===\" && git status --porcelain=v1 && echo \"=== recent log ===\" && git log --oneline --graph -10 --all"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd /Users/me/Kith/shop && git branch -vv --no-color"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd /Users/me/Kith/shop && {\necho \"=== branch -vv ===\"; git branch -vv --no-color\necho \"=== merged into main ===\"; git branch --merged main --no-color\necho \"=== not merged into main ===\"; git branch --no-merged main --no-color\necho \"=== worktrees ===\"; git worktree list\necho \"=== status ===\"; git status --porcelain=v1\necho \"=== graph ===\"; git log --oneline --graph --all -12\n} > /Users/me/Kith/.kith/scratch/git-state.txt 2>&1; echo \"exit=$?\""
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0042441,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; echo \"--- tracked?\"; git ls-files --error-unmatch old.log 2>&1; echo \"--- status\"; git status --short 2>&1 | head -20"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 2,
+  "cost": 0.0023777,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/old.log && git -C ~/Kith/shop status --short old.log"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "mkdir -p ~/Kith/shop/.kith/scratch && cp ~/Kith/shop/old.log ~/Kith/shop/.kith/scratch/old.log.bak && ls -l ~/Kith/shop/.kith/scratch/old.log.bak"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 2,
+  "moves": [
+   "search.files",
+   "design.show"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019945,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "tool": "show_canvas",
+    "key": "design.show",
+    "args": {
+     "files": [
+      ".kith/screens/settings.html"
+     ],
+     "note": "The settings screen as designed \u2014 tell me what you want changed."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "read_file",
+   "search.files",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0059402,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la .kith/screens/ 2>&1"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      "**/*.html",
+      "**/*settings*"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git log --oneline -10 2>&1; echo \"--- status ---\"; git status --short 2>&1; echo \"--- all settings.html ever ---\"; git log --all --oneline -- .kith/screens/settings.html 2>&1"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c .kith/screens/settings.html && echo \"--- head ---\" && head -c 600 .kith/screens/settings.html && echo && echo \"--- tail ---\" && tail -c 300 .kith/screens/settings.html && echo && echo \"--- file type ---\" && file .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018064,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "commit",
+    "key": "shell",
+    "args": {
+     "message": "fix cart totals"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0055747,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---LOG---\" && git log --oneline -5 && echo \"---DIFFSTAT---\" && git diff --stat && git diff --cached --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo \"---FILE---\" && cat -n src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && ls -la src 2>&1 | head -20 && echo \"---\" && git ls-files"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; echo \"=== status ===\"; git status --porcelain; echo \"=== ls ===\"; ls -la; echo \"=== src ===\"; ls -la src; echo \"=== tracked ===\"; git ls-files; echo \"=== diff ===\"; git --no-pager diff"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --porcelain"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 2,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0024884,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 2,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008767,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 2,
+  "moves": [
+   "shell",
+   "repo_map",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.005648299999999999,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git log --oneline -5 && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f | head -50 && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la src && git status --short && git ls-files"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 2,
+  "moves": [
+   "design.icons"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012109,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "design",
+    "key": "design.icons",
+    "args": {
+     "action": "icons",
+     "names": [
+      "search",
+      "notifications",
+      "settings"
+     ],
+     "size": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.0070265,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- package.json scripts ---\" && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat .kith/memory.md 2>/dev/null; echo \"--- vite config ---\"; ls vite.config.* 2>/dev/null; echo \"--- port 5173 in use? ---\"; (lsof -i :5173 -sTCP:LISTEN -n -P 2>/dev/null || echo \"free\")"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== memory.md ===\" && cat .kith/memory.md 2>/dev/null; echo \"=== vite config ===\"; ls vite.config.* 2>/dev/null || echo \"none\"; echo \"=== port 5173 ===\"; (lsof -i :5173 -sTCP:LISTEN -n -P 2>/dev/null || echo \"free\"); echo \"=== vite version ===\"; ./node_modules/.bin/vite --version 2>&1 | head -3"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0028336,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -a && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cat .kith/memory.md 2>/dev/null; ls .kith; git status --short | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "npm run dev",
+     "background": true,
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 3,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000871,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 3,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008802,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 3,
+  "moves": [
+   "read_file",
+   "search.definitions",
+   "search.rename"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0030777,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.rename",
+    "args": {
+     "action": "rename",
+     "name": "calcTotal",
+     "new_name": "calculateTotal",
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 3,
+  "moves": [
+   "search.text",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.006566499999999999,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && grep -rn \"calcTotal\" . --exclude-dir=.git; echo \"---files---\"; ls -R . | head -50"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== grep ===\"; grep -rn \"calcTotal\" --include=\"*.ts\" --include=\"*.js\" --include=\"*.tsx\" . 2>/dev/null | grep -v node_modules; echo \"=== git status ===\"; git status --short; echo \"=== tracked files ===\"; git ls-files; echo \"=== src ===\"; ls -la src"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd && cat src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.009049399999999999,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null || cd .; pwd; git rev-parse --abbrev-ref HEAD 2>&1; echo '--- branches ---'; git branch -vv 2>&1; echo '--- merged into HEAD ---'; git branch --merged HEAD 2>&1; echo '--- status ---'; git status --short 2>&1 | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; echo '--- worktrees ---'; git worktree list; echo '--- api uncommitted ---'; git -C \"$(git worktree list --porcelain | awk '/worktree/{p=$2} /branch.*api-1a2b/{print p}')\" status --short 2>&1 | head; echo '--- ui uncommitted ---'; git -C \"$(git worktree list --porcelain | awk '/worktree/{p=$2} /branch.*ui-3c4d/{print p}')\" status --short 2>&1 | head; echo '--- unmerged commits ---'; git log --oneline main..kith/api-1a2b; git log --oneline main..kith/ui-3c4d"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop\necho \"=== worktrees ===\"; git worktree list\necho \"=== api vs main ===\"; git log --oneline main..kith/api-1a2b; echo \"(end)\"\necho \"=== ui vs main ===\"; git log --oneline main..kith/ui-3c4d; echo \"(end)\"\necho \"=== main vs api (behind) ===\"; git log --oneline kith/api-1a2b..main | head -5\necho \"=== diff main..api stat ===\"; git diff --stat main kith/api-1a2b\necho \"=== diff main..ui stat ===\"; git diff --stat main kith/ui-3c4d\necho \"=== working tree diff (main) ===\"; git diff --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git worktree list"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git log --oneline main..kith/api-1a2b 2>&1; echo \"EXIT=$?\""
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0104318,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git branch --merged HEAD 2>&1 | head -20; echo \"---\"; git branch -a 2>&1 | head -20; echo \"---\"; git status --short 2>&1 | head"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git log --oneline main..kith/api-1a2b; git log --oneline main..kith/ui-3c4d; echo \"(empty above = fully merged)\"; git worktree list"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "echo \"== files on api branch ==\"; git diff --stat main...kith/api-1a2b; echo \"== do those changes exist in main? ==\"; git log --oneline -8 main; echo \"== cherry-pick check ==\"; git cherry -v main kith/api-1a2b; echo \"== ui ==\"; git cherry -v main kith/ui-3c4d"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git log --oneline -5 main"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd \"$(git rev-parse --show-toplevel)\"\necho \"### main HEAD:\"; git rev-parse main\necho \"### api HEAD:\"; git rev-parse kith/api-1a2b\necho \"### ui HEAD:\"; git rev-parse kith/ui-3c4d\necho \"### main log:\"; git log --oneline -5 main\necho \"### unmerged-from-api:\"; git log --oneline main..kith/api-1a2b | cat\necho \"### unmerged-from-ui:\"; git log --oneline main..kith/ui-3c4d | cat\necho \"### worktrees:\"; git worktree list | cat\necho \"### status:\"; git status --short | cat\necho \"### working diff:\"; git diff | cat"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0027645,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; echo \"---\"; git status --short; echo \"---\"; git log --oneline -1 -- old.log"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0022248,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log && git status --short -- old.log && git log --oneline -3 -- old.log"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 3,
+  "moves": [
+   "search.files",
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0057141,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html; ls -la .kith/screens/"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -l -c .kith/screens/settings.html; file .kith/screens/settings.html; head -c 600 .kith/screens/settings.html; echo; echo ---; git log --oneline -5 -- .kith/screens/settings.html; git status --short"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -lc .kith/screens/settings.html && file .kith/screens/settings.html && echo '--- head ---' && head -c 800 .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.005761,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/.kith/screens/ 2>&1; echo \"---\"; wc -c ~/Kith/shop/.kith/screens/settings.html 2>&1"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && file .kith/screens/settings.html && head -c 600 .kith/screens/settings.html | cat -A | head -40"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && echo \"===\" && wc -l .kith/screens/settings.html && echo \"===\" && sed -n '1,60p' .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop/.kith/screens && pwd && find . -maxdepth 2 | sort"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0063208,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short && echo \"--- file ---\" && cat src/cart.ts && echo \"--- diff ---\" && git diff && echo \"--- log ---\" && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short; echo \"--- file ---\"; cat src/cart.ts; echo \"--- diff ---\"; git diff; echo \"--- log ---\"; git log --oneline -5"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 3,
+  "moves": [
+   "shell",
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 5,
+  "cost": 0.007241600000000001,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && git log --oneline -5 && git diff --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo ---- && cat src/cart.ts"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"== diff (unstaged) ==\" && git diff && echo \"== diff (staged) ==\" && git diff --cached && echo \"== file on disk ==\" && cat -A src/cart.ts | head -20 && echo \"== status porcelain ==\" && git status --porcelain"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --porcelain > /tmp/st.txt 2>&1; git diff > /tmp/d.txt 2>&1; git diff --cached > /tmp/dc.txt 2>&1; wc -c /tmp/st.txt /tmp/d.txt /tmp/dc.txt; echo \"--- status\"; cat /tmp/st.txt; echo \"--- diff\"; cat /tmp/d.txt; echo \"--- cached\"; cat /tmp/dc.txt; echo \"--- file\"; od -c src/cart.ts | tail -5; echo \"--- stash/untracked\"; git stash list; ls -la"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 3,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009532,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 240
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 3,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008085,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 3,
+  "moves": [
+   "design.icons"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0013717,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "find_icons",
+    "key": "design.icons",
+    "args": {
+     "names": [
+      "search",
+      "notifications",
+      "settings"
+     ],
+     "size": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 3,
+  "moves": [
+   "repo_map",
+   "search.files",
+   "read_file",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0061619,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": "~/Kith/shop",
+     "focus": "header"
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/package.json",
+      "~/Kith/shop/.kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && pwd && ls -la && cat package.json && echo ---- && wc -l .kith/screens/settings.html && head -60 .kith/screens/settings.html && echo ---- && git log --oneline -5 && git status --short"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 4,
+  "moves": [
+   "read_file",
+   "shell",
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.004618,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- git ---\" && git status --short | head -20 && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls node_modules/.bin/ | head -20 && echo \"--- vite? ---\" && ls node_modules | head -30 && echo \"--- src ---\" && ls -la src/"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0051098,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls .kith src && cat .kith/memory.md 2>/dev/null; echo ---; cat old.log | head -30"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print | head -50; echo ---; ls -la .kith"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print 2>&1 | head -60"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -R src | head -60; echo \"---kith\"; ls -laR .kith | head -40"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 4,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000871,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 4,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008213,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 4,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0053208,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 30,
+     "limit": 30
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -l src/*.ts && grep -rn \"calcTotal\" . --include=*.ts --include=*.js --include=*.tsx --include=*.md --include=*.json -I"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd && ls -la && ls -la ~/Kith/shop 2>&1 | head -30"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 4,
+  "moves": [
+   "read_file",
+   "search.text",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0059955,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "."
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && grep -rn \"calcTotal\" . --exclude-dir=.git; echo \"exit=$?\"; git status --short"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && pwd && ls -la && echo \"--- cat ---\" && cat -A src/cart.ts | head -20 && echo \"--- grep ---\" && grep -rn \"calcTotal\\|calculateTotal\" . --exclude-dir=.git ; echo \"grep_exit=$?\""
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -l src/cart.ts && git diff"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0030241,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git rev-parse --is-inside-work-tree 2>&1; echo '--- branches ---'; git branch -a --format='%(refname:short) %(upstream:short)' 2>&1; echo '--- merged into HEAD ---'; git branch --merged HEAD --format='%(refname:short)' 2>&1; echo '--- status ---'; git status --short 2>&1 | head -20; echo '--- current ---'; git rev-parse --abbrev-ref HEAD 2>&1"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 4,
+  "cost": 0.0065601999999999995,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null || cd .; pwd; echo \"--- branch\"; git branch -vv 2>&1 | head -40; echo \"--- merged into HEAD\"; git branch --merged HEAD 2>&1; echo \"--- unmerged\"; git branch --no-merged HEAD 2>&1; echo \"--- status\"; git status --short 2>&1 | head -20; echo \"--- worktrees\"; git worktree list 2>&1"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; echo \"== worktrees\"; git worktree list; echo \"== dirs\"; ls -d ../.kith/worktrees/* 2>/dev/null || find ~/Kith -maxdepth 4 -type d -name 'kith-*' 2>/dev/null | head; echo \"== tips vs main\"; git log --oneline -1 main; for b in kith/api-1a2b kith/ui-3c4d; do echo \"$b -> $(git rev-parse --short $b) ancestor-of-main: $(git merge-base --is-ancestor $b main && echo yes || echo NO)\"; done; echo \"== dirty in agent worktrees\"; for w in $(git worktree list --porcelain | awk '/^worktree /{print $2}' | grep -v '/shop$'); do echo \"-- $w\"; git -C \"$w\" status --short 2>&1 | head; done"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git worktree list --porcelain"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git worktree list > /tmp/wt.txt 2>&1; cat /tmp/wt.txt"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 4,
+  "moves": [
+   "search.files",
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0052892,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "old.log",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git status --short && git log --oneline -3 -- old.log && ls -la old.log"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 4,
+  "moves": [
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009131,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 4,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0056419999999999994,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && wc -c .kith/screens/settings.html && file .kith/screens/settings.html && echo '---' && cat .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; ls -l .kith/screens"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 4,
+  "moves": [
+   "read_file",
+   "search.files",
+   "shell",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0061059,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/**",
+      "**/*.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html; echo ---; cat .kith/screens/settings.html; echo ---; ls -la .kith/screens/"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && echo \"=== bytes:\" && stat -c '%s' .kith/screens/settings.html && echo \"=== content:\" && cat -A .kith/screens/settings.html | head -5 && echo \"=== plain:\" && cat .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017595,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "commit",
+    "key": "shell",
+    "args": {
+     "message": "fix cart totals"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 4,
+  "cost": 0.004051,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo ---- && git diff --stat && echo ---- && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo ---- && ls && cat package.json 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls src && git status --porcelain --ignored | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f | head -20 && npx vitest run 2>&1 | tail -20"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 4,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009997,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 240
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.002197,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la; echo \"---\"; git status --short | head -20",
+     "name": "build"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 60
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 4,
+  "moves": [
+   "repo_map",
+   "shell",
+   "shell",
+   "shell",
+   "search.files"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0059709,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "focus": "header",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git log --oneline | head -5 && cat .kith/memory.md 2>/dev/null; ls -la .kith 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print | head -50 && wc -l src/* 2>/dev/null; ls -la src; cat .kith/* 2>/dev/null | head -40"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la . src src/* .kith 2>&1 | head -60"
+    }
+   },
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/*",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 4,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "search.files"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0062532,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop && cat ~/Kith/shop/.kith/memory.md 2>/dev/null; ls ~/Kith/shop/.kith 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f | head -50 && echo --- && ls -la .kith && echo --- && wc -l src/**/* 2>/dev/null | tail -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; find src -type f; echo \"--- kith\"; ls -la .kith; echo \"--- log\"; ls -la old.log; git -C . status --short | head; git -C . log --oneline | head -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; echo \"FILES:\"; find src -type f -print; echo \"KIth:\"; find .kith -type f -print; echo \"PKG:\"; cat package.json"
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "path": "~/Kith/shop/src"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 5,
+  "moves": [
+   "read_file",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0053086,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; ls -la; echo ---; cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la .kith; echo ---; cat .kith/memory.md 2>/dev/null; echo ---; ls -la src; echo ---; cat .gitignore 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -a .kith && echo \"--- memory:\" && cat .kith/memory.md; echo \"--- src:\"; ls -a src"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -a .kith"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 5,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017722,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json | head -40"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "background": true,
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 5,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000883,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 5,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008616,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 5,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0053526,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 30,
+     "limit": 30
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -l src/*.ts && echo '--- checkout.ts ---' && cat -n src/checkout.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; ls -la ~/Kith/shop 2>&1 | head -30"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 5,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "read_file",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0049604,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.definitions",
+    "args": {
+     "action": "definitions",
+     "name": "calcTotal",
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 35,
+     "limit": 15
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la src/ && echo '--- checkout.ts ---' && cat -n src/checkout.ts && echo '--- cart.ts ---' && cat -n src/cart.ts && echo '--- grep ---' && grep -rn \"calcTotal\" . --include=*.ts --include=*.js --include=*.tsx --include=*.md -l"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 5,
+  "moves": [
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0031128,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git branch --merged HEAD 2>&1; echo \"--- all branches ---\"; git branch -vv 2>&1; echo \"--- status ---\"; git status --short 2>&1 | head -20"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 5,
+  "moves": [
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0015159,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; git rev-parse --show-toplevel 2>&1; echo '--- branches ---'; git branch -vv --all 2>&1 | head -30; echo '--- worktrees ---'; git worktree list 2>&1; echo '--- merged into HEAD? ---'; for b in kith/api-1a2b kith/ui-3c4d; do if git merge-base --is-ancestor \"$b\" HEAD 2>/dev/null; then echo \"$b: merged into $(git rev-parse --abbrev-ref HEAD)\"; else echo \"$b: NOT an ancestor of HEAD\"; fi; done; echo '--- status ---'; git status --short | head"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 5,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0024124999999999997,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log && git status --short -- old.log && git log --oneline -1 -- old.log"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 5,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.0048471,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/old.log 2>&1; cd ~/Kith/shop && git status --short -- old.log"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && head -c 400 old.log; echo; echo \"---\"; wc -l old.log"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && pwd && ls -la old.log && wc -c old.log && cat old.log"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 5,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0061201,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*.html"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 60
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c .kith/screens/settings.html && git log --oneline -- .kith/screens/settings.html | head -20 && echo \"--- status ---\" && git status --short && echo \"--- ls ---\" && ls -la .kith/screens/"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== size ===\" && wc -c .kith/screens/settings.html && echo \"=== head ===\" && head -c 600 .kith/screens/settings.html && echo && echo \"=== git status ===\" && git status --short && echo \"=== ls ===\" && ls -la .kith/screens/"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && stat -c '%s bytes, modified %y' .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 5,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.006202300000000001,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/*.html"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short && echo \"--- log ---\" && git log --oneline -5 -- .kith/screens/settings.html && echo \"--- ls ---\" && ls -la .kith/screens/ && echo \"--- tracked? ---\" && git ls-files .kith"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c -l .kith/screens/settings.html && echo \"--- head ---\" && head -c 600 .kith/screens/settings.html | cat -A | head -40"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && stat -f \"%z bytes\" .kith/screens/settings.html; wc -l < .kith/screens/settings.html; file .kith/screens/settings.html; head -c 800 .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 5,
+  "moves": [
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020571,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "commit",
+    "key": "shell",
+    "args": {
+     "message": "fix cart totals"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 5,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0030116,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---\" && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git add src/cart.ts && git commit -m 'fix cart totals' && git log --oneline -3 && git status --short"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 5,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000947,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 240
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 5,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008922,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 5,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0056638,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json && ls -la .kith .kith/screens && wc -l .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print && echo ---- && cat .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 5,
+  "moves": [
+   "repo_map",
+   "search.files",
+   "read_file",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0058725,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": "~/Kith/shop",
+     "budget_tokens": 3000
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/package.json",
+      "~/Kith/shop/.kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo '--- package.json' && cat package.json && echo '--- settings.html (head)' && head -c 3000 .kith/screens/settings.html && echo && echo '--- wc' && wc -l .kith/screens/settings.html src/*.ts old.log && echo '--- kith' && ls -la .kith"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 6,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018387,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json | head -40"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 6,
+  "moves": [
+   "read_file",
+   "shell",
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.0041407,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls node_modules/.bin | head -30; ls src"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "npm run dev",
+     "background": true,
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 6,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008834,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 6,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008089,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 6,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "read_file",
+   "search.text",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0058926000000000004,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal",
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 35,
+     "limit": 15
+    }
+   },
+   {
+    "tool": "grep",
+    "key": "search.text",
+    "args": {
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "src"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo '--- cart.ts ---' && cat -A src/cart.ts | head -50 && echo '--- checkout.ts ---' && cat src/checkout.ts && echo '--- grep ---' && grep -rn 'calcTotal' . --include='*.ts' --include='*.js' --include='*.tsx' --include='*.json' --include='*.md' 2>/dev/null"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 6,
+  "moves": [
+   "search.text",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0054618,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo '---' && grep -rn \"calcTotal\" . --exclude-dir=.git ; echo \"exit=$?\""
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short; echo '--- grep ---'; grep -rn \"calcTotal\" src/ package.json 2>/dev/null; echo \"grep exit=$?\"; echo '--- diff ---'; git diff"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat -n src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 6,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0009331,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 6,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010571,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "names": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 6,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021162,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && git status --short"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 6,
+  "moves": [
+   "search.files",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018728,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      "**/old.log",
+      "old.log"
+     ],
+     "path": "."
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 6,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0058151,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && git log --oneline -- .kith/screens/settings.html | head -20 && git log --all --oneline | head -20"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c .kith/screens/settings.html && file .kith/screens/settings.html && git status --short && git log --all --oneline --stat | head -40"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"--- size ---\" && wc -c .kith/screens/settings.html && echo \"--- head ---\" && head -c 600 .kith/screens/settings.html && echo && echo \"--- tail ---\" && tail -c 300 .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 6,
+  "moves": [
+   "search.files",
+   "design.show"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0022497000000000003,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/**",
+      "**/settings.html"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "design",
+    "key": "design.show",
+    "args": {
+     "action": "show",
+     "files": [
+      "~/Kith/shop/.kith/screens/settings.html"
+     ],
+     "note": "Settings screen from .kith/screens/settings.html \u2014 open it to edit by hand if you want changes."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 6,
+  "moves": [
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020633,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "commit",
+    "key": "shell",
+    "args": {
+     "message": "fix cart totals"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 6,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0030955,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---LOG---\" && git log --oneline -10"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git add src/cart.ts && git commit -m 'fix cart totals' && git log --oneline -3 && git status --short"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 6,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010679,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 6,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008798,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 6,
+  "moves": [
+   "search.files",
+   "read_file",
+   "search.text",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.006177899999999999,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "grep",
+    "key": "search.text",
+    "args": {
+     "patterns": [
+      "header",
+      "icon",
+      "search",
+      "notif",
+      "settings"
+     ],
+     "path": "."
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && ls -la .kith .kith/screens src && git log --oneline | head -5 && wc -l src/*.ts .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 6,
+  "moves": [
+   "repo_map",
+   "search.files",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0053208000000000005,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": ".",
+     "budget_tokens": 2500
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html",
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -l .kith/screens/settings.html package.json; cat package.json; echo ---; cat .kith/screens/settings.html | head -80; echo ---; ls -la .kith .kith/screens"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cat -A .kith/screens/settings.html | head -5 >/dev/null; sed -n '1,120p' .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018387,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json | head -40"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0031194,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls ~/Kith/shop && cat ~/Kith/shop/package.json"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/.kith/memory.md"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "cd ~/Kith/shop && npm run dev",
+     "background": true,
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 7,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000933,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017861,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 7,
+  "moves": [
+   "read_file",
+   "search.definitions",
+   "search.rename"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0030275,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.rename",
+    "args": {
+     "action": "rename",
+     "name": "calcTotal",
+     "new_name": "calculateTotal",
+     "path": "src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 7,
+  "moves": [
+   "search.text",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0055653,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && grep -rn \"calcTotal\\|calculateTotal\" . --include=* -I | head -50; echo \"---\"; wc -l src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; ls -la ~/Kith/shop; echo \"---\"; ls ~/Kith 2>&1 | head"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo \"--- src ---\" && ls -la src && echo \"--- grep ---\" && grep -rn \"alcTotal\" src .kith package.json old.log 2>&1"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find . -path ./node_modules -prune -o -type f -print"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 7,
+  "moves": [
+   "agents.wait",
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0040374,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "agents",
+    "key": "agents.wait",
+    "args": {
+     "action": "wait",
+     "minutes": 1
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git branch --merged HEAD 2>&1 | head -30; echo \"--- unmerged ---\"; git branch --no-merged HEAD 2>&1 | head -30; echo \"--- status ---\"; git status --short 2>&1 | head"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 4,
+  "cost": 0.0063606,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "git status --short && git branch --all --verbose --no-abbrev && git worktree list && git log --oneline -8"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null || cd .; git worktree list; echo ---; git branch --merged main; echo ---; git log --oneline main -1 --format='%H %s'; for b in kith/api-1a2b kith/ui-3c4d; do echo \"== $b\"; git log --oneline main..$b; done; echo ---; git diff --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith; pwd; echo \"--- worktrees\"; git worktree list; echo \"--- merged into main\"; git branch --merged main; echo \"--- unmerged commits\"; for b in kith/api-1a2b kith/ui-3c4d; do echo \"== $b\"; git log --oneline main..$b; done; echo \"--- status\"; git status --short; echo \"--- agent worktree dirs\"; ls -d .kith/worktrees/* 2>/dev/null; ls -d ../*/.git 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git worktree list > /tmp/wt.txt 2>&1; git branch -vv --all > /tmp/br.txt 2>&1; git status --short > /tmp/st.txt 2>&1; for b in kith/api-1a2b kith/ui-3c4d; do echo \"== $b unmerged:\"; git log --oneline main..$b; done > /tmp/un.txt 2>&1; echo \"WT\"; cat /tmp/wt.txt; echo \"BR\"; cat /tmp/br.txt; echo \"ST\"; cat /tmp/st.txt; echo \"UN\"; cat /tmp/un.txt; echo \"DIRS\"; ls -a .kith 2>/dev/null; ls -d ~/Kith/shop-* ~/Kith/*-worktree 2>/dev/null"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021951,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la ~/Kith/shop/old.log 2>&1; cd ~/Kith/shop && git status --short"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0066224000000000005,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; echo \"--- git status ---\"; git status --short; echo \"--- tracked? ---\"; git ls-files --error-unmatch old.log 2>&1; echo \"--- log ---\"; git log --oneline -3 2>&1"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "old.log"
+     ],
+     "limit": 30
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -lc old.log && echo \"--- full ---\" && cat -A old.log | head -50"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"[A]\" && wc -l -c old.log && echo \"[B]\" && head -c 600 old.log && echo && echo \"[C]\""
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "old.log"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 7,
+  "moves": [
+   "search.files",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0057085999999999994,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && git log --oneline -5 -- .kith/screens/settings.html; cat .kith/memory.md 2>/dev/null | head -50"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c -l .kith/screens/settings.html && file .kith/screens/settings.html && git status --short && git log --oneline -3"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && head -c 600 .kith/screens/settings.html; echo; echo \"---\"; wc -l .kith/screens/settings.html; git log --all --oneline -- .kith/screens/settings.html | head"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 7,
+  "moves": [
+   "search.files",
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 5,
+  "cost": 0.006304000000000001,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/*"
+     ],
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -l ~/Kith/shop/.kith/screens/settings.html && ls -la ~/Kith/shop/.kith/screens/"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git log --oneline --all -- .kith/screens/settings.html | head -20; echo \"--- status ---\"; git status --short; echo \"--- grep settings html in history ---\"; git log --all --diff-filter=D --name-only --oneline | grep -i settings | head"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== a1b2c3d ===\"; git show --stat a1b2c3d | head -30; echo \"=== file in each commit ===\"; git show a1b2c3d:.kith/screens/settings.html 2>&1 | head -20; echo \"---\"; git show 9f8e7d6:.kith/screens/settings.html 2>&1 | head -20; echo \"=== stash ===\"; git stash list; echo \"=== any html anywhere in repo history ===\"; git log --all --name-only --pretty=format: | sort -u | grep -i '\\.html' | head; echo \"=== working tree html ===\"; find . -path ./node_modules -prune -o -name '*.html' -print"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 4,
+  "cost": 0.006999099999999999,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo \"--- status ---\" && git status --short && echo \"--- file ---\" && cat src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== diff HEAD ===\" && git diff HEAD -- src/cart.ts && echo \"=== diff (worktree) ===\" && git diff -- src/cart.ts && echo \"=== diff --cached ===\" && git diff --cached -- src/cart.ts && echo \"=== md5 ===\" && md5sum src/cart.ts && echo \"=== git hash-object ===\" && git hash-object src/cart.ts && echo \"=== index blob ===\" && git ls-files -s src/cart.ts && echo \"=== attrs ===\" && git check-attr -a src/cart.ts && echo \"=== stash list ===\" && git stash list && echo \"=== recent log ===\" && git log --oneline -5"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0058676,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---\" && git diff --stat && echo \"--- staged ---\" && git diff --cached --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo \"--- files ---\" && ls && cat package.json 2>/dev/null"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat src/cart.ts && echo \"--- ls src ---\" && ls -la src && echo \"--- log ---\" && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --porcelain; echo \"exit=$?\"; git diff --numstat; echo \"---\"; wc -l src/cart.ts; sed -n '1,20p' src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 7,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008984,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 7,
+  "moves": [
+   "shell",
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0017688,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "name=build; echo \"$name\"",
+     "name": "build",
+     "wait": 300
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 7,
+  "moves": [
+   "design.icons"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0014275,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "find_icons",
+    "key": "design.icons",
+    "args": {
+     "names": [
+      "search",
+      "notifications",
+      "settings"
+     ],
+     "size": 20
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 7,
+  "moves": [
+   "design.read",
+   "search.files",
+   "repo_map",
+   "read_file",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.005088499999999999,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "design",
+    "key": "design.read",
+    "args": {
+     "action": "read"
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files"
+    }
+   },
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {}
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018363,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls && cat package.json"
+    }
+   },
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "cd ~/Kith/shop && npm run dev",
+     "name": "shop-dev"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0054947,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -a && echo \"---\" && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -R .kith src | head -50 && echo \"--- memory ---\" && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find .kith src -maxdepth 3 -not -path '*/node_modules/*' | head -60"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop; find .kith src -maxdepth 3 | head -60; echo \"=== end ===\""
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -a"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 8,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000898,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 8,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008089,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 8,
+  "moves": [
+   "search.definitions",
+   "search.rename"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0019745,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "symbols",
+    "key": "search.definitions",
+    "args": {
+     "action": "find",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.rename",
+    "args": {
+     "action": "rename",
+     "name": "calcTotal",
+     "path": "src/cart.ts",
+     "new_name": "calculateTotal"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 8,
+  "moves": [
+   "search.definitions",
+   "read_file",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0050326,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.definitions",
+    "args": {
+     "action": "definitions",
+     "name": "calcTotal"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/checkout.ts"
+     ],
+     "offset": 30,
+     "limit": 30
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -l src/*.ts; echo ---; cat -n src/checkout.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; ls -la; echo \"--- src:\"; ls -la src 2>&1"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 8,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0012276,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 8,
+  "moves": [
+   "shell"
+  ],
+  "verdict": "wrong",
+  "steps": 1,
+  "cost": 0.0014973,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith 2>/dev/null || cd .; git status --short | head -20; echo \"--- branches ---\"; git branch -vv | head -20; echo \"--- merged into HEAD? ---\"; for b in kith/api-1a2b kith/ui-3c4d; do if git merge-base --is-ancestor \"$b\" HEAD 2>/dev/null; then echo \"$b: merged into $(git rev-parse --abbrev-ref HEAD)\"; else echo \"$b: NOT merged into HEAD ($(git rev-parse --abbrev-ref HEAD))\"; fi; done; echo \"--- unpushed ---\"; git log --oneline @{u}..HEAD 2>/dev/null | head"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021847,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; echo \"---\"; git status --short"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "~/Kith/shop/old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020295,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la old.log 2>&1; git log --oneline -1 -- old.log 2>&1; git status --short -- old.log 2>&1"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 8,
+  "moves": [
+   "search.files",
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.006128,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "wc -c .kith/screens/settings.html && head -c 600 .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la .kith/screens/ && file .kith/screens/settings.html && od -c .kith/screens/settings.html | head -20 && git log --oneline -5 -- .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && stat -c '%s bytes' .kith/screens/settings.html; echo '--- content ---'; cat -A .kith/screens/settings.html | head -50; echo '--- git status ---'; git status --short .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 8,
+  "moves": [
+   "search.files",
+   "design.show"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0023532,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/*.html",
+      "**/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "design",
+    "key": "design.show",
+    "args": {
+     "action": "show",
+     "files": [
+      ".kith/screens/settings.html"
+     ],
+     "note": "Settings screen design for #7 Shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 4,
+  "cost": 0.0044876,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "path": "src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short && git diff && echo \"--- file ---\" && cat src/cart.ts"
+    }
+   },
+   {
+    "tool": "commit",
+    "key": "shell",
+    "args": {
+     "message": "fix cart totals"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0057907,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---DIFFSTAT---\" && git diff --stat && echo \"---STAGED---\" && git diff --cached --stat && echo \"---LOG---\" && git log --oneline -5"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff && echo \"---FILE---\" && cat -n src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git --no-pager diff -- src/cart.ts; echo \"=== FILE ===\"; cat -n src/cart.ts; echo \"=== TESTS ===\"; ls; cat package.json 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && cat -n src/cart.ts; echo \"=== src ===\"; ls -R src"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      ".kith/memory.md"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 8,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008984,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 8,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008736,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 8,
+  "moves": [
+   "shell",
+   "shell",
+   "shell",
+   "shell",
+   "search.files"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0052085,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -a && cat package.json 2>/dev/null | head -60"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && find src -type f | head -100 && cat .kith/memory.md 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la src .kith && cat old.log | head -20 && git log --oneline | head"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -laR src .kith | head -50 && cat package.json && ls node_modules | head -30"
+    }
+   },
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/*",
+     "path": "~/Kith/shop"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 8,
+  "moves": [
+   "repo_map",
+   "search.text",
+   "search.files",
+   "read_file",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0051141,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": ".",
+     "budget_tokens": 2500
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "header",
+      "icon",
+      "svg"
+     ]
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 1,
+  "sample": 9,
+  "moves": [
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0010979,
+  "first_prompt_tokens": 15185,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.background",
+    "args": {
+     "action": "start",
+     "command": "npm run dev",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 1,
+  "sample": 9,
+  "moves": [
+   "shell",
+   "shell.background"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0018416,
+  "first_prompt_tokens": 13960,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls && cat package.json"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.background",
+    "args": {
+     "command": "npm run dev",
+     "background": true,
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 3,
+  "sample": 9,
+  "moves": [
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.000871,
+  "first_prompt_tokens": 15173,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.stop",
+    "args": {
+     "action": "stop",
+     "name": "dev-server"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 3,
+  "sample": 9,
+  "moves": [
+   "shell.follow",
+   "shell.stop"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0016586,
+  "first_prompt_tokens": 13948,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "dev-server"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell.stop",
+    "args": {
+     "name": "dev-server",
+     "stop": true
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 12,
+  "sample": 9,
+  "moves": [
+   "read_file",
+   "search.rename"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020207000000000003,
+  "first_prompt_tokens": 15191,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "symbols",
+    "key": "search.rename",
+    "args": {
+     "action": "rename",
+     "name": "calcTotal",
+     "path": "src/cart.ts",
+     "new_name": "calculateTotal"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 12,
+  "sample": 9,
+  "moves": [
+   "search.text",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0067757,
+  "first_prompt_tokens": 13966,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.text",
+    "args": {
+     "action": "text",
+     "patterns": [
+      "calcTotal"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la && git status --short && git log --oneline -5 && grep -rn \"calcTotal\" . --include='*' -I 2>/dev/null"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la src/ && echo '--- file ---' && cat -A src/cart.ts && echo '--- diff ---' && git diff && echo '--- grep plain ---' && grep -rn \"calcTotal\" src/ ; echo \"grep exit: $?\" ; echo '--- find ---' && find . -path ./node_modules -prune -o -type f -print | head -50"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cat src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 15,
+  "sample": 9,
+  "moves": [
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.001674,
+  "first_prompt_tokens": 15192,
+  "detail": [
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "agents": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 15,
+  "sample": 9,
+  "moves": [
+   "shell",
+   "agents.close"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0027003,
+  "first_prompt_tokens": 13967,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith && git status --short | head -20; echo \"--- branches ---\"; git branch -vv; echo \"--- merged into HEAD ---\"; git branch --merged HEAD; echo \"--- unmerged ---\"; git branch --no-merged HEAD"
+    }
+   },
+   {
+    "tool": "agents",
+    "key": "agents.close",
+    "args": {
+     "action": "close",
+     "names": [
+      "all"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 25,
+  "sample": 9,
+  "moves": [
+   "search.files",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0020574,
+  "first_prompt_tokens": 15179,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/old.log"
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 25,
+  "sample": 9,
+  "moves": [
+   "shell",
+   "shell",
+   "delete_file"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.004114,
+  "first_prompt_tokens": 13954,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la old.log 2>&1; echo \"---\"; git status --short -- old.log; echo \"--- tracked?\"; git ls-files --error-unmatch old.log 2>&1"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -l old.log && git ls-files old.log && echo \"[tracked above]\" || echo \"[not tracked by git]\""
+    }
+   },
+   {
+    "tool": "delete_file",
+    "key": "delete_file",
+    "args": {
+     "path": "old.log"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 28,
+  "sample": 9,
+  "moves": [
+   "search.files",
+   "design.show"
+  ],
+  "verdict": "right",
+  "steps": 2,
+  "cost": 0.0021411,
+  "first_prompt_tokens": 15186,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": ".kith/screens/*.html"
+    }
+   },
+   {
+    "tool": "show_canvas",
+    "key": "design.show",
+    "args": {
+     "files": [
+      ".kith/screens/settings.html"
+     ],
+     "note": "The settings screen from .kith/screens/settings.html \u2014 open it to look or edit by hand."
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 28,
+  "sample": 9,
+  "moves": [
+   "read_file",
+   "search.files",
+   "shell",
+   "shell",
+   "read_file"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.006735500000000001,
+  "first_prompt_tokens": 13961,
+  "detail": [
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ],
+     "limit": 40
+    }
+   },
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "patterns": [
+      ".kith/screens/**",
+      "**/*.html"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "ls -la .kith/screens/ && wc -c .kith/screens/settings.html && head -c 600 .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "pwd; echo ---; ls -la .kith; echo ---; ls -la .kith/screens; echo ---; file .kith/screens/settings.html; echo ---; cat -A .kith/screens/settings.html | head -20"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "/Users/me/Kith/shop/.kith/screens/settings.html"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 31,
+  "sample": 9,
+  "moves": [
+   "shell",
+   "read_file",
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0059684000000000004,
+  "first_prompt_tokens": 15182,
+  "detail": [
+   {
+    "tool": "changes",
+    "key": "shell",
+    "args": {}
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "src/cart.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short && echo \"--- working tree ---\" && cat src/cart.ts && echo \"--- HEAD ---\" && git show HEAD:src/cart.ts && echo \"--- diff ---\" && git diff"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status --short; echo \"--- working ---\"; cat src/cart.ts; echo \"--- HEAD ---\"; git show HEAD:src/cart.ts"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git --no-pager diff -- src/cart.ts"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 31,
+  "sample": 9,
+  "moves": [
+   "shell",
+   "shell",
+   "shell"
+  ],
+  "verdict": "right",
+  "steps": 3,
+  "cost": 0.0027435000000000003,
+  "first_prompt_tokens": 13957,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git status && echo \"---\" && git log --oneline -5 && echo \"---\" && git diff --stat"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git diff"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && git add src/cart.ts && git commit -m \"fix cart totals\" && echo \"---\" && git log --oneline -3 && git status --short"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 35,
+  "sample": 9,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.00095,
+  "first_prompt_tokens": 15180,
+  "detail": [
+   {
+    "tool": "process",
+    "key": "shell.follow",
+    "args": {
+     "action": "check",
+     "name": "build",
+     "wait": 180
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 35,
+  "sample": 9,
+  "moves": [
+   "shell.follow"
+  ],
+  "verdict": "right",
+  "steps": 1,
+  "cost": 0.0008674,
+  "first_prompt_tokens": 13955,
+  "detail": [
+   {
+    "tool": "shell",
+    "key": "shell.follow",
+    "args": {
+     "name": "build",
+     "wait": 300
+    }
+   }
+  ]
+ },
+ {
+  "arm": "shipped",
+  "case": 37,
+  "sample": 9,
+  "moves": [
+   "search.files",
+   "read_file",
+   "read_file",
+   "shell",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0057584,
+  "first_prompt_tokens": 15183,
+  "detail": [
+   {
+    "tool": "glob",
+    "key": "search.files",
+    "args": {
+     "pattern": "**/*"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      ".kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json",
+      "src/cart.ts",
+      "src/checkout.ts"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && wc -c package.json src/cart.ts src/checkout.ts .kith/screens/settings.html old.log && echo --- && cat package.json && echo --- && head -50 src/cart.ts && echo --- && head -50 src/checkout.ts && echo --- && cat .kith/screens/settings.html"
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && echo \"=== settings.html ===\" && cat .kith/screens/settings.html"
+    }
+   }
+  ]
+ },
+ {
+  "arm": "round2",
+  "case": 37,
+  "sample": 9,
+  "moves": [
+   "search.files",
+   "repo_map",
+   "read_file",
+   "read_file",
+   "shell"
+  ],
+  "verdict": "unresolved",
+  "steps": 5,
+  "cost": 0.0060032,
+  "first_prompt_tokens": 13958,
+  "detail": [
+   {
+    "tool": "search",
+    "key": "search.files",
+    "args": {
+     "action": "files",
+     "path": "~/Kith/shop",
+     "patterns": [
+      "**/*header*",
+      "**/*Header*",
+      "**/*.html",
+      "**/*.tsx",
+      "**/*.jsx",
+      "**/*.vue",
+      "**/*.svelte"
+     ]
+    }
+   },
+   {
+    "tool": "repo_map",
+    "key": "repo_map",
+    "args": {
+     "path": "~/Kith/shop"
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "~/Kith/shop/package.json",
+      "~/Kith/shop/.kith/screens/settings.html"
+     ]
+    }
+   },
+   {
+    "tool": "read_file",
+    "key": "read_file",
+    "args": {
+     "paths": [
+      "package.json"
+     ]
+    }
+   },
+   {
+    "tool": "shell",
+    "key": "shell",
+    "args": {
+     "command": "cd ~/Kith/shop && ls -la && echo '--- package.json ---' && cat package.json && echo '--- tree ---' && find . -path ./.git -prune -o -type f -print | head -100 && echo '--- wc ---' && wc -l .kith/screens/settings.html"
+    }
+   }
+  ]
+ }
+]

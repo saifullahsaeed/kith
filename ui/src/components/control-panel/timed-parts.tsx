@@ -35,7 +35,7 @@ export function ComposerCard({
       }}
       className="bg-card border-border flex shrink-0 flex-col gap-2.5 rounded-[14px] border px-4 pt-3.5 pb-4"
     >
-      <label htmlFor={htmlFor} className="text-muted-foreground/80 text-[10.5px] leading-[1.2] font-semibold tracking-[0.1em] uppercase">
+      <label htmlFor={htmlFor} className="text-muted-foreground/80 text-ui-xs leading-[1.2] font-semibold tracking-[0.1em] uppercase">
         {label}
       </label>
       {children}
@@ -48,7 +48,7 @@ export function EnterHint() {
   return (
     <span
       aria-hidden
-      className="h-4 rounded-[5px] border border-current/30 px-1 font-mono text-[11px] leading-[14px] font-medium opacity-75"
+      className="h-4 rounded-[5px] border border-current/30 px-1 font-mono text-ui-xs leading-[14px] font-medium opacity-75"
     >
       ↵
     </span>
@@ -90,7 +90,7 @@ export function TimeField({
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
         aria-invalid={invalid || undefined}
-        className="text-foreground h-[30px] w-11 bg-transparent font-mono text-[13px] tabular-nums outline-none"
+        className="text-foreground h-[30px] w-11 bg-transparent font-mono text-ui tabular-nums outline-none"
       />
     </span>
   );
@@ -132,14 +132,14 @@ export function MenuItem({
     <DropdownMenu.Item
       onSelect={onSelect}
       className={cn(
-        "flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none",
+        "flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-ui outline-none select-none",
         "data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground",
         danger && "text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive",
       )}
     >
       {icon ? <span className="flex size-4 shrink-0 items-center justify-center [&_svg]:size-3.5">{icon}</span> : null}
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {hint ? <span className="text-muted-foreground/70 shrink-0 font-mono text-[10.5px]">{hint}</span> : null}
+      {hint ? <span className="text-muted-foreground/70 shrink-0 font-mono text-ui-xs">{hint}</span> : null}
     </DropdownMenu.Item>
   );
 }

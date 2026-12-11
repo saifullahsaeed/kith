@@ -548,7 +548,42 @@ class TestTheDefaultStrategy:
 
         assert tuning.value("agent_strategy") == "lead-dont-read"
         manifest = (settings.BUNDLED_SKILLS_DIR / "lead-dont-read" / "SKILL.md").read_text()
-        assert "name: lead-dont-read" in manifest and "wait_for_agents" in manifest
+        assert "name: lead-dont-read" in manifest and "`agents` wait" in manifest
+
+
+class TestWhatTheStrategySays:
+    """The three decisions the Dec 4 engine-sim tree got wrong or right, measured 2026-12-07.
+
+    Twelve agents, $38. Nine follow-up turns ($6.78) redid sound tuning, calibration and dyno work
+    because the solver they were built against landed late and then changed; nine ($7.63) fixed
+    defects found only after merge — the solver's 26% heat-release shortfall, caught by the
+    independent verifier after three other parts had tuned against it. Routing corrections back to
+    the agent that did the work is what Claude Code's teams and Codex do too, and stays.
+    """
+
+    def manifest(self) -> str:
+        from kith import settings
+
+        return (settings.BUNDLED_SKILLS_DIR / "lead-dont-read" / "SKILL.md").read_text()
+
+    def test_when_unsure_it_does_the_work_itself(self):
+        assert "When unsure, do it yourself" in self.manifest()
+
+    def test_what_others_build_on_goes_first_and_is_checked_before_they_start(self):
+        text = self.manifest()
+        assert "Foundation first" in text
+        assert "Check the foundation before anything builds on it" in text
+
+    def test_a_checker_gets_the_code_and_the_ask_not_the_claim(self):
+        assert "not the builder's report" in self.manifest()
+
+    def test_a_correction_goes_back_to_the_agent_that_did_the_work(self):
+        text = self.manifest()
+        assert "`agents` message that agent" in text
+        assert "new, separate work" in text
+
+    def test_it_names_the_close_parameter_the_tool_has(self):
+        assert 'names=["all"]' in self.manifest()
 
 
 class TestClosing:
@@ -677,15 +712,6 @@ class TestTheTools:
             asking.ask(Path("x"), {"questions": [{"question": "q", "options": ["a"]}]})
         assert seen["up"] == agent["id"]
 
-    def test_reach_out_inside_an_agent_is_a_note_to_its_handler(self, started, no_turns):
-        from kith.tools import outreach
-
-        chat, agent = started
-        with session_context.working_in(agent["id"]):
-            answer = outreach.reach_out(Path("x"), {"message": "found something odd"})
-        assert answer == {"ok": True, "to": "conductor"}
-        assert "Note from your agent “api”" in _transcript(chat)[-1]["content"]
-
     def test_messaging_its_handler_by_name_is_a_note_up(self, started, no_turns):
         from kith.tools import agents as agent_tools
 
@@ -708,12 +734,211 @@ class TestTheTools:
             )
         assert "no open agent" in answer["messages"][0]["error"]
 
-    def test_an_agent_can_not_be_typed_at(self, started, client):
-        _, agent = started
-        refused = client.post(
-            "/api/chat", json={"messages": [{"role": "user", "content": "hi"}], "conversationId": agent["id"]}
+
+# --------------------------------------------------------------------------- #
+# The person talks to an agent directly
+# --------------------------------------------------------------------------- #
+
+
+def _fake_turns(monkeypatch, db: Path) -> list[dict]:
+    """Turns through the real route with no model: who ran, what opened it, on which model, in
+    which folder, and whether it could write."""
+    from kith.api.routes import chat as route
+
+    ran: list[dict] = []
+
+    def fake_turn(
+        recorder, messages, config, conversation_id, opening="", *, stop_switch=None, tool_host=None
+    ):
+        ran.append(
+            {
+                "id": conversation_id,
+                "opening": opening,
+                "model": str(config.model or ""),
+                "folder": session_context.isolated_copy(),
+                "reading": session_context.reads_only(),
+            }
         )
-        assert refused.status_code == 409
+        conversations.record(db, conversation_id, "assistant", "On it.")
+        yield '{"type": "delta", "role": "text", "text": "ok"}\n'
+
+    monkeypatch.setattr(route, "_turn", fake_turn)
+    monkeypatch.setattr(route, "_build_messages", lambda history, *a, **k: list(history))
+    monkeypatch.setattr(route, "_tool_block_chars", lambda: 0)
+    monkeypatch.setattr(route.tools, "host", lambda *a, **k: SimpleNamespace(schemas=lambda *a, **k: []))
+    return ran
+
+
+def _settle(until, seconds: float = 4.0) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and not until():
+        time.sleep(0.02)
+
+
+def _type_to(client, conversation_id: str, words: str, **extra):
+    sent = client.post(
+        "/api/chat",
+        json={"messages": [{"role": "user", "content": words}], "conversationId": conversation_id, **extra},
+    )
+    if sent.status_code == 200:
+        sent.get_data()  # drains the stream, so the turn has run
+    return sent
+
+
+#: What the person said, as an agent reads it — headed, because nothing else marks it as theirs.
+#: The harness also writes unheaded messages into an agent (a background process finishing), so
+#: "no heading" could not have meant "the person".
+YOU = {"id": "", "name": "you", "kind": "person"}
+
+
+def _from_you(words: str) -> str:
+    return f"[From your person]\n\n{words}"
+
+
+class TestThePersonTalksToAnAgent:
+    """You can write to any agent in the tree, not only to the conductor.
+
+    Agents always could hear each other mid-run — 82 of 82 messages a handler sent a working agent
+    arrived, median 8 s. What was missing was a door for the person: `/chat` and `/steer` answered
+    an agent with a 409, so redirecting one meant asking the conductor to relay it.
+    """
+
+    @pytest.mark.parametrize("state", [agents.DONE, agents.STOPPED])
+    def test_a_message_to_an_idle_agent_starts_it_where_it_works_on_its_own_model(
+        self, db, started, client, monkeypatch, state
+    ):
+        _, agent = started
+        ran = _fake_turns(monkeypatch, db)
+        repo.conversations.set_agent(db, agent["id"], agent_state=state, agent_model="vendor/agent-model")
+
+        # What the window has picked for its own chats. An agent keeps its own model — switching
+        # it mid-task would also throw away its cache.
+        sent = _type_to(client, agent["id"], "also add tests", config={"model": "person/picked-model"})
+        assert sent.status_code == 200
+        _settle(lambda: ran)
+
+        assert len(ran) == 1
+        assert ran[0]["id"] == agent["id"]
+        assert ran[0]["opening"] == _from_you("also add tests")
+        assert ran[0]["model"] == "vendor/agent-model"
+        # In its own worktree, not wherever the request came from.
+        assert ran[0]["folder"] == repo.conversations.get(db, agent["id"])["agent_worktree"]
+        yours = [m for m in _transcript(agent["id"]) if m.get("from") == YOU]
+        assert [m["content"] for m in yours] == [_from_you("also add tests")]
+        assert yours[0]["role"] == "user"
+
+    def test_an_agent_that_only_reads_still_only_reads_when_you_start_it(
+        self, db, repo_dir, no_turns, client, monkeypatch
+    ):
+        monkeypatch.setattr(paths, "base_dir", lambda: repo_dir)
+        monkeypatch.setattr(agents, "base_dir", lambda: repo_dir)
+        chat = _chat(db)
+        agent = agents.start(chat, [{"name": "look", "task": "read it", "workspace": "read"}])["agents"][0]
+        repo.conversations.set_agent(db, agent["id"], agent_state=agents.DONE)
+        ran = _fake_turns(monkeypatch, db)
+
+        assert _type_to(client, agent["id"], "now check the tests too").status_code == 200
+        _settle(lambda: ran)
+
+        assert ran and ran[0]["reading"] is True
+
+    def test_its_handler_is_told_without_being_woken_for_it(self, db, started, no_turns):
+        chat, agent = started
+        before = list(no_turns)
+
+        agents.person_said(agent["id"], "use postgres, not sqlite")
+
+        notes = [m for m in repo.agent_mail.waiting(db, chat) if m["kind"] == "note"]
+        assert len(notes) == 1
+        assert notes[0]["from_id"] == agent["id"]
+        assert "use postgres, not sqlite" in notes[0]["body"]
+        # It waits for the handler's next step; it does not start a turn of its own.
+        assert no_turns == before
+
+    def test_a_steer_reaches_a_running_agent_and_its_handler_hears_of_it(self, db, started, client):
+        from kith.api.routes import chat as route
+
+        chat, agent = started
+        live = live_turns.begin(agent["id"])
+        try:
+            sent = client.post(f"/api/chat/{agent['id']}/steer", json={"message": "skip the docs"})
+            assert sent.status_code == 200
+            assert sent.get_json()["steering"] is True
+            delivered = route._deliver_steer(agent["id"])
+        finally:
+            live_turns.finish(live)
+
+        # The agent reads it headed; the window shows the words.
+        assert delivered == {"content": _from_you("skip the docs"), "said": "skip the docs"}
+        last = _transcript(agent["id"])[-1]
+        assert (
+            last["role"] == "user" and last["content"] == _from_you("skip the docs") and last["from"] == YOU
+        )
+        assert any("skip the docs" in m["body"] for m in repo.agent_mail.waiting(db, chat))
+
+    def test_your_unread_steer_restarts_an_agent_its_handler_had_stopped_and_it_still_reports(
+        self, db, started, monkeypatch
+    ):
+        from kith.api.routes import chat as route
+
+        chat, agent = started
+        ran = _fake_turns(monkeypatch, db)
+        # Stopped by its handler mid-turn, with what you said still unread: the quiet flag that
+        # keeps a stopped turn from reporting must not swallow the turn your words start.
+        repo.conversations.set_agent(db, agent["id"], agent_state=agents.STOPPED)
+        agents._quiet.add(agent["id"])
+
+        route._send_unread_steer(agent["id"], "keep going, but skip the docs")
+        _settle(lambda: any("Report from your agent" in m["content"] for m in _transcript(chat)))
+
+        assert ran and ran[0]["opening"] == _from_you("keep going, but skip the docs")
+        assert any("Report from your agent “api”" in m["content"] for m in _transcript(chat))
+
+    def test_an_agent_waiting_on_its_question_takes_your_reply_as_the_answer(self, db, started, client):
+        chat, agent = started
+        got: dict = {}
+        asking = threading.Thread(
+            target=lambda: got.update(agents.ask_up(agent["id"], ["sqlite or postgres?"]))
+        )
+        asking.start()
+        _settle(lambda: agents.asking(agent["id"]))
+        live = live_turns.begin(agent["id"])
+        try:
+            sent = client.post(f"/api/chat/{agent['id']}/steer", json={"message": "postgres"})
+        finally:
+            live_turns.finish(live)
+        asking.join(timeout=3)
+
+        assert sent.status_code == 200 and sent.get_json()["steering"] is True
+        assert got["answered"] is True
+        assert got["answer"] == "postgres"
+        assert got["from"] == "your person"
+        assert any(m["kind"] == "note" and "postgres" in m["body"] for m in repo.agent_mail.waiting(db, chat))
+
+    def test_a_closed_agent_still_refuses_you(self, db, started, client):
+        _, agent = started
+        repo.conversations.set_agent(db, agent["id"], agent_state=agents.CLOSED)
+
+        typed = _type_to(client, agent["id"], "hi")
+        steered = client.post(f"/api/chat/{agent['id']}/steer", json={"message": "hi"})
+
+        assert typed.status_code == 409 and "closed" in typed.get_json()["error"]
+        assert steered.status_code == 409 and "closed" in steered.get_json()["error"]
+
+    def test_an_agent_is_told_how_its_person_reaches_it_and_where_its_replies_go(self, started):
+        _, agent = started
+        said = agents.directive(agent["id"])
+        assert "cannot talk to the person" not in said
+        assert "[From your person]" in said
+        assert "reads your replies in this conversation" in said
+        # The mid-task channel up, named — 17 of 148 agents reached for it before it existed.
+        assert "`agents` message conductor by name" in said
+
+    def test_an_agent_is_not_told_about_a_board_that_no_longer_exists(self, started):
+        """The project board went on 2026-12-06; every agent was still told it belonged to the
+        conductor, beside a `tasks` list that is now its own."""
+        _, agent = started
+        assert "board" not in agents.directive(agent["id"])
 
 
 # --------------------------------------------------------------------------- #

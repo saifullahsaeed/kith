@@ -15,7 +15,7 @@ from kith.settings import AGENT_DB_PATH
 @api.get("/brain")
 @api.doc(
     summary="Kith's whole database",
-    description="Snapshot of memories, notes, journal, tasks, and self-made tools.",
+    description="Snapshot of memories, notes, projects, reminders and the rest of his mind.",
 )
 def brain_snapshot():
     return jsonify(brain.snapshot(AGENT_DB_PATH))
@@ -29,9 +29,10 @@ def brain_snapshot():
 def projects():
     """The cheap answer to "what projects are there".
 
-    `/api/brain` is the whole database — 303KB of it here, of which 204KB is 589 journal entries
-    and 75KB is 94 tasks. The conversations panel groups its rows by project, so it needs names and
-    statuses: 5.5KB, 1.8% of what it was being sent.
+    `/api/brain` is the whole database — it measured 303KB here, of which 204KB was 589 journal
+    entries (the journal has since been removed) and 75KB was 94 tasks. The conversations panel
+    groups its rows by project, so it needs names and statuses: 5.5KB, 1.8% of what it was being
+    sent.
 
     That was tolerable while the panel fetched it once. It stopped being tolerable when `task`
     became a change that invalidates the snapshot: a turn ticking checklist items now re-sent a
@@ -39,17 +40,6 @@ def projects():
     project names.
     """
     return jsonify({"projects": repo.projects.list_projects(AGENT_DB_PATH)})
-
-
-@api.get("/projects/<int:project_id>/tasks")
-@api.doc(
-    summary="One project's tasks",
-    description="The project's board: every task under it with checklist progress and output counts.",
-)
-def project_tasks(project_id: int):
-    """One project's board without the rest of the database — what `kith project show` prints."""
-    tasks = [t for t in brain.snapshot_tasks(AGENT_DB_PATH) if t.get("project_id") == project_id]
-    return jsonify({"tasks": tasks})
 
 
 @api.get("/schedules")
@@ -61,9 +51,9 @@ def schedules():
     """The same cheap answer as `/projects`, for the Work panel.
 
     The Standing section reads `schedules` — an array that is usually empty and here holds one row
-    — and was reading it out of `/api/brain`, which is 303KB of journal and tasks. That panel is
-    open the whole time, so it held the whole database in cache and refetched it on every `task`
-    change, to redraw a countdown.
+    — and was reading it out of `/api/brain`, which was then 303KB, mostly journal and tasks. That
+    panel is open the whole time, so it held the whole database in cache and refetched it on every
+    `task` change, to redraw a countdown.
     """
     return jsonify({"schedules": repo.schedules.list_schedules(AGENT_DB_PATH)})
 
@@ -126,7 +116,9 @@ def brain_update(kind, key):
 
 
 @api.delete("/brain/<kind>/<key>")
-@api.doc(summary="Delete an item", description="kind = memory | note | journal | task | tool.")
+@api.doc(
+    summary="Delete an item", description="kind = memory | project | reminder | message | source | schedule."
+)
 def brain_delete(kind, key):
     try:
         return jsonify({"deleted": brain.delete(AGENT_DB_PATH, kind, key)})

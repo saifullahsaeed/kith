@@ -89,7 +89,7 @@ one the server runs it and feeds the result back, looping until it answers.
 There are 63 of them, declared in `kith/tools/`. `registry.names()` is the current list;
 what follows is the shape of it, not an inventory to keep in step:
 
-- **Memory** — `remember`, `recall`, `forget`, `journal`, `read_journal`, `set_memory_level`.
+- **Memory** — `remember`, `recall`, `forget`, `set_memory_level`.
   This is how Kith carries anything across conversations.
 - **Work** — `add_task`, `plan_work`, `update_task`, `list_tasks`, `create_project`,
   `add_deliverable`, `checklist`, and the rest of the board.
@@ -97,8 +97,7 @@ what follows is the shape of it, not an inventory to keep in step:
   `start_process`, `run_tests`, `commit`. Everything here goes through `infra/permissions.py`.
 - **Code** — `repo_map`, `outline`, `definition`, `references`, `find_symbol`,
   `rename_symbol`, `diagnostics`, backed by real language servers.
-- **Reaching out** — `web_search`, `fetch_url`, `browse_page`, `read_source`, `ask`,
-  `reach_out`.
+- **Reaching out** — `web_search`, `browse_page`, `ask`.
 - **Agents** — `start_agents`, `message_agents`, `stop_agents`, `close_agents`. An agent is a
   whole session — its own conversation, every tool and skill — started by another session and
   working in its own `git worktree` on its own branch, which its handler merges. It talks only to

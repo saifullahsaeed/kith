@@ -27,9 +27,8 @@ from pathlib import Path
 
 from kith.infra.db import repositories as repo
 from kith.kernel import session_context
+from kith.services import project_binding
 from kith.tools import run_tool
-
-BRIEF = "Done when the thing exists and the check passes."
 
 
 def _two_projects(db: Path, tmp_path: Path) -> tuple[int, int]:
@@ -40,21 +39,30 @@ def _two_projects(db: Path, tmp_path: Path) -> tuple[int, int]:
     return int(here["id"]), int(there["id"])
 
 
+def _described(db: Path, project_id: int) -> str:
+    return str((repo.projects.get_project(db, project_id) or {}).get("description") or "")
+
+
+# Filing, moving and laying out board tasks were the writes this used to catch. The board went on
+# 2026-12-06, and a project is a workspace now, so the write left to guard is changing the project
+# itself — `update_project`, the one tool that takes another project's id.
+
+
 class TestWritingIntoAnotherProject:
-    def test_filing_a_task_there_is_refused(self, db: Path, tmp_path: Path):
+    def test_changing_another_project_is_refused(self, db: Path, tmp_path: Path):
         _, there = _two_projects(db, tmp_path)
 
         with session_context.working_in("c-1"):
-            out = run_tool("add_task", {"goal": "Do it", "description": BRIEF, "project_id": there}, db)
+            out = run_tool("update_project", {"id": there, "description": "Ours now"}, db)
 
         assert "blocked" in (out.get("result") or {}), out
-        assert repo.tasks.list_tasks(db) == []
+        assert _described(db, there) == ""
 
     def test_the_refusal_names_both_projects(self, db: Path, tmp_path: Path):
         _, there = _two_projects(db, tmp_path)
 
         with session_context.working_in("c-1"):
-            out = run_tool("add_task", {"goal": "Do it", "description": BRIEF, "project_id": there}, db)
+            out = run_tool("update_project", {"id": there, "description": "Ours now"}, db)
 
         said = str(out.get("result") or {})
         # Which conversation you are in, and which project you reached for. "Not allowed" on its
@@ -63,74 +71,56 @@ class TestWritingIntoAnotherProject:
         assert "Sadeef AI" in said
         assert "conversation" in said.lower()
 
-    def test_moving_another_projects_task_is_refused(self, db: Path, tmp_path: Path):
+    def test_pointing_another_project_at_a_folder_is_refused(self, db: Path, tmp_path: Path):
+        """The folder is the grant, so this is the write that matters most."""
         _, there = _two_projects(db, tmp_path)
-        stray = repo.tasks.add_task(db, "Theirs", "normal", BRIEF, "working", "kith", there)
+        before = (repo.projects.get_project(db, there) or {}).get("directory")
 
         with session_context.working_in("c-1"):
-            out = run_tool("update_task", {"id": int(stray["id"]), "priority": "high"}, db)
+            out = run_tool("update_project", {"id": there, "directory": str(tmp_path / "elsewhere")}, db)
 
         assert "blocked" in (out.get("result") or {}), out
-        assert repo.tasks.task_detail(db, int(stray["id"]))["priority"] == "normal"
-
-    def test_laying_out_work_there_is_refused(self, db: Path, tmp_path: Path):
-        _, there = _two_projects(db, tmp_path)
-
-        with session_context.working_in("c-1"):
-            out = run_tool(
-                "plan_work", {"project_id": there, "tasks": [{"goal": "Theirs", "description": BRIEF}]}, db
-            )
-
-        assert "blocked" in (out.get("result") or {}), out
+        assert (repo.projects.get_project(db, there) or {}).get("directory") == before
+        assert not (tmp_path / "elsewhere").exists()
 
 
 class TestItsOwnProjectIsFine:
-    def test_filing_a_task_here_works(self, db: Path, tmp_path: Path):
+    def test_changing_its_own_project_works(self, db: Path, tmp_path: Path):
         here, _ = _two_projects(db, tmp_path)
 
         with session_context.working_in("c-1"):
-            run_tool("add_task", {"goal": "Do it", "description": BRIEF, "project_id": here}, db)
+            run_tool("update_project", {"id": here, "description": "The test project"}, db)
 
-        assert [t["goal"] for t in repo.tasks.list_tasks(db)] == ["Do it"]
+        assert _described(db, here) == "The test project"
 
-    def test_a_task_with_no_project_is_never_confined(self, db: Path, tmp_path: Path):
+    def test_a_write_on_no_project_is_never_confined(self, db: Path, tmp_path: Path):
         """A one-off errand belongs to nobody's project and must not be caught by this."""
         _two_projects(db, tmp_path)
 
         with session_context.working_in("c-1"):
-            run_tool("add_task", {"goal": "Buy milk"}, db)
-
-        assert [t["goal"] for t in repo.tasks.list_tasks(db)] == ["Buy milk"]
+            assert project_binding.foreign_project(db, None) == ""
 
     def test_an_unbound_conversation_may_work_anywhere(self, db: Path, tmp_path: Path):
-        """Nothing to be foreign to yet. Filing the task is also what binds it."""
+        """Nothing to be foreign to yet. The write is also what binds it."""
         _, there = _two_projects(db, tmp_path)
         repo.conversations.create(db, "c-2", "a fresh session", "kith-2")
 
         with session_context.working_in("c-2"):
-            run_tool("add_task", {"goal": "Do it", "description": BRIEF, "project_id": there}, db)
+            run_tool("update_project", {"id": there, "description": "Picked up here"}, db)
 
+        assert _described(db, there) == "Picked up here"
         assert repo.conversations.project_of(db, "c-2") == there
 
     def test_no_conversation_at_all_is_not_refused(self, db: Path, tmp_path: Path):
         """A script, a test, a reminder with no chat — there is no binding to violate."""
         _, there = _two_projects(db, tmp_path)
 
-        run_tool("add_task", {"goal": "Do it", "description": BRIEF, "project_id": there}, db)
+        run_tool("update_project", {"id": there, "description": "From a script"}, db)
 
-        assert len(repo.tasks.list_tasks(db)) == 1
+        assert _described(db, there) == "From a script"
 
 
 class TestLookingIsAlwaysAllowed:
-    def test_another_projects_task_can_be_read(self, db: Path, tmp_path: Path):
-        _, there = _two_projects(db, tmp_path)
-        stray = repo.tasks.add_task(db, "Theirs", "normal", BRIEF, "working", "kith", there)
-
-        with session_context.working_in("c-1"):
-            out = run_tool("view_task", {"id": int(stray["id"])}, db)
-
-        assert (out.get("result") or {}).get("goal") == "Theirs"
-
     def test_projects_can_be_listed(self, db: Path, tmp_path: Path):
         _two_projects(db, tmp_path)
 

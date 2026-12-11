@@ -76,14 +76,14 @@ def test_registering_a_duplicate_is_refused() -> None:
 
 def test_scoping_returns_only_what_was_asked_for() -> None:
     """Mode scoping is a token saving on every round, so it has to actually scope."""
-    wanted = {"journal", "list_tasks"}
+    wanted = {"memory", "tasks"}
     scoped = tools.tool_schemas(only=wanted)
     assert {s["function"]["name"] for s in scoped} == wanted
 
 
 def test_scoping_ignores_names_that_do_not_exist() -> None:
-    scoped = tools.tool_schemas(only={"journal", "nonexistent_tool"})
-    assert {s["function"]["name"] for s in scoped} == {"journal"}
+    scoped = tools.tool_schemas(only={"memory", "nonexistent_tool"})
+    assert {s["function"]["name"] for s in scoped} == {"memory"}
 
 
 def test_unknown_tool_reports_rather_than_raises(db: Path) -> None:
@@ -96,11 +96,34 @@ def test_unknown_tool_reports_rather_than_raises(db: Path) -> None:
 def test_unknown_tool_suggests_the_real_one(db: Path) -> None:
     """He invents names; a bare refusal teaches him nothing and he guesses again."""
     assert "shell" in tools.run_tool("run_command", {}, db)["error"]
-    assert "update_task" in tools.run_tool("mark_task_as_doing", {}, db)["error"]
+    assert "tasks" in tools.run_tool("mark_task_as_doing", {}, db)["error"]
+
+
+@pytest.mark.parametrize(
+    "gone,now",
+    [
+        ("add_task", "tasks"),
+        ("update_task", "tasks"),
+        ("list_tasks", "tasks"),
+        ("plan_work", "tasks"),
+        ("checklist", "tasks"),
+        ("take_in_shared_tasks", "tasks"),
+        ("add_deliverable", "design"),
+    ],
+)
+def test_a_board_tool_is_pointed_at_what_replaced_it(db: Path, gone: str, now: str) -> None:
+    """The board went on 2026-12-06 and old transcripts still hold its tools. A suggestion rather
+    than a translation: a board task's id means nothing to a list numbered by position."""
+    assert gone not in ALL
+    assert ALIASES.get(gone) == now
+    out = tools.run_tool(gone, {"id": 1}, db)
+    assert out["ok"] is False
+    # The name it suggests, not the name it was called by: "list_tasks" already contains "tasks".
+    assert out["error"].replace(gone, "").count(now) >= 1, out["error"]
 
 
 def test_a_typo_is_matched_by_spelling(db: Path) -> None:
-    assert "journal" in tools.run_tool("jurnal", {}, db)["error"]
+    assert "memory" in tools.run_tool("memroy", {}, db)["error"]
 
 
 def test_an_unguessable_name_still_gets_direction(db: Path) -> None:
@@ -117,9 +140,10 @@ def test_every_alias_points_at_a_real_tool(alias: str, real: str) -> None:
 
 def test_a_failing_tool_is_reported_not_raised(db: Path) -> None:
     """The stream must survive a tool blowing up — the model gets told instead."""
-    result = tools.run_tool("view_task", {"id": 10**9}, db)
+    result = tools.run_tool("show_canvas", {"files": ["no/such/design.html"]}, db)
     assert isinstance(result, dict)
-    assert "ok" in result
+    assert result["ok"] is False
+    assert "no/such/design.html" in result["error"]
 
 
 class TestADescriptionMatchesTheCode:
@@ -149,7 +173,7 @@ class TestADescriptionMatchesTheCode:
         assert not claiming, f"these describe a home-directory default the handlers do not have: {claiming}"
 
     def test_the_paging_schema_does_not_state_a_default_it_cannot_keep(self):
-        """`page` takes a per-tool default — `list_projects` uses 5, `read_journal` uses 10 —
+        """`page` takes a per-tool default — `list_projects` uses 5, others 10 —
         while `LIMIT` rides on ten tools. A number in that shared text is wrong for whichever
         tool does not use it."""
         from kith.tools import paging
@@ -160,12 +184,19 @@ class TestADescriptionMatchesTheCode:
     def test_finding_a_name_says_both_engines_exist(self):
         """There used to be two tools for this — `definition`/`references` from a language
         server, `find_symbol` from a parser — and each had to name the other, because a model
-        reaching for the wrong one first ate an error. There is one now, so what it owes the
-        caller instead is which engine answered: the parser's answer is honest but weaker, and
-        a caller told nothing cannot know which it got."""
+        reaching for the wrong one first ate an error. There is one now (`search`, action
+        `definitions`), so what it owes the caller instead is that two engines can answer: the
+        parser's answer is honest but weaker, and a caller told nothing cannot know which it
+        got. The result names the one that did, under `engine`.
+
+        Read from the whole schema rather than the top-level text: since the merge into `search`
+        the two engines are named where the choice is made, on `path`, and the model reads that
+        description as surely as the tool's own."""
+        import json
+
         import kith.tools  # noqa: F401
         from kith.tools import registry
 
-        described = registry.require("find_symbol").description
+        described = json.dumps(registry.require("search").schema())
         assert "language server" in described
-        assert "engine" in described
+        assert "parser" in described

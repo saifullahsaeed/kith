@@ -59,7 +59,7 @@ export function ContextMeter({ context, folded }: { context: ContextLedger; fold
   return (
     <div
       data-slot="kith_context-meter"
-      className={`me-2 flex items-center gap-1.5 font-mono text-[10px] tabular-nums select-none ${tone}`}
+      className={`me-2 flex items-center gap-1.5 font-mono text-ui-2xs tabular-nums select-none ${tone}`}
       title={
         `Context ${formatTokens(context.used)} of ${formatTokens(context.window)} (${percent}%)\n` +
         `${formatTokens(context.free)} free\n\n${breakdown}` +

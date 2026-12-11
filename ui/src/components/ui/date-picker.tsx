@@ -147,7 +147,7 @@ export function DatePicker({
             {WEEKDAYS.map((day) => (
               <span
                 key={day}
-                className="text-muted-foreground/50 py-1 text-center text-[10px] font-medium"
+                className="text-muted-foreground/50 py-1 text-center text-ui-2xs font-medium"
               >
                 {day}
               </span>
@@ -163,7 +163,7 @@ export function DatePicker({
                     setOpen(false);
                   }}
                   className={cn(
-                    "h-7 rounded-md text-center text-[12px] tabular-nums transition-colors",
+                    "h-7 rounded-md text-center text-ui-sm tabular-nums transition-colors",
                     outside && "text-muted-foreground/30",
                     !outside && "hover:bg-accent",
                     day === today() && day !== value && "text-kith font-semibold",
@@ -195,7 +195,7 @@ export function DatePicker({
                   onChange(shift(today(), days));
                   setOpen(false);
                 }}
-                className="hover:bg-accent text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-[11px]"
+                className="hover:bg-accent text-muted-foreground hover:text-foreground rounded-md px-2 py-1 text-ui-xs"
               >
                 {label}
               </button>
@@ -208,7 +208,7 @@ export function DatePicker({
                   onChange("");
                   setOpen(false);
                 }}
-                className="text-muted-foreground hover:text-destructive rounded-md px-2 py-1 text-[11px]"
+                className="text-muted-foreground hover:text-destructive rounded-md px-2 py-1 text-ui-xs"
               >
                 Clear
               </button>

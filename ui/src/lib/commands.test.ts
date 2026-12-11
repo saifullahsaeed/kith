@@ -31,12 +31,13 @@ describe("the /design prompt", () => {
     expect(DESIGN_PROMPT).toMatch(/own HTML file/i);
   });
 
-  it("asks for them to be attached, which is what makes a board exist", () => {
-    expect(DESIGN_PROMPT).toMatch(/attached to a\s+task/i);
-    expect(DESIGN_PROMPT).toMatch(/deliverable/i);
+  it("asks for them to be shown together, which is what puts them on one board", () => {
+    expect(DESIGN_PROMPT).toMatch(/show_canvas with\s+all of them/i);
+    // Tasks and their deliverables went with the project board; the prompt must not ask for one.
+    expect(DESIGN_PROMPT).not.toMatch(/deliverable/i);
   });
 
-  it("asks him to check them before attaching", () => {
+  it("asks him to check them before showing them", () => {
     expect(DESIGN_PROMPT).toMatch(/check/i);
   });
 

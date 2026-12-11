@@ -1,5 +1,7 @@
 import type { AttachmentAdapter, CompleteAttachment, PendingAttachment } from "@assistant-ui/react";
 
+import type { WireAttachment } from "@/lib/backend/stream";
+
 /**
  * Attaching anything, not just pictures.
  *
@@ -73,6 +75,24 @@ export class AnyFileAttachmentAdapter implements AttachmentAdapter {
   }
 
   async remove(): Promise<void> {}
+}
+
+/**
+ * Files straight from the composer, in the shape a message carries them to the server.
+ *
+ * For a steer, which never passes the runtime — so nothing calls `send` above, and the files are
+ * still the raw `File`s the composer holds. Same fields, same data URL, so the server cannot tell a
+ * picture that came with a steer from one that came with a message, and treats them the same.
+ */
+export async function wireFiles(files: readonly File[]): Promise<WireAttachment[]> {
+  return Promise.all(
+    files.map(async (file) => ({
+      kind: file.type.startsWith("image/") ? ("image" as const) : ("file" as const),
+      name: file.name,
+      mediaType: file.type || "application/octet-stream",
+      data: await asDataUrl(file),
+    })),
+  );
 }
 
 async function asDataUrl(file: File): Promise<string> {

@@ -31,8 +31,13 @@ export function useShowing(): void {
   });
 
   useEffect(() => {
-    if (!data || data.kind !== "board") return;
-    show({ taskId: data.taskId, projectId: null, title: data.note || undefined });
+    if (!data || data.kind !== "board" || !data.board) return;
+    show({
+      board: data.board,
+      projectId: data.projectId ?? null,
+      title: data.note || undefined,
+      designs: Array.isArray(data.designs) ? data.designs : [],
+    });
     void takeShowing().then(() => cache.setQueryData(keys.showing(), null));
   }, [data, show, cache]);
 }

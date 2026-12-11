@@ -15,9 +15,11 @@ So the recovery now depends on what the failure actually says:
 
 * a transport failure or a 5xx says the provider is unwell and nothing about the request — the
   round is noted and the turn carries on, whole;
-* a 400 or a 401 says the request itself is wrong or unpaid, and there the smaller request
-  landing makes is the point rather than the cost;
-* two dead rounds in a row is an outage, and landing is right again.
+* a 400 or a 401 says the request itself is wrong or unpaid, and the same request will be
+  refused the same way — the turn ends with the provider's own words;
+* two dead rounds in a row is an outage, and the turn ends saying so.
+
+Landing itself was removed on 2026-12-04, with the round cap it served.
 """
 
 from __future__ import annotations
@@ -94,7 +96,7 @@ class TestATransientFailureKeepsTheTurnWhole:
 
         after = sent[_KILLS_A_ROUND:]
         assert after, "the turn should have gone again after the dead round"
-        assert agent_loop._LANDING_DIRECTIVE not in after[0], "one dead round is not a spent budget"
+        assert "budget" not in after[0], "one dead round is not a spent budget"
         assert agent_loop._ROUND_FAILED_DIRECTIVE in after[0], (
             "the dead round left no assistant message, so the gap has to be accounted for — "
             "otherwise the likeliest reading of the history is that he already answered"
@@ -124,8 +126,8 @@ class TestATransientFailureKeepsTheTurnWhole:
         assert not [e for e in events if e["type"] == "error"], "a turn that carried on is not errored"
 
 
-class TestAnOutageStillLands:
-    def test_two_dead_rounds_in_a_row_hands_over_to_landing(self, db: Path, monkeypatch):
+class TestAnOutageEndsTheTurn:
+    def test_two_dead_rounds_in_a_row_end_the_turn_with_the_providers_words(self, db: Path, monkeypatch):
         """Absorbing the first is a blip. Absorbing every one is a loop with no way out."""
         sent: list[str] = []
 
@@ -142,8 +144,9 @@ class TestAnOutageStillLands:
             )
         )
 
-        assert any(agent_loop._LANDING_DIRECTIVE in one for one in sent), "it never tried to land"
-        assert [e for e in events if e["type"] == "error"], "it must surface the failure eventually"
+        errors = [e for e in events if e["type"] == "error"]
+        assert errors and "502" in errors[-1]["message"], "it must surface the provider's failure"
+        assert len(sent) == 2 * _KILLS_A_ROUND, "one retry round, then it stops — no third"
 
     def test_a_round_that_comes_back_clears_the_count(self, db: Path, monkeypatch):
         """A blip on round 2 says nothing about round 25, so it must not be held against it."""
@@ -184,18 +187,15 @@ class TestAnOutageStillLands:
             )
         )
 
-        assert not [one for one in sent if agent_loop._LANDING_DIRECTIVE in one], (
+        assert len([one for one in sent if agent_loop._ROUND_FAILED_DIRECTIVE in one]) == 3, (
             "three separated blips were treated as one outage — the count is not being reset"
         )
 
 
-class TestWhatTheServerCallsWrongStillLands:
-    def test_a_401_goes_straight_to_the_smaller_request(self, db: Path, monkeypatch):
-        """Nothing transient about it: the same request will be refused the same way.
-
-        Landing's narrower toolset is the recovery here rather than the damage — it is a
-        genuinely different, smaller request, and one that may get through.
-        """
+class TestWhatTheServerCallsWrongEndsTheTurn:
+    def test_a_400_ends_the_turn_with_what_the_server_said(self, db: Path, monkeypatch):
+        """Nothing transient about it: the same request will be refused the same way, so it is
+        not sent again — the turn ends with the server's own words."""
         sent: list[str] = []
 
         def refused(convo, config, host, tools=None, tool_choice="auto", routing=None):
@@ -208,14 +208,15 @@ class TestWhatTheServerCallsWrongStillLands:
         monkeypatch.setattr(agent_loop, "_stream_once", refused)
         monkeypatch.setattr(agent_loop.time, "sleep", lambda _s: None)
 
-        list(
+        events = list(
             agent_loop._run_turn(
                 [], default_config(), "host", db, tools.host(db, language_server=False), max_rounds=40
             )
         )
 
-        assert len(sent) >= 2
-        assert agent_loop._LANDING_DIRECTIVE in sent[1], "a 400 is not a blip to carry on from"
+        assert len(sent) == 1
+        errors = [e for e in events if e["type"] == "error"]
+        assert errors and "malformed" in errors[-1]["message"]
 
 
 class TestWhatHeAlreadySaidSurvivesTheRound:

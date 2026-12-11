@@ -13,7 +13,7 @@ from pathlib import Path
 
 from kith.infra import executables, permissions
 
-from .base import ExecResult, WorkspaceError, _clip
+from .base import ExecResult, WorkspaceError
 from .paths import base_dir, resolve, root
 
 #
@@ -193,9 +193,9 @@ def diff(path: str | None = None, staged: bool = False) -> str:
         # An untracked file shows in neither diff, and "no changes" would be a lie.
         fresh = _git("ls-files", "--others", "--exclude-standard").output.strip()
         if fresh:
-            return "Nothing changed in tracked files. Not yet tracked:\n" + _clip(fresh)
+            return "Nothing changed in tracked files. Not yet tracked:\n" + fresh
         return "Nothing has changed since the last commit."
-    return _clip(out)
+    return out
 
 
 def log(limit: int = 20, path: str | None = None) -> str:
@@ -212,7 +212,7 @@ def log(limit: int = 20, path: str | None = None) -> str:
         # `--` so a path that happens to look like a revision is still read as a path.
         args += ["--", path]
     out = _git(*args).output
-    return _clip(out.strip()) or ("No history for that path yet." if path else "No history yet.")
+    return out.strip() or ("No history for that path yet." if path else "No history yet.")
 
 
 def _nowhere_to_send(verb: str) -> str:
@@ -431,7 +431,7 @@ def _standing(root: Path) -> str:
     if behind:
         said.append(
             f"**{behind} commit{'s' if behind != 1 else ''} are waiting in {upstream.output.strip()} "
-            f"that this folder has not taken in** — `publish` with direction 'in' before you trust "
+            f"that this folder has not taken in** — `git pull` (with `shell`) before you trust "
             f"what is here, including `.kith/`"
         )
     if ahead:

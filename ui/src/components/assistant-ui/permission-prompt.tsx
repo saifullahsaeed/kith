@@ -65,11 +65,11 @@ export function PermissionPrompt() {
             <p className="text-sm">
               He wants to {VERB[request.kind]} {SUBJECT[request.kind]}.
             </p>
-            <code className="text-muted-foreground mt-0.5 block font-mono text-[11px] break-all">
+            <code className="text-muted-foreground mt-0.5 block font-mono text-ui-xs break-all">
               {request.what}
             </code>
             {pending.length > 1 ? (
-              <p className="text-muted-foreground/70 mt-1 text-[11px]">
+              <p className="text-muted-foreground/70 mt-1 text-ui-xs">
                 {pending.length - 1} more after this one.
               </p>
             ) : null}
@@ -77,7 +77,7 @@ export function PermissionPrompt() {
         </div>
 
         <div className="mt-2.5 flex items-center gap-3">
-          <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-[11px] select-none">
+          <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-ui-xs select-none">
             <input
               type="checkbox"
               checked={remember}

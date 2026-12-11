@@ -1,12 +1,12 @@
 """Pages, so a list tool can't spend a turn's context on itself.
 
 Every list tool returned everything it had. Measured on one real database:
-``read_journal`` came back with 31,890 characters — close to 8,000 tokens — for fifty
-entries, and ``list_tasks`` with 15,222 for twenty-four tasks. Seven of the ten took no
+the journal tool (since removed) came back with 31,890 characters — close to 8,000 tokens —
+for fifty entries, and ``list_tasks`` with 15,222 for twenty-four tasks. Seven of the ten took no
 limit at all, so there was no way to ask for less.
 
 That cost is not paid once. A tool result stays in the conversation for the rest of the
-turn and is re-sent on every subsequent round, so one ``read_journal`` early in a
+turn and is re-sent on every subsequent round, so one such dump early in a
 forty-round turn is eight thousand tokens carried forty times. It also crowds out the
 thing it was fetched for: the round after a big dump has less room to think in.
 
@@ -14,7 +14,7 @@ Three guards, in the order they bite:
 
 1. **A default limit** on every list, low enough to be a glance rather than an archive.
 2. **A character budget**, because item count is the wrong unit — twenty short reminders
-   and twenty long journal entries are not the same payload, and it is the payload that
+   and twenty long memories are not the same payload, and it is the payload that
    costs. Whichever limit is reached first wins.
 3. **Honesty about what was left out.** A truncated list that looks complete is worse
    than a long one: he will conclude there are four tasks and act on that. So a page
@@ -54,7 +54,7 @@ MIN_ITEMS = 1
 #: sentence of explanation here costs more over a turn than the paging saves. Measured at
 #: 601 tokens per round when they were written out in full.
 #: No default in the text. `page` takes one per tool — `list_projects` asks for 5 and
-#: `read_journal` for 10 — so a number written here was wrong for whichever tool did not use it,
+#: others for 10 — so a number written here was wrong for whichever tool did not use it,
 #: on a schema that rides on ten of them and is re-sent every round.
 LIMIT: dict = {**INT, "description": f"How many (max {MAX_LIMIT})."}
 OFFSET: dict = {**INT, "description": "Skip this many; see next_offset."}

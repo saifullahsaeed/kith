@@ -96,6 +96,9 @@ export type BackendEvent =
   /** A tool call still being written, throttled by the transport. Live only — the completed
    *  `tool_call` carries the same thing in full, so this is never recorded. */
   | { type: "writing"; name: string; path?: string; chars: number }
+  /** What a running call has printed since the last one — a command's output as it happens.
+   *  Live only, like `writing`: the `tool_result` carries the whole output. */
+  | { type: "tool_output"; id: string; text: string }
   | {
       type: "compacting";
       used?: number;

@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
  */
 export function StandingWork({ conversationId }: { conversationId?: string }) {
   // `/api/schedules`, not the whole database. This panel is open the whole time, so reading
-  // `brain` held 303KB of journal and tasks in cache and refetched it on every task change to
+  // `brain` held the whole database in cache and refetched it on every task change to
   // redraw a countdown — see `fetchSchedules`.
   const { data: schedules = [] } = useQuery({
     queryKey: keys.schedules(),
@@ -62,14 +62,14 @@ export function StandingWork({ conversationId }: { conversationId?: string }) {
                 paragraph — the whole `gh run list --jq …` incantation in the case this came
                 from — and the card is answering "what is standing", not "what exactly will it
                 say". The full text is on hover. */}
-            <span className="truncate text-[13px]" title={one.note}>
+            <span className="truncate text-ui" title={one.note}>
               {one.note}
             </span>
-            <code className="truncate font-mono text-[11px] text-muted-foreground/80">{cadence(one)}</code>
+            <code className="truncate font-mono text-ui-xs text-muted-foreground/80">{cadence(one)}</code>
           </span>
           <span
             className={cn(
-              "shrink-0 text-[12px] tabular-nums",
+              "shrink-0 text-ui-sm tabular-nums",
               // Amber inside a minute: it is about to take the conversation over, which is
               // worth a beat's warning if you were mid-sentence.
               dueIn(one.next_fire, now) <= 60_000 ? "text-kith" : "text-muted-foreground/80",

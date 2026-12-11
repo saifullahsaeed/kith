@@ -163,7 +163,7 @@ function Knob({
           disabled={knob.fromEnv}
           disabledWhy={`Set by ${knob.env} at launch, so choosing here would do nothing.`}
         >
-          <span className="text-muted-foreground font-mono text-[11px]">
+          <span className="text-muted-foreground font-mono text-ui-xs">
             {String(held) || "automatic"}
           </span>
         </SettingRow>

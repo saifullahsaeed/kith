@@ -112,7 +112,7 @@ export function planTurn(kinds: readonly PartKind[], finished = false): TurnPlan
    *
    * While he is working, only prose at the very end can be the answer — a sentence with a call
    * after it is narration. Once the turn is over, the answer is the last thing he *said*, even
-   * with work after it: he routinely answers and then files a memory or a journal line, and
+   * with work after it: he routinely answers and then files a memory or a task, and
    * requiring the answer to be the last part put a whole multi-paragraph reply inside the strip,
    * drawn as a beat's "sentence", with the two bookkeeping calls under it. The work that follows
    * the answer is still shown — as the last beat of the strip, with no sentence of its own. */

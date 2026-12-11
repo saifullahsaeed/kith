@@ -1,8 +1,9 @@
 import { useComposerRuntime } from "@assistant-ui/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CornerDownRight } from "lucide-react";
+import { BellRing, CornerDownRight, Paperclip } from "lucide-react";
 
 import { fetchPendingSteers, withdrawSteers } from "@/lib/commands";
+import { harnessSummary, isHarnessLine } from "@/lib/harness-lines";
 import { keys } from "@/lib/query-keys";
 
 /**
@@ -27,13 +28,19 @@ import { keys } from "@/lib/query-keys";
 export function PendingSteer({ conversationId }: { conversationId: string }) {
   const cache = useQueryClient();
   const composer = useComposerRuntime();
-  const { data: pending = [] } = useQuery({
+  const { data: queued = [] } = useQuery({
     queryKey: keys.steers(conversationId),
     queryFn: () => fetchPendingSteers(conversationId),
     enabled: Boolean(conversationId),
   });
 
-  if (pending.length === 0) return null;
+  // A reminder or a finished job that arrives while he is working joins this same queue. It is
+  // not yours, so it is not quoted as your words or offered for editing — it gets a quiet line
+  // of its own. See `lib/harness-lines`.
+  const woken = queued.filter((one) => isHarnessLine(one.text));
+  const pending = queued.filter((one) => !isHarnessLine(one.text));
+
+  if (queued.length === 0) return null;
 
   const withdraw = async () => {
     // Gone from the screen before the round trip. Taking something back is a decision already
@@ -45,21 +52,37 @@ export function PendingSteer({ conversationId }: { conversationId: string }) {
 
   /** Take it back and put the words where you can change them. */
   const edit = async () => {
-    const said = pending.join("\n\n");
+    const said = pending
+      .map((one) => one.text)
+      .filter(Boolean)
+      .join("\n\n");
     await withdraw();
     const now = composer.getState().text;
     composer.setText(now.trim() ? `${now}\n\n${said}` : said);
   };
 
   const several = pending.length > 1;
+  // Edit puts the words back, and the words are all this window still has: the pictures went to
+  // the server as they were said. Offered only when it can give back everything it takes.
+  const editable = pending.every((one) => one.attached.length === 0);
 
   return (
     <div className="flex flex-col gap-1.5">
-      {pending.map((said, index) => {
+      {woken.map(({ text }, index) => (
+        <div
+          key={`woken-${index}-${text.length}`}
+          className="border-border text-muted-foreground flex min-w-0 items-center gap-2.5 rounded-xl border border-dashed px-3 py-2 text-xs"
+        >
+          <BellRing className="text-kith/80 size-3.5 shrink-0" aria-hidden />
+          <span className="text-foreground/80 min-w-0 flex-1 truncate">{harnessSummary(text).headline}</span>
+          <span className="shrink-0">reaches him at his next step</span>
+        </div>
+      ))}
+      {pending.map(({ text: said, attached }, index) => {
         const last = index === pending.length - 1;
         return (
           <div
-            key={`${index}-${said.slice(0, 24)}`}
+            key={`${index}-${said.slice(0, 24)}-${attached.join()}`}
             className="border-kith/25 bg-card flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-xs"
           >
             <CornerDownRight className="text-kith size-3.5 shrink-0" aria-hidden />
@@ -68,18 +91,26 @@ export function PendingSteer({ conversationId }: { conversationId: string }) {
                 Reaches him at his next step{several ? ` · ${pending.length} waiting` : ""}
               </span>
             ) : null}
-            <span className="text-foreground min-w-0 flex-1 truncate" title={said}>
-              “{said}”
+            <span className="text-foreground min-w-0 flex-1 truncate" title={said || attached.join(", ")}>
+              {said ? `“${said}”` : null}
+              {attached.length ? (
+                <span className="text-muted-foreground">
+                  {said ? " · " : null}
+                  <Paperclip className="mb-px inline size-3" aria-hidden /> {attached.join(", ")}
+                </span>
+              ) : null}
             </span>
             {last ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => void edit()}
-                  className="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-2 py-0.5 transition-colors"
-                >
-                  Edit
-                </button>
+                {editable ? (
+                  <button
+                    type="button"
+                    onClick={() => void edit()}
+                    className="text-muted-foreground hover:text-foreground shrink-0 rounded-md px-2 py-0.5 transition-colors"
+                  >
+                    Edit
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void withdraw()}

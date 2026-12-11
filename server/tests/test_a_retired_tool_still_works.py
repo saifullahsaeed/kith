@@ -85,9 +85,12 @@ class TestTheMapItself:
     def test_a_live_tool_is_never_hijacked(self, db: Path, monkeypatch) -> None:
         """The guard, tested directly. A retirement written before its merge landed used to
         take over the tool it named — it cost a fifth of the suite in one commit."""
-        monkeypatch.setitem(RETIRED, "read_file", Retired("glob"))
+        # Pointed at a tool that is registered: one that is not (`glob`, since the merge into
+        # `search`) is skipped by `run_tool` whatever the guard does, and proves nothing.
+        assert registry.get("search") is not None
+        monkeypatch.setitem(RETIRED, "read_file", Retired("search"))
         result = tools.run_tool("read_file", {"paths": ["nothing-here.txt"]}, db)
-        assert "glob" not in str(result), "a registered tool must win over a RETIRED entry"
+        assert "is now `search`" not in str(result), "a registered tool must win over a RETIRED entry"
 
 
 class TestTheCallCompletes:
@@ -115,14 +118,17 @@ class TestTheCallCompletes:
         assert "here.txt" in str(result["result"])
 
     def test_history_translates_its_limit(self, db: Path) -> None:
-        """`history(limit=…)` and `changes(commits=…)` are the same number under two names,
-        and an explicit one must beat the default `add` supplies."""
-        assert translate(RETIRED["history"], {"limit": 5}) == {"commits": 5}
-        assert translate(RETIRED["history"], {}) == {"commits": 20}
+        """`history(limit=…)` is `git log -n …` run with `shell`, and an explicit limit must beat
+        the twenty that stands in when nothing was said."""
+        assert translate(RETIRED["history"], {"limit": 5}) == {"command": "git log -n 5 --stat"}
+        assert translate(RETIRED["history"], {}) == {"command": "git log -n 20 --stat"}
 
     def test_check_remote_spells_out_what_it_implied(self, db: Path) -> None:
-        """It never had to say `direction`, because being itself was saying it."""
-        assert translate(RETIRED["check_remote"], {}) == {"direction": "check"}
+        """It never had to say "fetch, and only fetch", because being itself was saying it. The
+        command line it becomes has to say it instead: a fetch and a status, never a pull."""
+        command = translate(RETIRED["check_remote"], {})["command"]
+        assert command == "git fetch && git status -sb"
+        assert "pull" not in command and "push" not in command
 
     def test_a_retired_name_is_not_refused_by_a_narrowed_toolset(self, db: Path, workspace_root) -> None:
         """The allow-list is asked about the surviving name, not the retired one. Otherwise

@@ -218,7 +218,7 @@ export function Schedules({
                 value={every}
                 onChange={(event) => setEvery(event.target.value.replace(/[^\d]/g, ""))}
                 aria-invalid={!preview || undefined}
-                className="text-foreground h-[30px] w-10 bg-transparent font-mono text-[13px] tabular-nums outline-none"
+                className="text-foreground h-[30px] w-10 bg-transparent font-mono text-ui tabular-nums outline-none"
               />
               <span className="text-muted-foreground/80 text-xs">min</span>
             </span>
@@ -236,7 +236,7 @@ export function Schedules({
           )}
 
           <span className="flex-1" />
-          <span role="status" className="text-muted-foreground flex min-w-0 items-center gap-[7px] text-[12.5px] whitespace-nowrap">
+          <span role="status" className="text-muted-foreground flex min-w-0 items-center gap-[7px] text-ui whitespace-nowrap">
             <Repeat aria-hidden className="text-muted-foreground/80 size-[13px] shrink-0" />
             {preview ? (
               <span className="truncate">
@@ -328,7 +328,7 @@ export function Schedules({
           </section>
 
           <section aria-labelledby="vs-h" className="flex flex-col gap-3.5 px-1">
-            <h2 id="vs-h" className="text-muted-foreground/80 m-0 text-[10.5px] font-semibold tracking-[0.1em] uppercase">
+            <h2 id="vs-h" className="text-muted-foreground/80 m-0 text-ui-xs font-semibold tracking-[0.1em] uppercase">
               Schedule or reminder?
             </h2>
             <div className="grid grid-cols-2 gap-7">
@@ -353,7 +353,7 @@ export function Schedules({
         >
           <div className="border-border/80 flex flex-col gap-1 border-b px-4 pt-3.5 pb-3">
             <div className="flex items-baseline gap-2">
-              <h2 id="suggest-h" className="m-0 text-[13px] font-semibold">
+              <h2 id="suggest-h" className="m-0 text-ui font-semibold">
                 Suggested from what you keep asking him
               </h2>
               <span className="text-muted-foreground/80 text-xs tabular-nums">{suggestions.length}</span>
@@ -390,7 +390,7 @@ export function Schedules({
                       <X aria-hidden className="size-[13px]" />
                     </button>
                   </div>
-                  <span className="text-foreground text-[13.5px] leading-[1.45] font-semibold">{suggestion.note}</span>
+                  <span className="text-foreground text-ui-lg leading-[1.45] font-semibold">{suggestion.note}</span>
                   {/* The clamp sits inside the padding: on the padded box itself, the third line showed
                       through the bottom padding as a sliver of cut-off text. */}
                   <span className="bg-background rounded-lg px-2.5 py-2">
@@ -399,7 +399,7 @@ export function Schedules({
                   <div className="flex items-center gap-2.5">
                     <span
                       className={cn(
-                        "min-w-0 flex-1 truncate text-[11.5px]",
+                        "min-w-0 flex-1 truncate text-ui-sm",
                         actions.errors[`suggest-${suggestion.key}`] ? "text-destructive" : "text-muted-foreground/80",
                       )}
                     >
@@ -446,7 +446,7 @@ function CadenceButton({
       aria-describedby={describedBy}
       onClick={onClick}
       className={cn(
-        "flex h-7 items-center rounded-[7px] px-3 text-[12.5px] whitespace-nowrap transition-colors",
+        "flex h-7 items-center rounded-[7px] px-3 text-ui whitespace-nowrap transition-colors",
         on ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground",
         disabled && "text-muted-foreground/50 hover:text-muted-foreground/50 pointer-events-none",
       )}
@@ -461,8 +461,8 @@ function Versus({ icon, title, children }: { icon: ReactNode; title: string; chi
     <div className="flex items-start gap-3">
       <KindTile>{icon}</KindTile>
       <div className="flex flex-col gap-1 pt-1">
-        <span className="text-[13px] font-semibold">{title}</span>
-        <p className="text-muted-foreground m-0 text-[12.5px] leading-[1.55]">{children}</p>
+        <span className="text-ui font-semibold">{title}</span>
+        <p className="text-muted-foreground m-0 text-ui leading-[1.55]">{children}</p>
       </div>
     </div>
   );
@@ -523,7 +523,7 @@ function JobCard({
                       key={index}
                       aria-hidden
                       className={cn(
-                        "flex size-[18px] items-center justify-center rounded-[5px] text-[10px] font-semibold",
+                        "flex size-[18px] items-center justify-center rounded-[5px] text-ui-2xs font-semibold",
                         active ? "bg-muted text-foreground" : "text-muted-foreground/50 border-border border border-dashed",
                       )}
                     >
@@ -580,40 +580,40 @@ function JobCard({
           <Fact label="Next run" first>
             {!active ? (
               <>
-                <dd className="text-foreground/80 m-0 text-[13.5px] whitespace-nowrap">Paused</dd>
-                <dd className="text-muted-foreground/80 m-0 text-[11.5px]">Resume it to run again</dd>
+                <dd className="text-foreground/80 m-0 text-ui-lg whitespace-nowrap">Paused</dd>
+                <dd className="text-muted-foreground/80 m-0 text-ui-sm">Resume it to run again</dd>
               </>
             ) : next ? (
               <>
-                <dd className={cn("m-0 truncate text-[13.5px] whitespace-nowrap", overdue ? "text-kith" : "text-foreground")}>
+                <dd className={cn("m-0 truncate text-ui-lg whitespace-nowrap", overdue ? "text-kith" : "text-foreground")}>
                   {dayClock(next, now)}
                 </dd>
-                <dd className={cn("m-0 text-[11.5px]", overdue ? "text-kith" : "text-muted-foreground/80")}>
+                <dd className={cn("m-0 text-ui-sm", overdue ? "text-kith" : "text-muted-foreground/80")}>
                   {overdue ? `${countdown(next, now)} — it hasn’t run` : dayOffset(next, now) <= 1 ? dayMonth(next) : countdown(next, now)}
                 </dd>
               </>
             ) : (
-              <dd className="text-muted-foreground m-0 text-[13.5px]">Not set</dd>
+              <dd className="text-muted-foreground m-0 text-ui-lg">Not set</dd>
             )}
           </Fact>
           <Fact label="Last run">
             {lastAt !== null ? (
               <>
-                <dd className="text-foreground/80 m-0 truncate text-[13.5px] whitespace-nowrap">{dayClock(new Date(lastAt), now)}</dd>
-                <dd className="text-muted-foreground/80 m-0 text-[11.5px]">{dayMonth(new Date(lastAt))}</dd>
+                <dd className="text-foreground/80 m-0 truncate text-ui-lg whitespace-nowrap">{dayClock(new Date(lastAt), now)}</dd>
+                <dd className="text-muted-foreground/80 m-0 text-ui-sm">{dayMonth(new Date(lastAt))}</dd>
               </>
             ) : (
               <>
-                <dd className="text-foreground/80 m-0 text-[13.5px] whitespace-nowrap">Never run yet</dd>
-                <dd className="text-muted-foreground/80 m-0 text-[11.5px]">No report yet</dd>
+                <dd className="text-foreground/80 m-0 text-ui-lg whitespace-nowrap">Never run yet</dd>
+                <dd className="text-muted-foreground/80 m-0 text-ui-sm">No report yet</dd>
               </>
             )}
           </Fact>
           <Fact label="Posts to">
             {schedule.conversation_id ? (
               <>
-                <dd className="text-foreground m-0 truncate text-[13.5px] whitespace-nowrap">{chat?.title ?? "A chat"}</dd>
-                <dd className="text-muted-foreground/80 m-0 truncate text-[11.5px] whitespace-nowrap">
+                <dd className="text-foreground m-0 truncate text-ui-lg whitespace-nowrap">{chat?.title ?? "A chat"}</dd>
+                <dd className="text-muted-foreground/80 m-0 truncate text-ui-sm whitespace-nowrap">
                   {project ? `${project} · chat` : "chat"}
                 </dd>
               </>
@@ -621,8 +621,8 @@ function JobCard({
               /* A job made here has no chat until it first runs: the scheduler starts one then and
                  every later run posts to it. */
               <>
-                <dd className="text-foreground/80 m-0 text-[13.5px] whitespace-nowrap">A new chat</dd>
-                <dd className="text-muted-foreground/80 m-0 truncate text-[11.5px] whitespace-nowrap">started on its first run</dd>
+                <dd className="text-foreground/80 m-0 text-ui-lg whitespace-nowrap">A new chat</dd>
+                <dd className="text-muted-foreground/80 m-0 truncate text-ui-sm whitespace-nowrap">started on its first run</dd>
               </>
             )}
           </Fact>
@@ -646,11 +646,11 @@ function JobCard({
                         : "text-muted-foreground/50 border-border border-dashed",
                   )}
                 >
-                  <span className="text-muted-foreground/80 text-[11px]">{day.dow}</span>
-                  <span className="text-[13px] font-semibold tabular-nums">{day.date}</span>
+                  <span className="text-muted-foreground/80 text-ui-xs">{day.dow}</span>
+                  <span className="text-ui font-semibold tabular-nums">{day.date}</span>
                   <span
                     className={cn(
-                      "font-mono text-[10.5px] whitespace-nowrap",
+                      "font-mono text-ui-xs whitespace-nowrap",
                       day.next ? "text-foreground" : day.run ? "text-muted-foreground/80" : "text-muted-foreground/50",
                     )}
                   >
@@ -687,7 +687,7 @@ function JobCard({
 function Fact({ label, first, children }: { label: string; first?: boolean; children: ReactNode }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-[3px] px-3.5 py-2.5", !first && "border-border/80 border-l")}>
-      <dt className="text-muted-foreground/80 text-[10.5px] font-semibold tracking-[0.1em] uppercase">{label}</dt>
+      <dt className="text-muted-foreground/80 text-ui-xs font-semibold tracking-[0.1em] uppercase">{label}</dt>
       {children}
     </div>
   );

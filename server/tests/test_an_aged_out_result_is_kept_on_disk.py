@@ -9,10 +9,13 @@ outputs).
 
 from __future__ import annotations
 
+import os
+import time
 from pathlib import Path
 
 from kith.infra import workspace
 from kith.services import agent_loop, offload, tuning
+from kith.services.turn import frozen
 
 
 class TestSpillingToDisk:
@@ -32,14 +35,38 @@ class TestSpillingToDisk:
 
         assert str(path).startswith(str(tmp_path))
 
-    def test_clearing_a_conversation_removes_its_spill(self, tmp_path, monkeypatch):
+
+class TestHowLongASpillIsKept:
+    """A week, like OpenCode's tool output — not one turn.
+
+    It was cleared at the start of the chat's next turn, on the grounds that a past turn's tool
+    results never re-enter the prompt. They do now: `conversations.full_messages` replays them,
+    so "the whole output is in <path>" came back next turn pointing at a deleted file. Saved
+    outputs are git-ignored (`.kith/.gitignore`), so keeping them costs only disk, and a week of
+    them is pruned — across every chat, so one nobody opens again is cleaned up too.
+    """
+
+    def test_the_next_turn_starting_keeps_what_the_last_one_saved(self, tmp_path, monkeypatch):
         monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path))
         path = Path(offload.save("conv1", "shell", "x" * 3000))
+
+        frozen._spill_for("conv1")
+
         assert path.exists()
 
-        offload.clear("conv1")
+    def test_a_week_old_one_is_removed_when_any_turn_starts(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path))
+        mine = Path(offload.save("conv1", "shell", "old " * 1000))
+        theirs = Path(offload.save("another-chat", "grep", "old too " * 1000))
+        fresh = Path(offload.save("conv1", "shell", "new " * 1000))
+        eight_days_ago = time.time() - 8 * 24 * 3600
+        for old_one in (mine, theirs):
+            os.utime(old_one, (eight_days_ago, eight_days_ago))
 
-        assert not path.exists()
+        frozen._spill_for("conv1")
+
+        assert not mine.exists() and not theirs.exists()
+        assert fresh.exists()
 
 
 class TestTheStubPointsAtTheFile:

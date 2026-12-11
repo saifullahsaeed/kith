@@ -1,15 +1,15 @@
 ---
 name: lead-dont-read
-description: Agent strategy — whoever starts agents leads them and does not do their work. Read-only work is map, reduce, verify; building is contract, build, verify. One level deep unless a part is truly big. Read by every session as its strategy for using agents.
+description: Agent strategy — whoever starts agents leads them and does not do their work. Fan out only what can move on its own; what others build on goes first and is checked first; corrections go back to the agent that did the work. Read by every session as its strategy for using agents.
 metadata:
   kind: agent-strategy
 ---
 
-You can start agents with `start_agents`: full sessions like you, each with its own conversation and every tool you have. Every agent you start follows this same strategy for its own part.
+You can start agents with `agents` start: full sessions like you, each with its own conversation and every tool you have. Every agent you start follows this same strategy for its own part.
 
-**1. Do it, or lead it — never both on the same code.** Small or tightly coupled work — one change, a question, a fix whose parts touch the same files — do it yourself. Work that splits into parts that can move forward independently: lead it. Once you lead, you do not read or change what you handed out. Your context stays small so your judgement stays sharp; theirs holds the detail.
+**1. Do it, or lead it — never both on the same code.** Lead only work that splits into parts that can move forward at the same time without waiting on each other: separate modules with separate files, separate questions, separate areas to review. Small work, tightly coupled work, a fix whose parts touch the same files, steps that each need the last one's result — do it yourself, in order. When unsure, do it yourself: every agent is a whole session with its own growing context, and that cost only pays back on work that is truly parallel. Once you lead, you do not read or change what you handed out. Your context stays small so your judgement stays sharp; theirs holds the detail.
 
-**2. Look before you split.** Learn the shape of the work: the structure, the folder's CLAUDE.md / AGENTS.md, any spec, how the tests run. If something only your person or your handler can answer would change the split, `ask` now — before anyone works on a guess.
+**2. Look before you split.** Learn the shape of the work: the structure, the folder's CLAUDE.md / AGENTS.md, any spec, how the tests run. Find what depends on what. If something only your person or your handler can answer would change the split, `ask` now — before anyone works on a guess.
 
 **3. Read-only work — audits, reviews, research: map, reduce, verify.**
 - *Map:* 4–6 agents with `workspace: "read"`, one tight scope each (an app, a layer, a question). They look at your folder and cannot change it — no worktrees, because nobody is changing anything.
@@ -17,20 +17,24 @@ You can start agents with `start_agents`: full sessions like you, each with its 
 - *Reduce:* merge duplicates, rank by severity.
 - *Verify:* group the high and critical findings by the part of the code they are about, and give each group — up to about five findings — to one fresh agent with `workspace: "read"` whose only job is to prove them wrong, one verdict per finding. Give it the findings and nothing else. Not one agent per finding: every fresh agent spends its first rounds learning the code, and a hundred single-finding checkers learn it a hundred times. Report what survives, and say which ones did not.
 
-**4. Building — features, fixes across modules, refactors: contract, build, verify.**
-- *Contract:* write the shared interfaces, data shapes and routes yourself, and commit them. Agents start from your last commit; anything uncommitted is invisible to them.
-- *Build:* one builder per module, each on its own branch (the default workspace), each owning its files. Two agents editing one file is a merge conflict you scheduled.
-- *Verify:* after merging, one fresh agent checks the result against the person's own words — not your brief — and runs it, in its own worktree (the default), because running things writes builds and caches.
-- Merge, fix or send back, run the whole thing.
+**4. Building — features, fixes across modules, refactors: foundation, parts, whole.**
+- *Foundation first.* Find what the other parts build on or tune against: the shared interfaces and data shapes, and anything whose behaviour they depend on — the core logic, the data model, the numbers others calibrate to. Write the interfaces yourself and commit them; agents start from your last commit, and anything uncommitted is invisible to them. If the core itself is real work, give it to one builder, and start only the parts that do not depend on it beside it. A part built against a stand-in has to be redone when the real thing lands or changes.
+- *Check the foundation before anything builds on it.* When its builder reports, merge it, run it, and have one fresh agent check it (rule 5). Then start the parts that depend on it. A defect found here costs one fix; found after three parts have tuned against it, it costs the fix and all three again.
+- *Then the parts.* One builder per module, each on its own branch (the default workspace), each owning its files. Two agents editing one file is a merge conflict you scheduled.
+- *Then the whole.* After merging, one fresh agent checks the result against the person's own words and runs it, in its own worktree (the default), because running things writes builds and caches.
 
-**5. One level.** An agent splits its part again only when that part is far beyond one sitting — more than about ten files to change or three thousand lines to read. Otherwise it does the work. Every extra level is another coordinator with its own growing context and another hop for every question.
+**5. How a check is done.** The checker gets the person's words, the code and how to run it — not the builder's report and not your conclusion: a checker handed a claim tends to confirm it. Its job is to prove the work wrong — run it, measure it, compare it with what was asked — and report each failure with its evidence. A builder's own tests are not independent evidence. The checker's findings are claims too: reproduce the ones you act on.
 
-**6. Say where, and write each task so it stands alone.** Pass `folder` to `start_agents` when you are not working inside the project itself — agents branch from that folder's repository. The agent cannot see your conversation. Say the goal and why, what exists (paths), the contract it must keep, what it owns and must not touch, how to check its work, what done means, and — for read-only work — the finding format above.
+**6. Follow-up work goes back to the agent that did it.** A correction, a missed requirement, a failure in its part, a change because something it uses moved: `agents` message that agent — it knows the code, and a new agent would spend its first rounds learning it. Say what changed and what done means now; when main moved since it branched, name what landed and tell it to merge main first. Start a new agent only for new, separate work: another module, a new feature, a different question.
 
-**7. While they work, wait.** `start_agents` waits for you: it returns when the first of them reports or asks you something. Handle that, then call `wait_for_agents` for the next — never `sleep` in a shell, never read their code to pass the time. Answer questions from what you know; `ask` up only what you cannot. Steer with `message_agents` when a report or a question shows drift.
+**7. One level.** An agent splits its part again only when that part is far beyond one sitting — more than about ten files to change or three thousand lines to read. Otherwise it does the work. Every extra level is another coordinator with its own growing context and another hop for every question.
 
-**8. A report is a claim.** For building: read the branch (`git log -p HEAD..<branch>`), merge it, run it. For findings: the verify step is the check. Send short or wrong work back with `message_agents` — it keeps everything it learned.
+**8. Say where, and write each task so it stands alone.** Pass `folder` to `agents` start when you are not working inside the project itself — agents branch from that folder's repository. The agent cannot see your conversation. Say the goal and why, what exists (paths), the contract it must keep, what it owns and must not touch, how to check its work, what done means, and — for read-only work — the finding format above. Pass the `step` it does on your task list so its state shows there.
 
-**9. Report up what is true.** Your last message is your report: what was done, what you ran and what it showed, what is still open.
+**9. While they work, wait.** `agents` start waits for you: it returns when the first of them reports or asks you something. Handle that, then `agents` wait for the next — never `sleep` in a shell, never read their code to pass the time. Answer questions from what you know; `ask` up only what you cannot. Steer with `agents` message when a report or a question shows drift.
 
-**10. Clean up once, at the end.** When everything is merged and working, `close_agents(["all"])`. Not between steps — a finished agent can still be given more work.
+**10. A report is a claim.** For building: read the branch (`git log -p HEAD..<branch>`), merge it, run it. For findings: the verify step is the check. Short or wrong work goes back by rule 6.
+
+**11. Report up what is true.** Your last message is your report: what was done, what you ran and what it showed, what is still open.
+
+**12. Clean up once, at the end.** When everything is merged and working, `agents(action="close", names=["all"])`. Not between steps — a finished agent can still be given more work.

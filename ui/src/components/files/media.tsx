@@ -99,7 +99,7 @@ export function ImageBody({
         />
       </div>
       {size ? (
-        <p className="text-muted-foreground text-[11px] tabular-nums">
+        <p className="text-muted-foreground text-ui-xs tabular-nums">
           {size.w.toLocaleString()} × {size.h.toLocaleString()}
         </p>
       ) : null}
@@ -164,7 +164,7 @@ export function AudioBody({ path, projectId }: { path: string; projectId?: numbe
   return (
     <div className="flex size-full flex-col items-center justify-center gap-3 p-6">
       <audio src={url} controls className="w-full max-w-lg" title={path} />
-      <span className="text-muted-foreground/60 font-mono text-[11px]">
+      <span className="text-muted-foreground/60 font-mono text-ui-xs">
         {path.split("/").pop()}
       </span>
     </div>
@@ -266,7 +266,7 @@ export function NeedsAnApp({
       ) : null}
 
       {failed ? <p className="text-destructive mt-3 max-w-sm text-xs">{failed}</p> : null}
-      <p className="text-muted-foreground/60 mt-3 text-[11px]">
+      <p className="text-muted-foreground/60 mt-3 text-ui-xs">
         It opens where it lives, so anything you change there is the real file.
       </p>
     </div>
@@ -309,7 +309,7 @@ export function NotHere({ name, hint }: { name: string; hint?: string }) {
           ? `The folder is there — ${hint}.`
           : "Nothing of that name is in his folder or in a project linked to one."}
       </p>
-      <p className="text-muted-foreground/60 mt-3 max-w-sm text-[11px] leading-relaxed">
+      <p className="text-muted-foreground/60 mt-3 max-w-sm text-ui-xs leading-relaxed">
         Paths he writes are opened here whether or not they exist, so a name he got wrong looks
         exactly like this.
       </p>
@@ -396,7 +396,7 @@ export function HostActions({ onOpenOnHost }: { onOpenOnHost: (reveal: boolean) 
   return (
     <>
       {failed ? (
-        <span className="text-destructive max-w-56 truncate text-[11px]" title={failed}>
+        <span className="text-destructive max-w-56 truncate text-ui-xs" title={failed}>
           {failed}
         </span>
       ) : null}

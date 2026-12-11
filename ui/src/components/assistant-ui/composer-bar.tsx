@@ -87,10 +87,10 @@ function Menu({ className, children }: { className?: string; children: ReactNode
 function MenuLabel({ children, note }: { children: ReactNode; note?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-3 px-3.5 pt-3 pb-1.5">
-      <span className="text-muted-foreground/75 text-[10px] font-semibold tracking-[0.12em] uppercase">
+      <span className="text-muted-foreground/75 text-ui-2xs font-semibold tracking-[0.12em] uppercase">
         {children}
       </span>
-      {note ? <span className="text-muted-foreground/75 text-[11px]">{note}</span> : null}
+      {note ? <span className="text-muted-foreground/75 text-ui-xs">{note}</span> : null}
     </div>
   );
 }
@@ -156,7 +156,7 @@ export function ThinkingChip() {
                   <span className="flex w-4 shrink-0 justify-center self-center">
                     {selected ? <Check className="text-kith size-3.5" /> : null}
                   </span>
-                  <span className="text-foreground w-[4.5rem] shrink-0 text-[13px] font-medium">
+                  <span className="text-foreground w-[4.5rem] shrink-0 text-ui font-medium">
                     {one.label}
                   </span>
                   <span className="text-muted-foreground min-w-0 text-xs">{one.hint}</span>
@@ -164,7 +164,7 @@ export function ThinkingChip() {
               );
             })}
           </div>
-          <div className="border-border text-muted-foreground/75 border-t px-3.5 py-2 text-[11px]">
+          <div className="border-border text-muted-foreground/75 border-t px-3.5 py-2 text-ui-xs">
             Applies from your next message
           </div>
         </Menu>
@@ -213,7 +213,7 @@ export function AccessChip() {
         {MODE_LABELS[mode].label}
         {waiting ? (
           <span
-            className="bg-kith text-primary-foreground flex size-4 items-center justify-center rounded-full text-[10px] font-bold tabular-nums"
+            className="bg-kith text-primary-foreground flex size-4 items-center justify-center rounded-full text-ui-2xs font-bold tabular-nums"
             aria-label={`${waiting} waiting on you`}
           >
             {waiting}
@@ -223,8 +223,8 @@ export function AccessChip() {
       {open ? (
         <Menu className="w-[24rem] max-w-[calc(100vw-2rem)]">
           {waiting ? (
-            <div className="border-kith/30 bg-kith-soft/60 m-1.5 mb-0 flex items-center gap-2.5 rounded-lg border px-3 py-2 text-[13px]">
-              <span className="bg-kith text-primary-foreground flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold tabular-nums">
+            <div className="border-kith/30 bg-kith-soft/60 m-1.5 mb-0 flex items-center gap-2.5 rounded-lg border px-3 py-2 text-ui">
+              <span className="bg-kith text-primary-foreground flex size-5 shrink-0 items-center justify-center rounded-full text-ui-xs font-bold tabular-nums">
                 {waiting}
               </span>
               <span className="text-foreground">
@@ -267,7 +267,7 @@ export function AccessChip() {
                   <span className="min-w-0 flex-1">
                     <span
                       className={cn(
-                        "block text-[13px] font-medium",
+                        "block text-ui font-medium",
                         red && selected ? "text-destructive" : "text-foreground",
                       )}
                     >
@@ -294,7 +294,7 @@ export function AccessChip() {
                   setOpen(false);
                   go(pathForSettings("permissions"));
                 }}
-                className="border-border text-muted-foreground/75 hover:text-foreground w-full border-t px-3.5 py-2 text-left text-[11px] transition-colors"
+                className="border-border text-muted-foreground/75 hover:text-foreground w-full border-t px-3.5 py-2 text-left text-ui-xs transition-colors"
               >
                 Standing grants live in Settings → Permissions
               </button>
@@ -381,7 +381,7 @@ export function ContextRing({ afterFold }: { afterFold?: ContextLedger }) {
   const reading = folded ?? afterFold ?? live?.reading;
   if (!reading) return null;
   if (!reading.window) {
-    return <span className="text-muted-foreground/60 px-2 text-[11px]">Context unknown</span>;
+    return <span className="text-muted-foreground/60 px-2 text-ui-xs">Context unknown</span>;
   }
   const wasFolded = !folded && !afterFold && live?.folded;
   const percent = Math.round(reading.share * 100);
@@ -410,7 +410,7 @@ export function ContextRing({ afterFold }: { afterFold?: ContextLedger }) {
         onPointerDown={(event) => event.stopPropagation()}
         onClick={() => setOpen(!open)}
         className={cn(
-          "text-muted-foreground hover:text-foreground hover:bg-accent/60 flex h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] tabular-nums transition-colors",
+          "text-muted-foreground hover:text-foreground hover:bg-accent/60 flex h-7 items-center gap-1.5 rounded-lg px-2 text-ui-xs tabular-nums transition-colors",
           open && "bg-accent text-foreground",
         )}
       >
@@ -478,7 +478,7 @@ export function ContextRing({ afterFold }: { afterFold?: ContextLedger }) {
               style={{ left: `${FOLDS_AT * 100}%` }}
             />
           </div>
-          <ul className="grid grid-cols-2 gap-x-3 gap-y-1 text-[11px] tabular-nums">
+          <ul className="grid grid-cols-2 gap-x-3 gap-y-1 text-ui-xs tabular-nums">
             {groups.map((group) => (
               <li key={group.key} className="text-muted-foreground flex items-center gap-1.5" title={group.hint}>
                 <span className={cn("size-2 shrink-0 rounded-[2px]", group.swatch)} aria-hidden />
@@ -489,7 +489,7 @@ export function ContextRing({ afterFold }: { afterFold?: ContextLedger }) {
             ))}
           </ul>
           <div className="border-border/60 flex items-center gap-2 border-t pt-3">
-            <span className="text-muted-foreground min-w-0 flex-1 text-[11px] leading-snug">
+            <span className="text-muted-foreground min-w-0 flex-1 text-ui-xs leading-snug">
               {note ||
                 (wasFolded
                   ? "Earlier steps were folded to make room."

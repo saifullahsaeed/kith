@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from kith.services.brain.kinds import KINDS, require
-from kith.services.brain.views import MAX_PAGE, PAGE, snapshot, snapshot_tasks, timeline, timeline_page
+from kith.services.brain.views import MAX_PAGE, PAGE, snapshot, timeline, timeline_page
 
 __all__ = [
     "KINDS",
@@ -24,7 +24,6 @@ __all__ = [
     "create",
     "delete",
     "snapshot",
-    "snapshot_tasks",
     "timeline",
     "timeline_page",
     "update",

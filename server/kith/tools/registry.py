@@ -119,9 +119,8 @@ def all_tools() -> dict[str, Tool]:
 def schemas(only: set[str] | None = None) -> list[dict]:
     """Tool declarations to hand the model.
 
-    ``only`` scopes the set to the tools a phase may use — the landing reserve is the
-    one caller left. That is a real
-    saving, not tidiness: every schema is prompt tokens on every round.
+    ``only`` scopes the set to the tools a caller may use. That is a real saving, not
+    tidiness: every schema is prompt tokens on every round.
 
     Declaration order is preserved rather than sorted — related tools stay adjacent
     in the prompt, which reads better to the model than alphabetical order.

@@ -1,10 +1,9 @@
-/** Days as the Journal and Lifetime screens say them.
+/** Days as the Lifetime screen says them.
  *
- * `@/lib/dates` is how the rest of the app says a time, and these two screens need things it
- * does not have: a local calendar day as a key ("2026-09-30" — the unit both screens group, tint
- * and jump by), a month laid out Monday-first, and the design's two date shapes,
- * "Wednesday 30 September" for a heading and "Wed 30 Sep" for a list. Both are composed by hand
- * rather than left to the locale, because `en-US` puts a comma and the month first
+ * `@/lib/dates` is how the rest of the app says a time, and this screen needs things it does not
+ * have: a local calendar day as a key ("2026-09-30" — the unit it groups, tints and jumps by), a
+ * month laid out Monday-first, and the design's heading date, "Wednesday 30 September". It is
+ * composed by hand rather than left to the locale, because `en-US` puts a comma and the month first
  * ("Wednesday, September 30") and the board is drawn the other way round. */
 
 const DAY = 86_400_000;
@@ -47,14 +46,6 @@ export function longDate(ms: number, now = Date.now()): string {
   const month = d.toLocaleDateString(undefined, { month: "long" });
   const year = d.getFullYear() === new Date(now).getFullYear() ? "" : ` ${d.getFullYear()}`;
   return `${weekday} ${d.getDate()} ${month}${year}`;
-}
-
-/** "Wed 30 Sep". */
-export function shortDate(ms: number): string {
-  const d = new Date(ms);
-  const weekday = d.toLocaleDateString(undefined, { weekday: "short" });
-  const month = d.toLocaleDateString(undefined, { month: "short" });
-  return `${weekday} ${d.getDate()} ${month}`;
 }
 
 /** "12:17 PM" — the hour unpadded, as the design writes it ("3:41 PM", not "03:41 PM"). */

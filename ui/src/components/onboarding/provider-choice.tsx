@@ -44,7 +44,7 @@ export function ProviderChoice({
             <span className="mt-3 flex-1 text-xs leading-relaxed text-muted-foreground/85">
               {provider.tradeoff}
             </span>
-            <span className="mt-3 border-t pt-2.5 text-[11px] text-muted-foreground/70">
+            <span className="mt-3 border-t pt-2.5 text-ui-xs text-muted-foreground/70">
               Needs: {provider.requires}
             </span>
           </button>

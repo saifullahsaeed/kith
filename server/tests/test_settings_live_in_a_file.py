@@ -36,28 +36,28 @@ def settings_file(tmp_path):
 
 class TestTheFileIsTheStore:
     def test_saving_writes_the_file(self, settings_file):
-        tuning.apply({"max_rounds": 12})
-        assert json.loads(settings_file.read_text())["max_rounds"] == 12
+        tuning.apply({"background_turns": 12})
+        assert json.loads(settings_file.read_text())["background_turns"] == 12
 
     def test_only_what_was_changed_is_written(self, settings_file):
         """Not a dump of all thirty-one knobs. What is in the file is what somebody chose,
         which is what makes it readable and what keeps "default" meaning today's number."""
-        tuning.apply({"max_rounds": 12})
+        tuning.apply({"background_turns": 12})
         stored = json.loads(settings_file.read_text())
-        assert [k for k in stored if not k.startswith("/")] == ["max_rounds"]
+        assert [k for k in stored if not k.startswith("/")] == ["background_turns"]
 
     def test_the_file_explains_itself(self, settings_file):
         """Somebody opening this in an editor should not have to guess. JSON has no comments,
         so the note is a key — and it is ignored on read like any key that is not a knob."""
-        tuning.apply({"max_rounds": 12})
+        tuning.apply({"background_turns": 12})
         assert "//" in json.loads(settings_file.read_text())
-        assert tuning.value("max_rounds") == 12, "the note does not become a setting"
+        assert tuning.value("background_turns") == 12, "the note does not become a setting"
 
     def test_resetting_removes_the_key(self, settings_file):
-        tuning.apply({"max_rounds": 12})
-        tuning.reset(["max_rounds"])
-        assert "max_rounds" not in json.loads(settings_file.read_text())
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        tuning.apply({"background_turns": 12})
+        tuning.reset(["background_turns"])
+        assert "background_turns" not in json.loads(settings_file.read_text())
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
 
 class TestEditingItByHand:
@@ -65,39 +65,39 @@ class TestEditingItByHand:
         """The cache is keyed on the file's modification time, not merely invalidated by our
         own writes. Editing a config file in another window and watching nothing happen is the
         experience everybody has had once."""
-        tuning.apply({"max_rounds": 12})
-        assert tuning.value("max_rounds") == 12
-        settings_file.write_text(json.dumps({"max_rounds": 7}))
-        assert tuning.value("max_rounds") == 7
+        tuning.apply({"background_turns": 12})
+        assert tuning.value("background_turns") == 12
+        settings_file.write_text(json.dumps({"background_turns": 7}))
+        assert tuning.value("background_turns") == 7
 
     def test_a_value_out_of_range_is_clamped(self, settings_file):
         """Hand-editing is the ordinary case now, so a number outside the bounds the code is
         written to expect must not escape into it."""
-        settings_file.write_text(json.dumps({"max_rounds": 99_999}))
-        assert tuning.value("max_rounds") == for_key("max_rounds").maximum
+        settings_file.write_text(json.dumps({"background_turns": 99_999}))
+        assert tuning.value("background_turns") == for_key("background_turns").maximum
 
     def test_a_broken_file_falls_back_to_defaults(self, settings_file, capsys):
         """Refusing to start over a trailing comma is a worse outcome than the documented
         defaults — every value here has one. But it is said out loud, because the symptom
         otherwise is "my setting does nothing"."""
         settings_file.write_text("{ not json,,, }")
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
         assert "not readable JSON" in capsys.readouterr().out
 
     def test_a_file_that_is_not_an_object_falls_back_too(self, settings_file):
         settings_file.write_text("[1, 2, 3]")
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_a_missing_file_is_an_ordinary_condition(self, settings_file):
         """A fresh install has no file, and that is not a problem to report."""
         assert not settings_file.exists()
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_the_environment_still_wins(self, settings_file, monkeypatch):
-        tuning.apply({"max_rounds": 12})
-        monkeypatch.setenv("KITH_MAX_ROUNDS", "9")
+        tuning.apply({"background_turns": 12})
+        monkeypatch.setenv("KITH_BACKGROUND_TURNS", "9")
         tuning.reload()
-        assert tuning.value("max_rounds") == 9
+        assert tuning.value("background_turns") == 9
 
 
 class TestNothingLeftInTheDatabase:
@@ -110,9 +110,9 @@ class TestNothingLeftInTheDatabase:
             raise AssertionError("settings must not touch the database")
 
         monkeypatch.setattr(sqlite3, "connect", refuse)
-        tuning.apply({"max_rounds": 12})
-        assert tuning.value("max_rounds") == 12
-        tuning.reset(["max_rounds"])
+        tuning.apply({"background_turns": 12})
+        assert tuning.value("background_turns") == 12
+        tuning.reset(["background_turns"])
         assert tuning.snapshot()["groups"]
 
     def test_the_module_names_no_database_outside_the_one_time_move(self):
@@ -134,13 +134,15 @@ class TestCarryingAnOldInstallAcross:
 
         db = tmp_path / "config.db"
         config_store.init(db)
-        config_store.update_settings(db, {"tune.max_rounds": 12, "tune.max_parallel": 3, "model": "keep-me"})
+        config_store.update_settings(
+            db, {"tune.background_turns": 12, "tune.max_parallel": 3, "model": "keep-me"}
+        )
         monkeypatch.setattr(module, "CONFIG_DB_PATH", db, raising=False)
         return db
 
     def test_old_values_are_moved_into_the_file(self, old_database, settings_file):
         assert tuning._migrate_from_database() == 2
-        assert json.loads(settings_file.read_text())["max_rounds"] == 12
+        assert json.loads(settings_file.read_text())["background_turns"] == 12
         assert tuning.value("max_parallel") == 3
 
     def test_the_old_rows_are_deleted(self, old_database, settings_file):
@@ -163,9 +165,9 @@ class TestCarryingAnOldInstallAcross:
 
     def test_an_existing_file_is_never_overwritten(self, old_database, settings_file):
         """Whatever is in the file now is the truth, and a stale row must not replace it."""
-        settings_file.write_text(json.dumps({"max_rounds": 33}))
+        settings_file.write_text(json.dumps({"background_turns": 33}))
         assert tuning._migrate_from_database() == 0
-        assert tuning.value("max_rounds") == 33
+        assert tuning.value("background_turns") == 33
 
     def test_nothing_is_deleted_if_the_file_cannot_be_written(self, old_database, settings_file, monkeypatch):
         """The order is the whole care here. A failure must leave the values where the next
@@ -175,7 +177,7 @@ class TestCarryingAnOldInstallAcross:
         monkeypatch.setattr(tuning, "_write", lambda _values: None)  # writes nothing
         assert tuning._migrate_from_database() == 0
         remaining = config_store.load_settings(old_database)
-        assert remaining["tune.max_rounds"] == 12, "still recoverable"
+        assert remaining["tune.background_turns"] == 12, "still recoverable"
 
     def test_a_fresh_install_has_nothing_to_move(self, settings_file, tmp_path, monkeypatch):
         from kith import settings as module
@@ -205,9 +207,9 @@ class TestTheUiCanFindIt:
         tuning.ensure_exists()
         stored = json.loads(settings_file.read_text())
         assert [k for k in stored if not k.startswith("/")] == []
-        assert tuning.value("max_rounds") == for_key("max_rounds").default
+        assert tuning.value("background_turns") == for_key("background_turns").default
 
     def test_creating_it_never_disturbs_one_that_exists(self, settings_file):
-        tuning.apply({"max_rounds": 12})
+        tuning.apply({"background_turns": 12})
         tuning.ensure_exists()
-        assert tuning.value("max_rounds") == 12
+        assert tuning.value("background_turns") == 12

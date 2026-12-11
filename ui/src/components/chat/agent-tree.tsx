@@ -74,7 +74,7 @@ export function AgentTreeDialog({ root, onOpen }: { root: string; onOpen: (id: s
       <AgentMap root={root} onOpen={onOpen} heading={(text) => (
         <div className="flex flex-col gap-1 pr-8">
           <DialogTitle className="text-lg">Agent map</DialogTitle>
-          <DialogDescription className="text-[13px]">{text}</DialogDescription>
+          <DialogDescription className="text-ui">{text}</DialogDescription>
         </div>
       )} />
     </DialogContent>
@@ -178,7 +178,7 @@ export function AgentMap({
             type="button"
             onClick={() => setClosed((was) => !was)}
             aria-pressed={closed}
-            className="text-muted-foreground hover:text-foreground cursor-pointer text-[11.5px]"
+            className="text-muted-foreground hover:text-foreground cursor-pointer text-ui-sm"
           >
             {closed ? "Hide closed" : `Show ${counts.closed} closed`}
           </button>
@@ -191,7 +191,7 @@ export function AgentMap({
           disabled={!counts.working || stopping}
           onClick={() => void stopAll()}
           title="Stop every agent under this chat. Their conversations and branches stay, and the chat can message them to start again."
-          className="text-muted-foreground hover:text-foreground ring-border flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px] ring-1 disabled:cursor-default disabled:opacity-50"
+          className="text-muted-foreground hover:text-foreground ring-border flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-ui-sm ring-1 disabled:cursor-default disabled:opacity-50"
         >
           <Square className="size-3" aria-hidden />
           {stopping ? "Stopping…" : "Stop all agents"}
@@ -228,11 +228,11 @@ function SelfNode({ self, current }: { self: AgentTreeSelf; current: boolean }) 
     >
       <span className="flex min-w-0 items-center gap-2.5">
         <AgentDot look={look} className="size-2" />
-        <span className="min-w-0 truncate text-[14px] font-semibold" title={self.title}>
+        <span className="min-w-0 truncate text-ui-lg font-semibold" title={self.title}>
           {self.title || "This chat"}
         </span>
       </span>
-      {detail ? <span className="text-muted-foreground pl-[18px] text-[12px] tabular-nums">{detail}</span> : null}
+      {detail ? <span className="text-muted-foreground pl-[18px] text-ui-sm tabular-nums">{detail}</span> : null}
     </div>
   );
 }
@@ -332,9 +332,9 @@ function MapNode({
     >
       <span className="flex min-w-0 items-center gap-2.5">
         <AgentDot look={look} className="size-2" />
-        <span className="min-w-0 truncate text-[14px] font-medium">{node.name}</span>
+        <span className="min-w-0 truncate text-ui-lg font-medium">{node.name}</span>
       </span>
-      <span className="text-muted-foreground truncate pl-[18px] text-[12px] tabular-nums">
+      <span className="text-muted-foreground truncate pl-[18px] text-ui-sm tabular-nums">
         {figures || AGENT_WORD[look]}
       </span>
     </button>
@@ -371,8 +371,8 @@ function Details({
       <div className="flex items-start gap-2">
         <AgentDot look={look} className="mt-[7px] size-2" />
         <div className="min-w-0 flex-1">
-          <div className="text-[14px] font-semibold break-words">{node.name}</div>
-          <div className="text-muted-foreground text-[11.5px] tabular-nums">{figures}</div>
+          <div className="text-ui-lg font-semibold break-words">{node.name}</div>
+          <div className="text-muted-foreground text-ui-sm tabular-nums">{figures}</div>
         </div>
         <button
           type="button"
@@ -384,7 +384,7 @@ function Details({
         </button>
       </div>
 
-      <dl className="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[11.5px]">
+      <dl className="text-muted-foreground grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-ui-sm">
         {node.modelUsed || node.model ? (
           <>
             <dt>Model</dt>
@@ -425,8 +425,8 @@ function Details({
 
       {node.lastSaid ? (
         <section className="flex flex-col gap-1">
-          <h4 className="text-muted-foreground text-[10px] font-medium tracking-wide uppercase">Last said</h4>
-          <p className="text-[12px] leading-relaxed">{node.lastSaid}</p>
+          <h4 className="text-muted-foreground text-ui-2xs font-medium tracking-wide uppercase">Last said</h4>
+          <p className="text-ui-sm leading-relaxed">{node.lastSaid}</p>
         </section>
       ) : null}
 
@@ -436,12 +436,12 @@ function Details({
             type="button"
             onClick={() => setTaskOpen((was) => !was)}
             aria-expanded={taskOpen}
-            className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-[10px] font-medium tracking-wide uppercase"
+            className="text-muted-foreground hover:text-foreground w-fit cursor-pointer text-ui-2xs font-medium tracking-wide uppercase"
           >
             {taskOpen ? "Hide its task" : "The task it was given"}
           </button>
           {taskOpen ? (
-            <pre className="bg-muted/30 max-h-72 overflow-auto rounded-md p-2 font-sans text-[11.5px] leading-relaxed whitespace-pre-wrap">
+            <pre className="bg-muted/30 max-h-72 overflow-auto rounded-md p-2 font-sans text-ui-sm leading-relaxed whitespace-pre-wrap">
               {node.task}
             </pre>
           ) : null}
@@ -451,7 +451,7 @@ function Details({
       <button
         type="button"
         onClick={() => onOpen(node.id)}
-        className="text-foreground ring-border hover:bg-accent/60 mt-auto flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-medium ring-1"
+        className="text-foreground ring-border hover:bg-accent/60 mt-auto flex cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm font-medium ring-1"
       >
         Open its conversation
         <ArrowUpRight className="size-3.5" aria-hidden />

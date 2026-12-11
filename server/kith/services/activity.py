@@ -147,6 +147,19 @@ class Feed:
         self._tokens_uncached += max(0, int(uncached_in))
         self._cost_usd += max(0.0, float(cost_usd))
 
+    def new_turn(self, conversation_id: str) -> None:
+        """A turn is starting in this conversation: its spending limit counts from zero.
+
+        The limit is per turn. It was per conversation, counted since the server started, and it
+        latched — once a conversation passed it, `_session_capped` held it for good and
+        `charge_session` stopped metering it at all, so every later turn there ran with no limit
+        until a restart. With no round cap (2026-12-04) this is the brake, and it has to hold for
+        every turn. See `tests/test_the_spending_limit_holds_every_turn.py`.
+        """
+        self._session_tokens.pop(conversation_id, None)
+        self._session_cost.pop(conversation_id, None)
+        self._session_capped.discard(conversation_id)
+
     def charge_session(self, conversation_id: str, uncached_in: int, cost_usd: float) -> bool:
         """Add this turn's spend to the session's meter. True once it is past its budget.
 

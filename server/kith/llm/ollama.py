@@ -17,6 +17,7 @@ import requests
 from kith.domain.chat import Config
 from kith.domain.think_splitter import ThinkSplitter
 from kith.llm.openai_compat import with_context
+from kith.llm.tool_text import as_text
 
 _NS_PER_SECOND = 1_000_000_000
 
@@ -71,7 +72,24 @@ def stream_once(
     # are never sent; the cloud path rebuilds every message and drops them, so this one must too.
     payload: dict[str, Any] = {
         "model": config.model,
-        "messages": [{k: v for k, v in m.items() if not k.startswith("_")} for m in with_context(messages)],
+        "messages": [
+            {
+                **{k: v for k, v in m.items() if not k.startswith("_") and k != "tool_calls"},
+                # A tool result as text, as the cloud path sends it — see `llm.tool_text`.
+                **({"content": as_text(m.get("content", ""))} if m.get("role") == "tool" else {}),
+                **(
+                    {
+                        "tool_calls": [
+                            {k: v for k, v in tc.items() if k != "thought_signature"}
+                            for tc in m["tool_calls"]
+                        ]
+                    }
+                    if m.get("tool_calls")
+                    else {}
+                ),
+            }
+            for m in with_context(messages)
+        ],
         "stream": True,
         "think": config.think,
         "options": {"num_ctx": config.num_ctx, "num_predict": config.num_predict},

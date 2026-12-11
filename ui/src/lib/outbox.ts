@@ -1,7 +1,7 @@
 /**
  * A message to send as the first turn of a new chat, from somewhere that is not that chat.
  *
- * The Control Panel has two places that are really the start of a conversation — "Request
+ * The Control Panel had two places that were really the start of a conversation — "Request
  * changes" on a task, and "Ask about this" on a source — and both used to stop one step short:
  * they put the words in a new chat's composer and left you to press Enter in another screen. The
  * panel sits above every chat pane, so it cannot reach a runtime to send through, and a second
@@ -12,6 +12,10 @@
  *
  * So the panel posts the message here, keyed on the draft tab's `uid`, and the pane for that tab
  * sends it — through its own runtime, the same `append` that a typed message ends in.
+ *
+ * Both of those places have since gone — the task page with the project board, the reader on
+ * 2026-12-06 with the library it read from — so nothing in the app posts here today. The receiving
+ * half (`usePosted` in the chat pane) is kept for the next thing that starts a chat from outside.
  *
  * **Taken, not read.** `take` removes the entry in the same synchronous write that returns it,
  * which is the whole of the "never twice" guarantee: a remount, an HMR update, React's

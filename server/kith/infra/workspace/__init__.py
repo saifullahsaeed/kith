@@ -98,6 +98,7 @@ __all__ = [
     "check_code",
     "commit_all",
     "configured_root",
+    "copy_in",
     "diff",
     "edit_file",
     "edit_files",
@@ -131,7 +132,6 @@ __all__ = [
     "standing",
     "status",
     "trash_path",
-    "copy_in",
     "write_bytes",
     "write_file",
 ]

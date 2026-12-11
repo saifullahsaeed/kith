@@ -98,9 +98,10 @@ class TestEveryOldStatusLandsSomewhere:
         assert statuses["Abandoned work"] == "dropped"
 
     def test_nothing_is_left_speaking_a_retired_word(self, tmp_path):
-        from kith.domain.enums import TASK_STATUSES
-
-        assert set(_migrated(tmp_path).values()) <= set(TASK_STATUSES)
+        # The board's vocabulary after v34, spelled out here: `TASK_STATUSES` went with the board
+        # on 2026-12-06, and the migration still runs on every install older than v34.
+        after = {"planning", "approved", "working", "done", "dropped"}
+        assert set(_migrated(tmp_path).values()) <= after
 
 
 class TestTheDueDateIsGone:

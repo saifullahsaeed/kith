@@ -3,8 +3,8 @@
 `GET /api/brain/timeline` was the newest 500 events and nothing more: five tables loaded
 whole, merged, sorted, and cut. On this machine that is 1,336 events, so the screen ended in
 late August with no way past it — and the channel's own query was capped at 100, so most of
-his messages were never in the merge at all. The chips counted what had loaded, so "Journal
-312" on a journal of 709.
+his messages were never in the merge at all. The chips counted what had loaded, so a
+kind with 709 entries showed 312.
 
 These pin the page: strictly older than its cursor, no gaps and no repeats between pages, the
 whole history reachable by following `has_more`, and totals that count everything rather than
@@ -35,11 +35,9 @@ def _stamp(table: str, db, row_id: int, minutes: int) -> str:
 
 @pytest.fixture
 def history(db):
-    """Forty events, one a minute, cycling through all five tables."""
+    """Forty events, one a minute, cycling through all three tables (tasks left with the board)."""
     makers = [
         ("memories", lambda n: repo.memories.add_memory(db, f"fact {n}")),
-        ("journal", lambda n: repo.journal.add_journal(db, f"entry {n}")),
-        ("tasks", lambda n: repo.tasks.add_task(db, f"goal {n}")),
         ("reminders", lambda n: repo.reminders.add_reminder(db, START.isoformat(), f"nudge {n}")),
         ("messages", lambda n: repo.messages.add_message(db, f"note {n}")),
     ]
@@ -99,10 +97,15 @@ class TestAPage:
         """A cut through a tie would lose its second half: the next page asks for strictly
         older than the last event shown, and the rest of the tie is not older."""
         for n in range(3):
-            _stamp("journal", db, repo.journal.add_journal(db, f"later {n}")["id"], 10 + n)
+            _stamp(
+                "reminders",
+                db,
+                repo.reminders.add_reminder(db, START.isoformat(), f"later {n}")["id"],
+                10 + n,
+            )
         for n in range(4):
             _stamp("memories", db, repo.memories.add_memory(db, f"same moment {n}")["id"], 5)
-        _stamp("tasks", db, repo.tasks.add_task(db, "first")["id"], 0)
+        _stamp("messages", db, repo.messages.add_message(db, "first")["id"], 0)
 
         first = brain.timeline_page(db, limit=5)
         rest = brain.timeline_page(db, before=first["events"][-1]["at"], limit=5)
@@ -123,7 +126,9 @@ class TestTotals:
 
         page = brain.timeline_page(db, limit=3)
 
-        assert page["totals"] == {"memory": 8, "journal": 8, "task": 8, "reminder": 8, "message": 8}
+        # 40 events over three tables, memories first: 14, 13, 13. No `task` key at all — the
+        # board's table is kept, and nothing reads it.
+        assert page["totals"] == {"memory": 14, "reminder": 13, "message": 13}
         assert page["oldest"] == min(stamps)
 
     def test_an_output_alert_is_counted_as_delivered_whatever_it_was_filed_as(self, db):
@@ -154,7 +159,7 @@ class TestTotals:
         assert page == {
             "events": [],
             "has_more": False,
-            "totals": {"memory": 0, "journal": 0, "task": 0, "reminder": 0, "message": 0},
+            "totals": {"memory": 0, "reminder": 0, "message": 0},
             "message_kinds": {},
             "oldest": None,
         }
@@ -188,7 +193,7 @@ class TestTheEndpoint:
 
         assert len(body["events"]) == 10
         assert body["has_more"] is True
-        assert body["totals"]["journal"] == 8
+        assert body["totals"]["memory"] == 14
 
     def test_a_cursor_in_another_offset_means_the_same_moment(self, client, history):
         """Stored times compare as text, so a cursor written with `Z` or +04:00 has to be put in

@@ -12,9 +12,9 @@ asserts it has not run.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from kith.domain import keys
 from kith.infra.db.connection import apply_migrations, connect
 from kith.infra.db.migrations import _migrations
 
@@ -24,6 +24,12 @@ BEFORE = (
     ("Build the shell", "2026-08-01T09:00:00+00:00"),  # same instant as the one above
     ("Ship it", "2026-08-14T22:31:07.123456+00:00"),
 )
+
+
+def _looks_like_a_key(text: str) -> bool:
+    """What `domain/keys` recognised: 19 lower-case hex digits, the shape `migrations._key_for`
+    writes. The module went with the shared board on 2026-12-06; v40 still runs on older installs."""
+    return bool(re.fullmatch(r"[0-9a-f]{19}", str(text or "")))
 
 
 def _legacy_db(path: Path) -> None:
@@ -94,7 +100,7 @@ class TestTheNameThatLeavesTheMachine:
         conn = _migrated(tmp_path)
         try:
             rows = conn.execute("SELECT key FROM tasks").fetchall()
-            assert all(keys.looks_like_a_key(row["key"]) for row in rows), [r["key"] for r in rows]
+            assert all(_looks_like_a_key(row["key"]) for row in rows), [r["key"] for r in rows]
         finally:
             conn.close()
 

@@ -13,27 +13,16 @@ from pathlib import Path
 
 from kith.engine.code.lsp import semantics as service
 from kith.engine.code.lsp.manager import Unavailable, manager
+from kith.tools import actions
 from kith.tools.params import INT, STR
-from kith.tools.registry import tool
 
-#: The tools in this module. `tool_schemas` consults this to leave them out of the prompt
-#: entirely when no language server can serve the folder being worked in — a schema costs
-#: tokens on every round, and advertising a capability that will always answer "not
-#: installed" is exactly the waste the toolset lists exist to prevent.
-#: `rename_symbol` alone now. `diagnostics`, `references` and `definition` were all merged
-#: into tools that work without a server and reach for one when it is there — `check_code` and
-#: `find_symbol` — so hiding them is no longer the question; those two are always offered and
-#: say which engine answered. A rename is different: there is no honest parser-only version of
-#: "change this everywhere it is used and nowhere it merely appears", so the tool that promises
-#: it must disappear when nothing can keep the promise.
-NEEDS_A_LANGUAGE_SERVER = frozenset({"rename_symbol"})
-
-#: The mirror image, and it has to be one or the pair is incoherent. `install_language_support`
-#: is worth its schema exactly when `rename_symbol` is hidden — offering "install a language
-#: server" on a machine that already has one is a line of prompt paid on every round to suggest
-#: something with no effect, and offering it *only* when servers exist would be a tool that can
-#: never fix the thing it is for.
-OFFERED_WITHOUT_A_LANGUAGE_SERVER = frozenset({"install_language_support"})
+#: Tools hidden when no language server can serve the folder, and the mirror set offered only
+#: then. Both empty since 2026-12-06: `rename_symbol` and `install_language_support` became
+#: actions of `symbols`, which is always offered — a rename with no server answers "not
+#: installed" and says how to install one, at the cost of one line in a shared description
+#: rather than a schema that came and went between turns.
+NEEDS_A_LANGUAGE_SERVER: frozenset[str] = frozenset()
+OFFERED_WITHOUT_A_LANGUAGE_SERVER: frozenset[str] = frozenset()
 
 _SYMBOL = {**STR, "description": "The name to ask about, exactly as it is written in the code."}
 _NEAR = {
@@ -96,21 +85,6 @@ def definition_and_references(target: Path, symbol: str, near_line: int = 0) -> 
     return out
 
 
-@tool(
-    "rename_symbol",
-    "Rename something everywhere it is used, and nowhere it merely appears. This is the right "
-    "way to rename anything shared: the language server knows the difference between a use of "
-    "a name and the same letters in a comment, a string, or a different scope — a search and "
-    "replace does not, and gets both wrong. It edits the files itself and tells you which. "
-    "Check `changes` afterwards, as you would for any edit you did not read line by line.",
-    {
-        "path": STR,
-        "symbol": _SYMBOL,
-        "new_name": {**STR, "description": "What to call it instead."},
-        "near_line": _NEAR,
-    },
-    required=("path", "symbol", "new_name"),
-)
 def rename_symbol(path: Path, args: dict):
     from kith.infra import permissions
     from kith.infra import workspace as sandbox
@@ -138,25 +112,6 @@ def available(root: str | Path | None = None) -> bool:
         return False
 
 
-@tool(
-    "install_language_support",
-    "Get the language server for what this project is written in, so the semantic tools "
-    "(`find_symbol`, `rename_symbol`, `check_code`) give their exact answers here. Installs only "
-    "what this project actually needs — never every language — into Kith's own folder, never "
-    "globally. It asks first. Offer this when you find yourself grepping for callers because "
-    "the semantic tools are not available; do not run it speculatively.",
-    {
-        "path": {**STR, "description": "The project folder (default: where you are working)."},
-        "confirm": {
-            **STR,
-            "description": (
-                "Leave empty to see what would be installed and how big it is. Pass the "
-                "language name from that answer to actually install it."
-            ),
-        },
-    },
-    required=(),
-)
 def install_language_support(path: Path, args: dict):
     """Report what is missing, or install one family of it.
 
@@ -223,3 +178,25 @@ def install_language_support(path: Path, args: dict):
     # Discovery caches nothing about absence except a short "this one would not start" note,
     # so the newly installed server is found on the next call without a restart.
     return {"installed": confirm, "where": said}
+
+
+def _rename(path: Path, args: dict):
+    # `symbols` says `name` for the name in every action; the rename handler has always said `symbol`.
+    return rename_symbol(path, {**args, "symbol": args.get("symbol") or args.get("name")})
+
+
+def _find(path: Path, args: dict):
+    from kith.tools.code import find_symbol
+
+    return find_symbol(path, args)
+
+
+_ACTIONS = {
+    "find": (_find, ("name",)),
+    "rename": (_rename, ("path", "name", "new_name")),
+    "install": (install_language_support, ()),
+}
+
+
+def symbols(path: Path, args: dict):
+    return actions.dispatch("symbols", path, args, _ACTIONS, default="find")

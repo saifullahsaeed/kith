@@ -21,7 +21,7 @@ from kith.tools import registry, tool_schemas
 def test_the_schema_does_not_offer_done_at_all(db: Path) -> None:
     """Checked first because it is the cheaper guard — a model that never sees "done" as an
     option cannot ask for it by picking from the enum, only by typing outside it."""
-    [schema] = [s for s in tool_schemas() if s["function"]["name"] == "update_project"]
+    [schema] = [s for s in tool_schemas() if s["function"]["name"] == "project"]
     enum = schema["function"]["parameters"]["properties"]["status"]["enum"]
     assert "done" not in enum
     assert set(enum) == {"active", "paused", "archived"}
@@ -32,7 +32,7 @@ def test_asking_anyway_is_refused_not_silently_dropped(db: Path) -> None:
     the field would read as "saved" while doing nothing — this has to say why not."""
     project = repo.projects.add_project(db, "p")
 
-    out = registry.require("update_project").run(db, {"id": project["id"], "status": "done"})
+    out = registry.require("project").run(db, {"action": "update", "id": project["id"], "status": "done"})
 
     assert "error" in out
     assert "person" in out["error"].lower()
@@ -43,6 +43,6 @@ def test_an_allowed_status_still_goes_through(db: Path) -> None:
     """The refusal must not have taken the rest of the tool down with it."""
     project = repo.projects.add_project(db, "p")
 
-    registry.require("update_project").run(db, {"id": project["id"], "status": "paused"})
+    registry.require("project").run(db, {"action": "update", "id": project["id"], "status": "paused"})
 
     assert repo.projects.get_project(db, project["id"])["status"] == "paused"

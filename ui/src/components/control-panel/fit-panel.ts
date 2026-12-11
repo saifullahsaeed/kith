@@ -1,7 +1,7 @@
 /** Make a page exactly as tall as the panel's scrolling area, so its own columns scroll inside it.
  *
- * Journal and Lifetime are drawn to the window: the rails and the strip stay put and only the
- * reading column or the timeline scrolls. The panel's `<main>` is a plain scroller, though, and
+ * Lifetime is drawn to the window: the header and the strip stay put and only the timeline
+ * scrolls. The panel's `<main>` is a plain scroller, though, and
  * what sits above it varies — a "these numbers are stale" banner appears and takes its height —
  * so `100vh` minus the header is wrong whenever anything else is on screen. This measures
  * `<main>` instead and keeps measuring as it resizes.

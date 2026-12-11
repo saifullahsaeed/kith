@@ -119,7 +119,12 @@ def _emitted_types() -> set[str]:
 #: `writing` is a throttled progress ping for a tool call still being composed — the route's own
 #: description says it is live only and never recorded. Rendering it would print a line that is
 #: immediately superseded by the `tool_call` it precedes.
-IGNORED = {"writing"}
+#: `kept_reasoning` never reaches a client: the route records it for the next turn's replay and
+#: does not stream it (see `chat._turn`). Documented so the contract says what the loop emits.
+#: `tool_output` is a running command's output as it prints, for the window's live row. A terminal
+#: already gets one line per call and the `tool_result` with the output; streaming the bytes too
+#: would interleave a build log with the answer being written on stdout.
+IGNORED = {"writing", "kept_reasoning", "tool_output"}
 
 
 def test_every_documented_event_is_handled_or_deliberately_ignored():

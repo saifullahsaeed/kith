@@ -18,10 +18,9 @@ import {
   SlidersHorizontal,
   Sun,
   Wrench,
-  X,
 } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
+import { ScreenClose } from "@/components/ui/screen-close";
 import { ChatTab } from "@/components/settings/chat-tab";
 import { CliPage } from "@/components/settings/cli-page";
 import { TuningPage } from "@/components/settings/tuning-page";
@@ -362,27 +361,19 @@ export function SettingsPage({
 
       {/* This covers the app header, so it owns the top of the window and reserves
           the window-control space itself. */}
-      <header className="window-drag-region window-controls-gap relative z-10 flex items-center gap-3 border-b border-border/60 bg-background/70 px-4 py-2.5 backdrop-blur-xl">
-        <span className="bg-kith-soft text-kith ring-kith/20 relative flex size-8 shrink-0 items-center justify-center rounded-xl ring-1">
+      <header className="window-drag-region window-controls-gap bg-titlebar relative z-10 flex h-[45px] shrink-0 items-center gap-3 border-b border-border px-4">
+        <span className="bg-muted text-muted-foreground ring-border relative flex size-7 shrink-0 items-center justify-center rounded-md ring-1">
           <Settings2 className="size-4" />
         </span>
         <div className="min-w-0 leading-tight">
           <div className="text-sm font-semibold tracking-tight">Settings</div>
-          <div className="text-muted-foreground hidden text-[11px] sm:block">
+          <div className="text-muted-foreground hidden text-ui-xs sm:block">
             him, what he can use, and what he may do
           </div>
         </div>
         <div className="flex-1" />
         <ThemeSwitch />
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 hover:text-destructive"
-          onClick={onClose}
-          aria-label="Close"
-        >
-          <X className="size-4" />
-        </Button>
+        <ScreenClose onClose={onClose} label="Close settings" />
       </header>
 
       <div className="relative z-10 flex min-h-0 flex-1">
@@ -399,10 +390,12 @@ export function SettingsPage({
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search every setting"
               aria-label="Search settings"
-              className="border-border/60 bg-background focus-visible:border-ring h-8 w-full rounded-[10px] border py-1 pr-3 pl-8 text-[12.5px] outline-none"
+              className="border-border/60 bg-background focus-visible:border-ring h-8 w-full rounded-[10px] border py-1 pr-3 pl-8 text-ui outline-none"
             />
           </div>
-          <div className="min-w-0 flex-1 overflow-y-auto px-3 pb-3">
+          {/* `min-h-0`, or a flex child will not shrink below its content: the list grew past
+              the window and pushed the version footer under its bottom edge instead of scrolling. */}
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-3 pb-3">
           {/* Grouped, and the groups are derived from the panes rather than listed twice.
               A second list would be a second thing to keep in step, and the failure would be a
               pane that quietly stops appearing in the sidebar while still being reachable by
@@ -428,7 +421,7 @@ export function SettingsPage({
             if (!inside.length) return null;
             return (
               <div key={group.key} className="mb-4 last:mb-0">
-                <h2 className="text-muted-foreground/60 px-2.5 pb-1 text-[10px] font-semibold tracking-wider uppercase">
+                <h2 className="text-muted-foreground/60 px-2.5 pb-1 text-ui-2xs font-semibold tracking-wider uppercase">
                   {group.label}
                 </h2>
                 <div className="space-y-0.5">
@@ -439,16 +432,16 @@ export function SettingsPage({
                       onClick={() => onSelectTab(entry.id)}
                       className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
                         tab === entry.id
-                          ? "bg-kith-soft text-foreground"
+                          ? "bg-accent text-foreground"
                           : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
                       }`}
                     >
                       <entry.icon
-                        className={`mt-0.5 size-4 shrink-0 ${tab === entry.id ? "text-kith" : ""}`}
+                        className={`mt-0.5 size-4 shrink-0 ${tab === entry.id ? "text-foreground" : ""}`}
                       />
                       <span className="min-w-0 flex-1">
                         <span className="block text-sm font-medium">{entry.label}</span>
-                        <span className="text-muted-foreground/80 block text-[11px] leading-snug">
+                        <span className="text-muted-foreground/80 block text-ui-xs leading-snug">
                           {entry.hint}
                         </span>
                       </span>
@@ -457,7 +450,7 @@ export function SettingsPage({
                       {changedOn(entry.id) > 0 ? (
                         <span
                           title={`${changedOn(entry.id)} changed from default`}
-                          className="bg-kith-soft text-kith mt-0.5 shrink-0 rounded-full px-1.5 font-mono text-[10px]"
+                          className="bg-kith-soft text-kith mt-0.5 shrink-0 rounded-full px-1.5 font-mono text-ui-2xs"
                         >
                           {changedOn(entry.id)}
                         </span>
@@ -485,7 +478,7 @@ export function SettingsPage({
           {entry && !error ? (
             <div className="shrink-0 px-8 pt-6 pb-3">
               <h1 className="text-[19px] font-semibold tracking-tight">{entry.label}</h1>
-              <p className="text-muted-foreground mt-1 max-w-[62ch] text-[12.5px]">
+              <p className="text-muted-foreground mt-1 max-w-[62ch] text-ui">
                 {entry.blurb}
               </p>
             </div>
@@ -607,7 +600,7 @@ function ThemeSwitch() {
           aria-checked={dark === value}
           onClick={() => choose(value)}
           className={cn(
-            "flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-[12px] transition-colors",
+            "flex h-7 items-center gap-1.5 rounded-[8px] px-2.5 text-ui-sm transition-colors",
             "focus-visible:ring-kith/60 focus-visible:ring-2 focus-visible:outline-none",
             dark === value
               ? "bg-background text-foreground shadow-xs"

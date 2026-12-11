@@ -41,6 +41,7 @@ Two fixes, two layers, one test file because they are one bug:
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from kith import tools
@@ -136,12 +137,13 @@ class TestWhenThereIsNothingToProtect:
 
 
 class TestWhatGoesOnTheWire:
-    def test_a_budget_is_sent_rather_than_a_share_when_there_is_a_cap(self):
-        """The only spelling that bounds thinking independently of the ceiling it shares with
-        the answer. One spelling per request, as before — `effort` and `max_tokens` are the
-        same field and sending both leaves the choice to the provider."""
-        assert _reasoning_options(_config(effort="max")) == {"reasoning": {"max_tokens": MAX_THINKING_TOKENS}}
-        assert _reasoning_options(_config(effort="medium")) == {"reasoning": {"max_tokens": CAP}}
+    def test_a_chosen_level_is_sent_as_effort_even_under_a_cap(self):
+        """It was sent as a budget under a cap, to bound thinking apart from the answer — and on
+        2026-12-04 that made medium, high and max the same request and was ignored outright by
+        minimax. The ceiling still carries the thinking room (`output_ceiling`), so the answer
+        keeps most of its cap. See `test_effort_reaches_the_model.py`."""
+        assert _reasoning_options(_config(effort="max")) == {"reasoning": {"effort": "max"}}
+        assert _reasoning_options(_config(effort="medium")) == {"reasoning": {"effort": "medium"}}
 
     def test_off_is_still_said_as_effort(self):
         """There is no budget that means "do not think", so "none" stays a level."""
@@ -184,7 +186,7 @@ class TestWhatGoesOnTheWire:
         list(openai_compat.stream_once([{"role": "user", "content": "hi"}], config))
 
         assert captured["json"]["max_tokens"] == CAP + MAX_THINKING_TOKENS
-        assert captured["json"]["reasoning"] == {"max_tokens": MAX_THINKING_TOKENS}
+        assert captured["json"]["reasoning"] == {"effort": "max"}
 
 
 class TestTheProviderSaysWhyItStopped:
@@ -265,7 +267,13 @@ def _run(fake, monkeypatch, db: Path, max_rounds: int = 6):
     monkeypatch.setattr(agent_loop.time, "sleep", lambda _s: None)
     return list(
         agent_loop._run_turn(
-            [], default_config(), "host", db, tools.host(db, language_server=False), max_rounds=max_rounds
+            [],
+            # A capped install: this file is about the cap. The default has none since 2026-12-04.
+            replace(default_config(), num_predict=CAP),
+            "host",
+            db,
+            tools.host(db, language_server=False),
+            max_rounds=max_rounds,
         )
     )
 

@@ -64,11 +64,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             </span>
             <div className="min-w-0 flex-1">
               <DialogTitle className="text-[15px] leading-snug">{o?.title ?? ""}</DialogTitle>
-              <DialogDescription className="mt-1.5 text-[13px] leading-relaxed">
+              <DialogDescription className="mt-1.5 text-ui leading-relaxed">
                 {o?.description ?? (destructive ? "This can't be undone." : "")}
               </DialogDescription>
               {o?.subject ? (
-                <p className="mt-3 line-clamp-4 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-[13px] leading-relaxed break-words text-muted-foreground">
+                <p className="mt-3 line-clamp-4 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-ui leading-relaxed break-words text-muted-foreground">
                   {o.subject}
                 </p>
               ) : null}

@@ -8,7 +8,7 @@ calls in whatever pseudo-markup it was trained on::
 
 Nothing executes it — it arrives in the content channel, not as a tool call — so it is
 noise. Worse than noise: it is indistinguishable from an answer, so it reaches the
-transcript and gets stored in his journal and deliverables as if he had written it.
+transcript and gets stored in his deliverables as if he had written it.
 
 The real fix is upstream: send the tool schemas and forbid them with
 ``tool_choice="none"`` rather than withholding the schemas, which is what provokes this.

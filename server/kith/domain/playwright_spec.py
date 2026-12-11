@@ -94,14 +94,23 @@ def write(
             elif label:
                 body.append(f"await page.getByText({_js(label)}).first().hover();")
         elif kind == "drag":
+
             def find(selector: str, label: str) -> str:
-                return f"page.locator({_js(selector)}).first()" if selector else f"page.getByText({_js(label)}).first()"
+                return (
+                    f"page.locator({_js(selector)}).first()"
+                    if selector
+                    else f"page.getByText({_js(label)}).first()"
+                )
 
             source = find(str(step.get("fromSelector") or ""), str(step.get("from") or ""))
             target = find(str(step.get("toSelector") or ""), str(step.get("to") or ""))
             if "," in str(step.get("to") or "") and not step.get("toSelector"):
-                body.append(f"// Dragged {step.get('from')} by an offset ({step.get('to')}) — use page.mouse to repeat it.")
-                notes.append("One drag was by an offset rather than onto an element; write it with page.mouse.")
+                body.append(
+                    f"// Dragged {step.get('from')} by an offset ({step.get('to')}) — use page.mouse to repeat it."
+                )
+                notes.append(
+                    "One drag was by an offset rather than onto an element; write it with page.mouse."
+                )
             else:
                 body.append(f"await {source}.dragTo({target});")
         elif kind == "dialog":

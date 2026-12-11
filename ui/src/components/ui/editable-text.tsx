@@ -103,10 +103,10 @@ export function EditableText({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={keys}
-          className={cn(INPUT, "min-h-44 w-full resize-y font-mono text-[13px] leading-relaxed")}
+          className={cn(INPUT, "min-h-44 w-full resize-y font-mono text-ui leading-relaxed")}
         />
         <div className="mt-1.5 flex items-center justify-end gap-1.5">
-          <span className="me-auto text-[10px] whitespace-nowrap text-muted-foreground/70">
+          <span className="me-auto text-ui-2xs whitespace-nowrap text-muted-foreground/70">
             ⌘↵ saves
           </span>
           <Button variant="ghost" size="xs" onClick={() => setEditing(false)}>

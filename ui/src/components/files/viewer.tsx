@@ -13,7 +13,7 @@ import {
 import { AnimatedDiagram } from "@/components/assistant-ui/animated-diagram";
 import { MermaidDiagram } from "@/components/assistant-ui/mermaid-diagram";
 import type { Candidate } from "@/lib/backend/brain";
-import { copyText } from "@/lib/files";
+import { copyText, formatSize } from "@/lib/files";
 import { hasFlowScript } from "@/lib/flow-script";
 import { cn } from "@/lib/utils";
 import { Code } from "./code-block";
@@ -34,28 +34,9 @@ import {
   VideoBody,
 } from "./media";
 
-/* ── The preview dialog ─────────────────────────────────────────────────── */
+/* ── The viewer ─────────────────────────────────────────────────────────── */
 
-/** Opens a file the way you'd expect to read it — Markdown rendered (with a
- * Rendered/Source switch), code syntax-highlighted, everything else as plain
- * text — in a roomy modal. Shared by the workspace browser and task
- * deliverables; pass `content: null` while it's still being fetched. */
-export function FileViewer({
-  open,
-  onOpenChange,
-  name,
-  title,
-  content,
-  error,
-  candidates,
-  onPick,
-  badge,
-  onDownload,
-  onOpenOnHost,
-  projectId,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+type DocumentProps = {
   /** File name or path — decides how the body is rendered. */
   name: string;
   /** Heading. Defaults to the file's base name. */
@@ -67,7 +48,7 @@ export function FileViewer({
   candidates?: Candidate[];
   /** Open one of them instead. Absent where the caller has no viewer to redirect. */
   onPick?: (path: string) => void;
-  /** Extra chip beside the kind (e.g. "deliverable"). */
+  /** Extra chip beside the kind. */
   badge?: ReactNode;
   onDownload?: () => void;
   /** The project `name` belongs to, if any — a relative path only lands in the right
@@ -77,11 +58,100 @@ export function FileViewer({
   /** Copy the file onto this machine and open it — or reveal it in the file manager.
    *  Absent for anything that isn't one of his sandbox files. */
   onOpenOnHost?: (reveal: boolean) => Promise<unknown>;
+};
+
+/** Opens a file the way you'd expect to read it — Markdown rendered (with a
+ * Rendered/Source switch), code syntax-highlighted, everything else as plain
+ * text — over the whole window. Shared by the Control Panel's file pages and anything else that
+ * opens a file whole; pass `content: null` while it's still being fetched. A file opened from a chat
+ * opens in the chat's column instead — `FileDocument` in its `panel` variant. */
+export function FileViewer({
+  open,
+  onOpenChange,
+  ...props
+}: DocumentProps & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  // Escape closes it. A Dialog gave this for free; a page has to say so, and a full-window
+  // view you cannot dismiss from the keyboard is worse than the dialog it replaced.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // One Escape, one layer. The control panel also closes on Escape, from a listener on
+      // `window` — and `document` bubbles to `window`, so without this the same keypress
+      // shut the viewer *and* the panel behind it, which is how you lose your place in a
+      // file list. The panel's own guard for "a dialog is open" cannot save it: closing
+      // this flushes React synchronously, so the element it looks for is already gone by
+      // the time it looks.
+      event.stopPropagation();
+      onOpenChange(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onOpenChange]);
+
+  if (!open) return null;
+  const heading = props.title || props.name.split("/").pop() || props.name;
+
+  return (
+    <div role="dialog" aria-modal="true" aria-label={heading} className="bg-background fixed inset-0 z-50 flex flex-col">
+      <FileDocument {...props} variant="window" onClose={() => onOpenChange(false)} />
+    </div>
+  );
+}
+
+/** The icon a file's kind wears in a header or a tab. */
+export function KindIcon({ name, className }: { name: string; className?: string }) {
+  const kind = classify(name);
+  const Icon =
+    kind.type === "image"
+      ? FileImage
+      : kind.type === "video"
+        ? FileVideo
+        : kind.type === "audio"
+          ? FileAudio
+          : kind.type === "pdf"
+            ? FileType2
+            : kind.type === "code"
+              ? FileCode2
+              : FileText;
+  return <Icon className={className} aria-hidden />;
+}
+
+/**
+ * A file, read: a toolbar saying what it is and what can be done with it, and the file drawn
+ * the way it reads best.
+ *
+ * Two variants of one component, so a file looks the same wherever it opens. `window` is the
+ * full-window dialog's — the topmost bar in the window, so it takes over the title bar's jobs.
+ * `panel` sits in a chat's column under its strip of open files: one 40px row, the path beside
+ * the name rather than under it, and no close button of its own because its tab has one.
+ */
+export function FileDocument({
+  variant,
+  onClose,
+  name,
+  title,
+  content,
+  error,
+  candidates,
+  onPick,
+  badge,
+  onDownload,
+  onOpenOnHost,
+  projectId,
+}: DocumentProps & {
+  variant: "window" | "panel";
+  /** The window variant's close button. */
+  onClose?: () => void;
 }) {
   const kind = classify(name);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<"rendered" | "source">("rendered");
   useEffect(() => setView("rendered"), [name]);
+  const panel = variant === "panel";
 
   const media =
     kind.type === "image" ||
@@ -103,111 +173,88 @@ export function FileViewer({
 
   const base = name.split("/").pop() || name;
   const heading = title || base;
+  // The folder it is in, home-shortened — `~/Kith/app/src/`, not the account name again.
+  const folder = name.includes("/")
+    ? name.slice(0, name.lastIndexOf("/") + 1).replace(/^\/Users\/[^/]+/, "~").replace(/^\/home\/[^/]+/, "~")
+    : "";
   const stats =
     content && !media
-      ? `${content.split("\n").length.toLocaleString()} lines · ${content.length.toLocaleString()} chars`
+      ? `${content.split("\n").length.toLocaleString()} lines · ${formatSize(new Blob([content]).size)}`
       : "";
 
-  // Escape closes it. A Dialog gave this for free; a page has to say so, and a full-window
-  // view you cannot dismiss from the keyboard is worse than the dialog it replaced.
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // One Escape, one layer. The control panel also closes on Escape, from a listener on
-      // `window` — and `document` bubbles to `window`, so without this the same keypress
-      // shut the viewer *and* the panel behind it, which is how you lose your place in a
-      // file list. The panel's own guard for "a dialog is open" cannot save it: closing
-      // this flushes React synchronously, so the element it looks for is already gone by
-      // the time it looks.
-      event.stopPropagation();
-      onOpenChange(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open, onOpenChange]);
+  const toggle =
+    hasSource && content != null ? (
+      <div role="group" aria-label="View" className={cn("bg-muted/70 inline-flex shrink-0 items-center rounded-md p-0.5 text-ui-sm", panel ? "h-6 text-ui-xs" : "h-7")}>
+        {(["rendered", "source"] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={view === v}
+            onClick={() => setView(v)}
+            className={cn(
+              "h-full rounded-[5px] px-2 capitalize transition-colors",
+              view === v
+                ? "bg-background text-foreground font-medium shadow-xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {v}
+          </button>
+        ))}
+      </div>
+    ) : null;
 
-  if (!open) return null;
+  const actions = (
+    <>
+      {content != null ? <IconAction label="Copy contents" onClick={() => copyText(content)} copyIcon /> : null}
+      {onOpenOnHost ? <HostActions onOpenOnHost={onOpenOnHost} /> : null}
+      {onDownload ? <IconAction label="Download" onClick={onDownload} icon={<Download />} /> : null}
+    </>
+  );
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={heading}
-      className="fixed inset-0 z-50 flex flex-col bg-background"
-    >
-      {/* header — identity on the left, controls on the right. It is the topmost bar in the
-          window while this is open, so it takes over the title bar's jobs: draggable, and
-          holding a gap where the traffic lights are drawn. */}
-      <div className="window-drag-region window-controls-gap flex shrink-0 items-start gap-3 border-b border-border/60 bg-muted/25 px-4 py-3">
-        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-background/70 text-sky-500 ring-1 ring-border/60">
-          {kind.type === "image" ? (
-            <FileImage className="size-4" />
-          ) : kind.type === "video" ? (
-            <FileVideo className="size-4" />
-          ) : kind.type === "audio" ? (
-            <FileAudio className="size-4" />
-          ) : kind.type === "pdf" ? (
-            <FileType2 className="size-4" />
-          ) : kind.type === "code" ? (
-            <FileCode2 className="size-4" />
-          ) : (
-            <FileText className="size-4" />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2 className="truncate text-[15px] leading-tight font-semibold">{heading}</h2>
-          <div className="text-muted-foreground mt-1 flex min-w-0 items-center gap-1.5 text-[11px]">
-            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-medium tracking-wide text-muted-foreground">
+    <div className="flex h-full min-h-0 flex-col">
+      {panel ? (
+        /* A breadcrumb rather than a second title: the tab above already names the file, so this
+           row says where it is — the folder muted, the name in ink — and holds what can be done
+           with it. Cut at its start when it does not fit, where a path is least useful. */
+        <div className="border-border flex h-8 shrink-0 items-center gap-2 border-b ps-3.5 pe-1.5">
+          <span className="min-w-0 flex-1 truncate text-left font-mono text-ui-xs" dir="rtl" title={name}>
+            <bdi>
+              <span className="text-muted-foreground/80">{folder}</span>
+              <span className="text-foreground">{base}</span>
+            </bdi>
+          </span>
+          {toggle}
+          <div className="flex shrink-0 items-center">{actions}</div>
+        </div>
+      ) : (
+        /* The topmost bar in the window while this is open, so it takes over the title bar's
+           jobs: draggable, and holding a gap where the traffic lights are drawn. */
+        <div className="window-drag-region window-controls-gap border-border bg-titlebar flex h-[45px] shrink-0 items-center gap-3 border-b pe-3">
+          <KindIcon name={name} className="text-muted-foreground size-4 shrink-0" />
+          <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+            <h2 className="shrink-0 truncate text-ui font-semibold">{heading}</h2>
+            <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-px text-ui-xs font-medium">
               {kind.label}
             </span>
             {badge}
             {heading !== base || name.includes("/") ? (
-              <span className="min-w-0 truncate font-mono">{name}</span>
+              <span className="text-muted-foreground min-w-0 truncate font-mono text-ui-xs">{name}</span>
             ) : null}
-            {stats ? <span className="shrink-0 tabular-nums">· {stats}</span> : null}
+            {stats ? <span className="text-muted-foreground/80 shrink-0 text-ui-xs tabular-nums">{stats}</span> : null}
+          </div>
+          {toggle}
+          <div className="flex shrink-0 items-center gap-0.5">
+            {actions}
+            {onClose ? <IconAction label="Close" onClick={onClose} icon={<X />} /> : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {hasSource && content != null ? (
-            <div className="inline-flex rounded-lg border border-border/60 bg-background/70 p-0.5 text-xs">
-              {(["rendered", "source"] as const).map((v) => (
-                <button
-                  key={v}
-                  onClick={() => setView(v)}
-                  className={cn(
-                    "rounded-md px-2.5 py-1 capitalize transition-colors",
-                    view === v
-                      ? "bg-accent font-medium text-foreground"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {v}
-                </button>
-              ))}
-            </div>
-          ) : null}
-          {content != null ? (
-            <IconAction label="Copy" onClick={() => copyText(content)} copyIcon />
-          ) : null}
-          {onOpenOnHost ? <HostActions onOpenOnHost={onOpenOnHost} /> : null}
-          {onDownload ? (
-            <IconAction
-              label="Download"
-              onClick={onDownload}
-              icon={<Download className="size-4" />}
-            />
-          ) : null}
-          <IconAction
-            label="Close"
-            onClick={() => onOpenChange(false)}
-            icon={<X className="size-4" />}
-          />
-        </div>
-      </div>
+      )}
 
-      {/* body */}
-      <div ref={bodyRef} className="min-h-0 flex-1 overflow-auto bg-background">
+      {/* body — a container, so what it draws answers to its own width rather than the window's:
+          the outline beside a document belongs beside it in a full window and not in a column. */}
+      <div ref={bodyRef} className="bg-background @container min-h-0 flex-1 overflow-auto">
         {media && view === "rendered" ? (
           // Shown as itself, from its own bytes — so `content` and `error` are not
           // consulted at all. The three callers skip the text fetch for these
@@ -246,13 +293,20 @@ export function FileViewer({
           // not — so it is a state with a panel, not a red line quoting a path nobody clicked.
           <NotHere name={base} hint={missingHint(error)} />
         ) : error ? (
-          <p className="p-5 text-sm text-destructive">{error}</p>
+          <p className="text-destructive p-5 text-sm">{error}</p>
         ) : content == null ? (
           <Loading label="Reading it…" />
         ) : (
-          <FileBody kind={kind} content={content} view={view} scroller={bodyRef} projectId={projectId} />
+          <FileBody kind={kind} content={content} view={view} scroller={bodyRef} projectId={projectId} compact={panel} />
         )}
       </div>
+      {panel && stats ? (
+        <div className="border-border text-muted-foreground/80 flex h-6 shrink-0 items-center gap-2 border-t px-3.5 text-ui-xs tabular-nums">
+          <span>{kind.label}</span>
+          <span aria-hidden>·</span>
+          <span>{stats}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -263,13 +317,17 @@ function FileBody({
   view,
   scroller,
   projectId = null,
+  compact = false,
 }: {
   kind: Kind;
   content: string;
   view: "rendered" | "source";
   scroller: RefObject<HTMLDivElement | null>;
   projectId?: number | null;
+  /** Drawn in a column rather than a window: less margin around the document. */
+  compact?: boolean;
 }) {
+  const pad = compact ? "px-5 py-4" : "px-6 py-6";
   if (!content.trim()) return <p className="p-5 text-sm text-muted-foreground">(empty file)</p>;
   // An SVG viewed as source. Highlighted as XML, which is what it is — the fallback `<pre>`
   // would show a wall of undifferentiated angle brackets.
@@ -277,12 +335,12 @@ function FileBody({
   if (kind.type === "markdown" && view === "rendered") {
     const headings = outlineOf(content);
     return (
-      <div className="mx-auto flex max-w-[68rem] items-start gap-8 px-6 py-6">
+      <div className={cn("mx-auto flex max-w-[68rem] items-start gap-8", pad)}>
         {/* The prose keeps its measure and the width goes to navigation instead. A wide
             window was leaving a stark empty margin beside a 48rem column — the answer to
             "use the space" on a document is not longer lines, which are harder to read,
-            it is a way to move around the document. Hidden below xl, where there is no
-            spare width to spend, and below three headings, where a list of two is not an
+            it is a way to move around the document. Hidden below 64rem of *its own* width —
+            a container query, so it shows in a full window and not in a chat's column — and below three headings, where a list of two is not an
             outline. */}
         {headings.length >= 3 ? <Outline headings={headings} scroller={scroller} /> : null}
         <div className="min-w-0 max-w-[48rem] flex-1">
@@ -298,7 +356,7 @@ function FileBody({
   // page's scripts no longer run in the app. The source is one toggle away.
   if (kind.type === "page" && view === "rendered") {
     return (
-      <div className="mx-auto max-w-[68rem] px-6 py-6">
+      <div className={cn("mx-auto max-w-[68rem]", pad)}>
         <div className="overflow-auto rounded-xl ring-1 ring-border/60">
           <DesignView html={content} projectId={projectId} />
         </div>
@@ -313,7 +371,7 @@ function FileBody({
     // file are the same drawing, and one of them animating would be the surprise.
     const source = <Code code={content} language="markdown" numbered />;
     return (
-      <div className="mx-auto max-w-[68rem] px-6 py-6">
+      <div className={cn("mx-auto max-w-[68rem]", pad)}>
         {hasFlowScript(content) ? (
           <AnimatedDiagram
             code={content}
@@ -328,7 +386,7 @@ function FileBody({
   if (kind.type === "diagram") return <Code code={content} language="markdown" numbered />;
   if (kind.type === "code") return <Code code={content} language={kind.lang} numbered />;
   return (
-    <pre className="mx-auto max-w-[80rem] overflow-x-auto whitespace-pre-wrap break-words p-5 font-mono text-[13px] leading-relaxed">
+    <pre className="mx-auto max-w-[80rem] overflow-x-auto whitespace-pre-wrap break-words p-5 font-mono text-ui leading-relaxed">
       {content}
     </pre>
   );
@@ -421,15 +479,16 @@ function Outline({
     // jump-to-heading that silently does not jump is a broken feature; one that does not
     // animate is a working feature that is slightly less pretty.
     //
-    // offsetTop is measured from the positioned dialog root, so the body's own offset — the
-    // header's height — comes back off. The extra few pixels stop the heading sitting flush
-    // against the top edge.
-    box.scrollTop = mark.offsetTop - box.offsetTop - 12;
+    // Measured against the scroller itself rather than through `offsetTop`, whose answer
+    // depends on which ancestor happens to be positioned — the dialog root in a window, but
+    // something else entirely in a chat's column. The extra few pixels stop the heading
+    // sitting flush against the top edge.
+    box.scrollTop += mark.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
   };
 
   return (
-    <nav aria-label="Outline" className="sticky top-0 hidden w-52 shrink-0 self-start xl:block">
-      <p className="text-muted-foreground/50 mb-2 text-[10px] font-medium tracking-wide uppercase">
+    <nav aria-label="Outline" className="sticky top-0 hidden w-52 shrink-0 self-start @5xl:block">
+      <p className="text-muted-foreground/50 mb-2 text-ui-2xs font-medium tracking-wide uppercase">
         In this file
       </p>
       <ul className="border-border/50 space-y-0.5 border-s">
@@ -439,7 +498,7 @@ function Outline({
               type="button"
               onClick={() => go(index)}
               className={cn(
-                "-ms-px block w-full border-s-2 py-0.5 pe-1 text-left text-[11.5px] leading-snug transition-colors",
+                "-ms-px block w-full border-s-2 py-0.5 pe-1 text-left text-ui-sm leading-snug transition-colors",
                 index === active
                   ? "border-kith text-foreground"
                   : "text-muted-foreground/70 hover:text-foreground border-transparent",

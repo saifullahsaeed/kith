@@ -27,16 +27,13 @@ from kith.services.turn import prompt as turn_prompt
 
 @pytest.fixture
 def seeded(db, monkeypatch):
-    """A machine with two projects, work on both, and memories from both."""
+    """A machine with two projects, a description of each, and memories from both."""
     monkeypatch.setattr(turn_prompt, "AGENT_DB_PATH", db)
 
     sim = repo.projects.add_project(db, "Ballistic Sim", "Missile defence simulator", "/tmp/sim")
     shop = repo.projects.add_project(db, "Storefront", "The customer-facing shop", "/tmp/shop")
     for project in (sim, shop):
         repo.projects.update_project(db, int(project["id"]), status="active")
-
-    repo.tasks.add_task(db, "Decompose the boost phase burn", status="working", project_id=int(sim["id"]))
-    repo.tasks.add_task(db, "Fix the checkout button colour", status="working", project_id=int(shop["id"]))
 
     repo.memories.add_memory(
         db, "The missile lands 38 km east of target and that is correct physics.", level="recall"
@@ -53,11 +50,12 @@ def _state(conversation_id: str = "", about: str = "") -> str:
 class TestAnUnboundChatIsNotHandedTheWholeMachine:
     def test_the_other_projects_are_named_and_not_described(self, seeded):
         """Named, so he can recognise that something belongs elsewhere. No further, because a
-        task list is an invitation to go and work on it."""
+        description is an invitation to go and work on it. (Their board tasks were held out here
+        too, until the board went on 2026-12-06.)"""
         state = _state(about="what is the capital of France")
-        assert "Ballistic Sim" in state
-        assert "Decompose the boost phase burn" not in state
-        assert "Fix the checkout button colour" not in state
+        assert "Ballistic Sim" in state and "Storefront" in state
+        assert "Missile defence simulator" not in state
+        assert "customer-facing shop" not in state
 
     def test_a_recall_memory_about_another_subject_stays_in_recall(self, seeded):
         state = _state(about="what is the capital of France")
@@ -88,10 +86,6 @@ class TestTheWholeBlockHasACeiling:
         for n in range(40):
             made = repo.projects.add_project(db, f"Project {n}", "x" * 500, f"/tmp/p{n}")
             repo.projects.update_project(db, int(made["id"]), status="active")
-            for t in range(5):
-                repo.tasks.add_task(
-                    db, f"Task {t} of project {n}", status="working", project_id=int(made["id"])
-                )
         for n in range(60):
             repo.memories.add_memory(db, f"Memory number {n} about project {n}.", level="core")
 

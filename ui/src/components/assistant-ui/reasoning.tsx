@@ -312,7 +312,7 @@ function ReasoningText({
       ref={scrollRef}
       data-slot="reasoning-text"
       className={cn(
-        "aui-reasoning-text border-border bg-background/40 relative z-0 mt-1.5 max-h-64 overflow-y-auto rounded-lg border px-3 py-2 text-[12.5px] leading-relaxed text-pretty",
+        "aui-reasoning-text border-border bg-background/40 relative z-0 mt-1.5 max-h-64 overflow-y-auto rounded-lg border px-3 py-2 text-ui leading-relaxed text-pretty",
         "transform-gpu transition-[transform,opacity] ease-[cubic-bezier(0.32,0.72,0,1)]",
         "motion-reduce:animate-none",
         "group-data-open/collapsible-content:animate-in",

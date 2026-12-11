@@ -21,7 +21,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Link2,
   MessageSquare,
   RotateCcw,
   X,
@@ -71,14 +70,6 @@ const ms = (iso: string) => {
 
 const NUMBER_WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 
-/** The first task a note names, when it is a real one: "#213" in "report on task #213". */
-function namedTask(note: string, tasks: BrainSnapshot["tasks"]) {
-  for (const match of note.matchAll(/#(\d+)\b/g)) {
-    const task = tasks.find((candidate) => candidate.id === Number(match[1]));
-    if (task) return task;
-  }
-  return undefined;
-}
 
 export function Reminders({
   snap,
@@ -124,7 +115,6 @@ export function Reminders({
   const [againFrom, setAgainFrom] = useState<string | null>(null);
   const target = resolveQuickTime(choice, now, picked);
   const passed = target !== null && target.getTime() <= now.getTime();
-  const linked = namedTask(note, snap.tasks);
 
   const setReminder = async () => {
     const text = note.trim();
@@ -274,27 +264,10 @@ export function Reminders({
                 ref={noteBox}
                 value={note}
                 onChange={(event) => setNote(event.target.value)}
-                placeholder="What should he come back to — e.g. check the build and report on task #213"
+                placeholder="What should he come back to — e.g. check the build and report back"
                 autoComplete="off"
                 className="text-foreground placeholder:text-muted-foreground/80 h-full min-w-0 flex-1 bg-transparent text-sm outline-none"
               />
-              {linked ? (
-                <span
-                  title={`The note names task #${linked.id}: ${linked.goal}`}
-                  className="bg-muted/60 border-border text-foreground/80 flex h-[26px] shrink-0 items-center gap-1.5 rounded-full border px-[9px] text-[11.5px] whitespace-nowrap"
-                >
-                  <Link2 aria-hidden className="text-muted-foreground/80 size-3" />
-                  {linked.project_id ? (
-                    <>
-                      <span className="max-w-40 truncate">
-                        {snap.projects.find((project) => project.id === linked.project_id)?.name ?? "Task"}
-                      </span>
-                      <span className="text-muted-foreground/50">·</span>
-                    </>
-                  ) : null}
-                  <span className="text-muted-foreground font-mono text-[11px]">#{linked.id}</span>
-                </span>
-              ) : null}
             </div>
 
             <div className="mt-0.5 flex items-center gap-1.5">
@@ -321,7 +294,7 @@ export function Reminders({
                 })}
               </div>
               <span className="flex-1" />
-              <span role="status" className="text-muted-foreground flex items-center gap-[7px] text-[12.5px] whitespace-nowrap">
+              <span role="status" className="text-muted-foreground flex items-center gap-[7px] text-ui whitespace-nowrap">
                 <Clock aria-hidden className="text-muted-foreground/80 size-[13px]" />
                 {target === null ? (
                   <span>Pick a day and a time</span>
@@ -344,7 +317,7 @@ export function Reminders({
             </div>
 
             {choice === "pick" ? (
-              <div className="text-muted-foreground flex items-center gap-2 text-[12.5px]">
+              <div className="text-muted-foreground flex items-center gap-2 text-ui">
                 <span>On</span>
                 <DatePicker
                   value={picked.date}
@@ -426,7 +399,6 @@ export function Reminders({
                     now={now}
                     selected={selected === reminder.id}
                     chat={chatOf(reminder.conversation_id)?.title}
-                    task={namedTask(reminder.note, snap.tasks)}
                     busy={actions.busy === `row-${reminder.id}`}
                     error={actions.errors[`row-${reminder.id}`]}
                     onSnooze={(to) => void snooze(reminder, to)}
@@ -465,7 +437,7 @@ export function Reminders({
                       aria-expanded={isOpen}
                       onClick={() => setOpenDay(isOpen ? null : day.key)}
                       className={cn(
-                        "flex h-[42px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-[13px] transition-colors",
+                        "flex h-[42px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-ui transition-colors",
                         !isOpen && "hover:bg-muted/60",
                       )}
                     >
@@ -476,9 +448,9 @@ export function Reminders({
                       )}
                       <span className="w-12 shrink-0 font-semibold tabular-nums">{day.date}</span>
                       <span className="text-muted-foreground/80 w-[30px] shrink-0 text-xs">{day.dow}</span>
-                      <span className="text-foreground/80 w-[164px] shrink-0 text-[12.5px] whitespace-nowrap">{day.summary}</span>
-                      <span className="text-muted-foreground/80 min-w-0 flex-1 truncate text-[12.5px]">{day.preview}</span>
-                      <span className="text-muted-foreground/80 shrink-0 font-mono text-[11px] whitespace-nowrap">{day.span}</span>
+                      <span className="text-foreground/80 w-[164px] shrink-0 text-ui whitespace-nowrap">{day.summary}</span>
+                      <span className="text-muted-foreground/80 min-w-0 flex-1 truncate text-ui">{day.preview}</span>
+                      <span className="text-muted-foreground/80 shrink-0 font-mono text-ui-xs whitespace-nowrap">{day.span}</span>
                     </button>
                   );
                   if (!isOpen) return <div key={day.key}>{head}</div>;
@@ -510,7 +482,7 @@ export function Reminders({
           {repeats ? (
             <section aria-labelledby="repeat-h" className="bg-card border-border flex flex-col overflow-hidden rounded-[14px] border">
               <div className="border-border/80 flex h-11 shrink-0 items-center gap-2 border-b px-4">
-                <h2 id="repeat-h" className="m-0 text-[13px] font-semibold">
+                <h2 id="repeat-h" className="m-0 text-ui font-semibold">
                   They keep repeating
                 </h2>
               </div>
@@ -518,16 +490,16 @@ export function Reminders({
                 <div className="flex flex-col gap-1">
                   <span className="flex items-baseline gap-1.5">
                     <span className="text-[26px] leading-[1.2] font-[650] tracking-[-0.01em] tabular-nums">{repeats.repeated}</span>
-                    <span className="text-muted-foreground/80 text-[13px]">of {repeats.total}</span>
+                    <span className="text-muted-foreground/80 text-ui">of {repeats.total}</span>
                   </span>
-                  <p className="text-foreground/80 m-0 text-[12.5px] leading-normal">{repeats.sentence}</p>
+                  <p className="text-foreground/80 m-0 text-ui leading-normal">{repeats.sentence}</p>
                 </div>
                 <div className="flex flex-col gap-2.5">
                   {repeats.kinds.map((kind) => (
                     <div key={kind.key} className="flex flex-col gap-[5px]">
                       <span className="text-foreground/80 flex justify-between gap-3 text-xs">
                         <span className="truncate">{kind.label}</span>
-                        <span className="text-muted-foreground/80 font-mono text-[11.5px] tabular-nums">{kind.n}</span>
+                        <span className="text-muted-foreground/80 font-mono text-ui-sm tabular-nums">{kind.n}</span>
                       </span>
                       <span className="bg-muted flex h-[3px] overflow-hidden rounded-full">
                         <span
@@ -557,7 +529,7 @@ export function Reminders({
 
           <section aria-labelledby="fires-h" className="bg-card border-border flex flex-col overflow-hidden rounded-[14px] border">
             <div className="border-border/80 flex h-11 shrink-0 items-center gap-2 border-b px-4">
-              <h2 id="fires-h" className="m-0 text-[13px] font-semibold">
+              <h2 id="fires-h" className="m-0 text-ui font-semibold">
                 When one fires
               </h2>
             </div>
@@ -575,7 +547,7 @@ export function Reminders({
                 Past.
               </Explain>
             </ul>
-            <div className="border-border/80 text-muted-foreground/80 flex flex-wrap gap-3.5 border-t px-4 py-2.5 text-[11.5px]">
+            <div className="border-border/80 text-muted-foreground/80 flex flex-wrap gap-3.5 border-t px-4 py-2.5 text-ui-sm">
               <span className="flex items-center gap-1.5">
                 <Kbd>↑↓</Kbd>move
               </span>
@@ -600,7 +572,7 @@ function Explain({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <li className="flex items-start gap-3">
       <KindTile>{icon}</KindTile>
-      <span className="text-foreground/80 pt-1 text-[12.5px] leading-normal">{children}</span>
+      <span className="text-foreground/80 pt-1 text-ui leading-normal">{children}</span>
     </li>
   );
 }
@@ -612,7 +584,6 @@ function UpcomingRow({
   now,
   selected,
   chat,
-  task,
   busy,
   error,
   onSnooze,
@@ -624,7 +595,6 @@ function UpcomingRow({
   now: Date;
   selected: boolean;
   chat?: string;
-  task?: BrainSnapshot["tasks"][number];
   busy: boolean;
   error?: string;
   onSnooze: (to: Date) => void;
@@ -637,7 +607,7 @@ function UpcomingRow({
   /* Where it lands. One set from here is bound to no chat; when it fires, the scheduler starts a
      chat for it (named after the note) and he picks it up there. */
   const where = reminder.conversation_id
-    ? `he’ll pick it up in ${chat ? `the “${chat}” chat` : "the chat it was set from"}${task ? `, on #${task.id} ${task.goal}` : ""}`
+    ? `he’ll pick it up in ${chat ? `the “${chat}” chat` : "the chat it was set from"}`
     : "he’ll start a chat for it when it fires";
   const tomorrowNine = (() => {
     const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0);
@@ -676,7 +646,7 @@ function UpcomingRow({
           <span className={cn("text-[15px] leading-[1.25] font-semibold whitespace-nowrap tabular-nums", late && "text-kith")}>
             {countdown(fireAt, now)}
           </span>
-          <span className="text-muted-foreground/80 font-mono text-[11px]">{clock(fireAt)}</span>
+          <span className="text-muted-foreground/80 font-mono text-ui-xs">{clock(fireAt)}</span>
         </div>
         <span aria-hidden className="bg-border h-7 w-px shrink-0" />
         <div className="flex shrink-0 gap-0.5">
@@ -685,7 +655,7 @@ function UpcomingRow({
               <button
                 type="button"
                 disabled={busy}
-                className="text-foreground/80 hover:bg-muted/50 hover:text-foreground flex h-[30px] items-center gap-[5px] rounded-lg pr-2 pl-2.5 text-[13px] transition-colors"
+                className="text-foreground/80 hover:bg-muted/50 hover:text-foreground flex h-[30px] items-center gap-[5px] rounded-lg pr-2 pl-2.5 text-ui transition-colors"
               >
                 Snooze
                 <ChevronDown aria-hidden className="text-muted-foreground/80 size-3" />
@@ -703,7 +673,7 @@ function UpcomingRow({
             type="button"
             onClick={onEdit}
             disabled={busy}
-            className="text-foreground/80 hover:bg-muted/50 hover:text-foreground h-[30px] rounded-lg px-2.5 text-[13px] transition-colors"
+            className="text-foreground/80 hover:bg-muted/50 hover:text-foreground h-[30px] rounded-lg px-2.5 text-ui transition-colors"
           >
             Edit
           </button>
@@ -711,7 +681,7 @@ function UpcomingRow({
             type="button"
             onClick={onCancel}
             disabled={busy}
-            className="text-destructive hover:bg-destructive/10 h-[30px] rounded-lg px-2.5 text-[13px] transition-colors"
+            className="text-destructive hover:bg-destructive/10 h-[30px] rounded-lg px-2.5 text-ui transition-colors"
           >
             Cancel
           </button>
@@ -822,10 +792,10 @@ function PastRow({
   return (
     <ItemMenu title="Reminder" copy={reminder.note} onDelete={onDelete}>
       <div className="hover:bg-muted/60 flex min-h-[52px] items-center gap-3 rounded-[9px] py-1.5 pr-1.5 pl-1 transition-colors">
-        <span className="text-foreground/80 w-[62px] shrink-0 text-right font-mono text-[11.5px] whitespace-nowrap">
+        <span className="text-foreground/80 w-[62px] shrink-0 text-right font-mono text-ui-sm whitespace-nowrap">
           {clock(fireAt)}
         </span>
-        <span className="text-muted-foreground flex w-[62px] shrink-0 items-center gap-[5px] text-[11.5px]">
+        <span className="text-muted-foreground flex w-[62px] shrink-0 items-center gap-[5px] text-ui-sm">
           {fired ? (
             <Check aria-hidden strokeWidth={2.4} className="text-roam size-3 opacity-80" />
           ) : (
@@ -834,8 +804,8 @@ function PastRow({
           {fired ? "Fired" : statusWord(reminder.status).replace(/^./, (c) => c.toUpperCase())}
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="text-foreground truncate text-[13px]">{reminder.note}</span>
-          <span className={cn("text-[11.5px] whitespace-nowrap", error ? "text-destructive" : "text-muted-foreground/80")}>
+          <span className="text-foreground truncate text-ui">{reminder.note}</span>
+          <span className={cn("text-ui-sm whitespace-nowrap", error ? "text-destructive" : "text-muted-foreground/80")}>
             {error ?? setAhead(new Date(reminder.created_at), fireAt)}
           </span>
         </span>
@@ -844,7 +814,7 @@ function PastRow({
             <button
               type="button"
               disabled={busy}
-              className="text-foreground/80 hover:bg-muted/50 hover:text-foreground flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2.5 text-[12.5px] whitespace-nowrap transition-colors"
+              className="text-foreground/80 hover:bg-muted/50 hover:text-foreground flex h-7 shrink-0 items-center gap-1.5 rounded-[7px] px-2.5 text-ui whitespace-nowrap transition-colors"
             >
               <RotateCcw aria-hidden className="text-muted-foreground/80 size-[13px]" />
               Remind again

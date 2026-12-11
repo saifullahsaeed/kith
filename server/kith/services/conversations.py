@@ -367,12 +367,15 @@ def full_messages(conversation_id: str) -> list[dict]:
     #: The user-side message just placed, while nothing else has been read since — so the next
     #: one, if it follows at once, can join it. See where it is used.
     joinable: dict[str, Any] | None = None
+    #: The reasoning behind the turn's closing answer, recorded just before it, waiting for it.
+    closing: dict[str, Any] | None = None
     for entry in read(conversation_id):
         kind = entry.get("type")
         follows, joinable = joinable, None
         if kind == "message" and entry.get("role") in ("user", "assistant", "system"):
             if entry["role"] in ("user", "system"):
                 pending = {}  # a turn boundary — nothing from before it can still be open
+                closing = None
                 turn += 1
                 said, preamble, rounds_seen = [], "", False
             if entry["role"] == "assistant":
@@ -392,7 +395,11 @@ def full_messages(conversation_id: str) -> list[dict]:
                 text = ((preamble + "".join(said)).strip() or recorded) if rounds_seen else recorded
                 said, preamble = [], ""
                 if text:
-                    out.append({"role": "assistant", "content": text})
+                    answer: dict[str, Any] = {"role": "assistant", "content": text}
+                    if closing:
+                        answer.update(closing)
+                    out.append(answer)
+                closing = None
                 continue
             # A wake is `system` in the transcript and `user` on the wire, and the difference is
             # the difference between a record and a prompt.
@@ -438,6 +445,14 @@ def full_messages(conversation_id: str) -> list[dict]:
                 if message.get("role") == "user":
                     message.setdefault("_present", []).append(str(entry.get("text") or ""))
                     break
+        elif kind == "kept_reasoning":
+            # The thinking behind the answer that closes this turn — sent back with it, to the
+            # model that thought it (`openai_compat._to_openai`).
+            if isinstance(entry.get("reasoning"), list) and entry["reasoning"]:
+                closing = {
+                    "reasoning": entry["reasoning"],
+                    "reasoning_model": str(entry.get("reasoning_model") or ""),
+                }
         elif kind == "said":
             said.append(str(entry.get("text") or ""))
             rounds_seen = True
@@ -453,16 +468,21 @@ def full_messages(conversation_id: str) -> list[dict]:
             call = pending.pop(str(entry.get("id") or ""), None)
             if call is None:
                 continue  # no matching call this turn — nothing safe to pair it to
+            replayed_call: dict[str, Any] = {
+                "function": {
+                    "name": call.get("name") or "",
+                    "arguments": call.get("arguments") or {},
+                }
+            }
+            if isinstance(call.get("thought_signature"), dict):
+                replayed_call["thought_signature"] = call["thought_signature"]
+            # The round's reasoning, recorded on its first call — sent back as it was sent then.
+            if isinstance(call.get("reasoning"), list) and call["reasoning"]:
+                replayed_call["reasoning"] = call["reasoning"]
+                replayed_call["reasoning_model"] = str(call.get("reasoning_model") or "")
             calling: dict[str, Any] = {
                 "role": "assistant",
-                "tool_calls": [
-                    {
-                        "function": {
-                            "name": call.get("name") or "",
-                            "arguments": call.get("arguments") or {},
-                        }
-                    }
-                ],
+                "tool_calls": [replayed_call],
             }
             if preamble:
                 calling["content"] = preamble
