@@ -13,6 +13,7 @@ import pytest
 
 from kith import settings
 from kith.infra import renderer
+from kith.services import agents
 from kith.tools import browser as browser_tool
 from kith.tools import code, computer
 from kith.tools.registry import require
@@ -85,6 +86,46 @@ class TestWithOne:
         )
         out = code.start_process(tmp_path, {"command": CHROME, "name": "chrome"})
         assert out["started"] and "Browser tab is open" in out["note"]
+
+
+class TestInAnAgent:
+    """Nobody is watching an agent, and one told to use "fresh isolated Playwright contexts" spent
+    its first steps searching the disk for an install."""
+
+    @pytest.fixture(autouse=True)
+    def agent(self, window, monkeypatch, tmp_path):
+        monkeypatch.setattr(browser_tool, "_KITH_PLAYWRIGHT", tmp_path)
+        row = {"parent_id": "the-chat", "agent_access": ""}
+        monkeypatch.setattr(browser_tool.session_context, "current", lambda: "an-agent")
+        monkeypatch.setattr(agents, "row", lambda conversation_id: row if conversation_id else None)
+        return row
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            CHROME,
+            "ls node_modules | grep -i playwright; cat package.json",
+            "find ~ -maxdepth 5 -type d -name playwright",
+            "npx playwright install chromium",
+            "ls ~/Library/Caches/ms-playwright",
+        ],
+    )
+    def test_it_is_told_where_the_playwright_is(self, command):
+        said = browser_tool.instead_of(command)
+        assert "act `playwright`" in said and "newContext" in said
+        assert "cannot see" not in said
+
+    def test_nothing_is_promised_where_kith_has_none_of_its_own(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(browser_tool, "_KITH_PLAYWRIGHT", tmp_path / "missing")
+        assert browser_tool.instead_of("npx playwright install chromium") == ""
+
+    def test_one_that_may_only_read_is_not_sent_to_a_tool_it_is_refused(self, agent):
+        agent["agent_access"] = agents.READ
+        assert browser_tool.instead_of("npx playwright install chromium") == ""
+
+    @pytest.mark.parametrize("command", ["npx playwright test", "ls", "git log --oneline"])
+    def test_other_commands_are_left_alone(self, command):
+        assert browser_tool.instead_of(command) == ""
 
 
 def test_the_tool_and_the_skill_say_each_agent_has_its_own_tabs():

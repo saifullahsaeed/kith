@@ -219,12 +219,42 @@ _OWN_BROWSER = re.compile(
 )
 
 
+#: Looking for a Playwright to run, or fetching one.
+_LOOKING_FOR_PLAYWRIGHT = re.compile(
+    r"\b(?:find|ls|which|npm (?:ls|i|install))\b[^\n]*playwright|playwright install|ms-playwright",
+    re.IGNORECASE,
+)
+
+#: What an agent is told instead. The other remark is about what the person can see, and nobody is
+#: watching an agent; its instructions usually ask for pages that share nothing with the person's
+#: tabs, which is right, and it then goes looking for a Playwright install. Of 15 agents that ran
+#: their own in December, 14 had searched for one first. Replayed at that moment in six of them,
+#: this took a next step that went on with a Playwright of its own from 26 of 30 to 15 of 30 —
+#: less searching; none of the 30 went straight to `browser`. Rewording the tool's
+#: description, for whoever writes those instructions, changed nothing.
+_PLAYWRIGHT_IS_HERE = (
+    "[Playwright is ready to use here, with nothing to find or install: `browser` with act "
+    "`playwright` runs your code with `page`, `context` and `browser` already made, in a headless "
+    "Chromium of its own. `await browser.newContext()` in it is a clean session that shares "
+    "nothing with your person's tabs.]"
+)
+
+
 def instead_of(command: str) -> str:
     """What to say beside a command that started its own browser while the Browser tab was there,
     or "". A remark on what happened, after it ran: a browser of one's own is sometimes right."""
     from kith.infra import renderer
+    from kith.services import agents
 
-    if not _OWN_BROWSER.search(command) or not renderer.available():
+    if not renderer.available():
+        return ""
+    own = _OWN_BROWSER.search(command)
+    running = agents.row(session_context.current()) or {}
+    if running.get("parent_id"):
+        if agents.reads_only(running) or not _KITH_PLAYWRIGHT.exists():
+            return ""  # it may not run `playwright`, or there may be none but the project's
+        return _PLAYWRIGHT_IS_HERE if own or _LOOKING_FOR_PLAYWRIGHT.search(command) else ""
+    if not own:
         return ""
     return (
         "[this started a separate browser, which your person cannot see. The Browser tab is open "
