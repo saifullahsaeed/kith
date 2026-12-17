@@ -157,3 +157,97 @@ class TestTheScreen:
 )
 def test_a_blank_title_or_step_is_refused(db, bad):
     assert _call(db, _chat(), **bad)["ok"] is False
+
+
+class TestTheFreshCheck:
+    """`check` puts the look by somebody who did not build it on the list, where it has to be dealt with.
+
+    Measured 2026-12-17 by replaying the end of three builds he did alone (`evals/agent_use`): told
+    in prose to have the work tried before reporting, he did it 0 times in 15 — the same as before
+    he was told. A step on a list he is already ticking is the form he follows.
+    """
+
+    @pytest.fixture
+    def agent(self, monkeypatch):
+        """One agent called `eyes`, in whatever state the test puts it."""
+        from kith.services import agents
+
+        state = {"now": None}
+        monkeypatch.setattr(
+            agents,
+            "find_child",
+            lambda _chat, name, closed=False: {"id": "a1"} if name == "eyes" and state["now"] else None,
+        )
+        monkeypatch.setattr(agents, "state_of", lambda _found: state["now"])
+        return state
+
+    def _planned(self, db) -> str:
+        chat = _chat()
+        _call(db, chat, tasks=PLAN, check="It feels like a real pool and is fun to play")
+        return chat
+
+    def test_it_is_the_last_task_in_their_words(self, db):
+        last = task_list.current(self._planned(db))[-1]
+        assert last["id"] == "3" and last["check"] is True
+        assert "fun to play" in last["title"] and last["status"] == "todo"
+
+    def test_it_is_not_ticked_by_the_one_who_built_it(self, db, agent):
+        chat = self._planned(db)
+        answer = _call(db, chat, done=["1", "2", "3"])["result"]
+
+        assert [t["status"] for t in answer["tasks"]] == ["done", "done", "todo"]
+        assert "fresh agent" in answer["note"] and '"3"' in answer["note"]
+
+    def test_finishing_everything_else_says_what_is_left(self, db):
+        chat = self._planned(db)
+        assert "note" not in _call(db, chat, done=["1"])["result"]
+        assert "fresh agent" in _call(db, chat, done=["2"])["result"]["note"]
+
+    def test_a_linked_agent_that_has_reported_lets_it_be_ticked(self, db, agent):
+        chat = self._planned(db)
+        _call(db, chat, done=["1", "2"], assign={"3": "eyes"})
+
+        agent["now"] = "working"
+        assert task_list.current(chat)[-1]["status"] == "todo"
+        waiting = _call(db, chat, done=["3"])["result"]
+        assert waiting["tasks"][-1]["status"] == "todo" and "eyes" in waiting["note"]
+
+        agent["now"] = "stopped"
+        assert "Start one fresh agent" in _call(db, chat, done=["3"])["result"]["note"]
+
+        agent["now"] = "reported"
+        ticked = _call(db, chat, done=["3"])["result"]
+        assert ticked["tasks"][-1]["status"] == "done" and "note" not in ticked
+
+    def test_replanning_keeps_it_last_until_it_is_dropped_on_purpose(self, db):
+        chat = self._planned(db)
+        again = _call(db, chat, tasks=[{"title": "Only this"}])["result"]["tasks"]
+        assert [t["id"] for t in again] == ["1", "2"] and again[1]["check"] is True
+
+        dropped = _call(db, chat, check="")["result"]["tasks"]
+        assert [t["title"] for t in dropped] == ["Only this"]
+
+    def test_new_work_after_a_finished_check_does_not_inherit_it(self, db, agent):
+        chat = self._planned(db)
+        agent["now"] = "reported"
+        _call(db, chat, done=["1", "2"], assign={"3": "eyes"})
+        _call(db, chat, done=["3"])
+        again = _call(db, chat, tasks=[{"title": "The next thing"}])["result"]["tasks"]
+        assert [t["title"] for t in again] == ["The next thing"]
+
+    def test_a_list_laid_out_without_one_is_asked_about_it_when_it_is_finished(self, db):
+        """Nine of eleven plans in the replays named a checker as an ordinary task, or nobody."""
+        chat = _chat()
+        assert "note" not in _call(db, chat, tasks=PLAN)["result"]
+        finished = _call(db, chat, done=["1", "2"])["result"]
+        assert "set `check` now" in finished["note"]
+        assert all("check" not in t for t in finished["tasks"])
+
+    def test_saying_there_is_nothing_to_check_is_the_end_of_it(self, db):
+        assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"], check="")["result"]
+
+    def test_an_agent_is_not_asked_to_have_its_own_part_checked(self, db, monkeypatch):
+        from kith.services import agents
+
+        monkeypatch.setattr(agents, "row", lambda _id: {"parent_id": "chat"})
+        assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"])["result"]

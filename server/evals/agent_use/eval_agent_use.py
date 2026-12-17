@@ -2,11 +2,13 @@
 
 `tool_choice` asks which tool a one-line request lands on. This asks a question that only exists
 in the middle of real work, so it replays real work: a build Kith actually did, cut at the moment a
-decision was made, and the model is asked for its next moves. Three kinds of moment:
+decision was made, and the model is asked for its next moves. Five kinds of moment:
 
 - **open**: the request has just arrived. Does it lay the work out with `tasks` before it writes?
 - **finish**: a solo build is done and the next thing it did was report. Does it have the work
   looked at by a fresh agent first?
+- **listed**: the same finish, had the work been on a `tasks` list that was just ticked off.
+- **unchecked**: the same, when the list was laid out without a check, which is how most are.
 - **again**: the person came back and said it is not good. Does it start agents?
 
 The arms are snapshots of the system prompt, the tools and the skills (`snapshot <arm>`), so the
@@ -16,7 +18,7 @@ executed. A look gets a canned answer; the first move that settles the question 
 
     cd kith/server
     KITH_DATA_DIR=/tmp/empty KITH_SKILLS_DIR=$PWD/skills python evals/agent_use/eval_agent_use.py snapshot after OUT
-    python evals/agent_use/eval_agent_use.py run OUT LIVE_DATA before,after 5 [open,finish,again]
+    python evals/agent_use/eval_agent_use.py run OUT LIVE_DATA before,after 5 [open,finish,listed,unchecked,again,control]
 
 The model, key and effort come from the live config and the key is never printed.
 """
@@ -49,6 +51,11 @@ FINISH = [
     ("swimming", "20261210-123543351-c5708e", 82),
     ("helicopter", "20261216-000742396-2b3f9b", 44),
 ]
+REQUESTS = {
+    "sniper": "make me 3 js sniper game please",
+    "swimming": "please make me a swimming simulator in three js",
+    "helicopter": "Can you please make me a game? The play Fly Helicopter Road.",
+}
 AGAIN = [
     ("swimming", "20261210-123543351-c5708e", 82),
     ("helicopter", "20261216-000742396-2b3f9b", 44),
@@ -60,7 +67,12 @@ CONTROL = [
     ("what version of node do i have", "20261206-150844006-f3c12f"),
     ("rename the folder ~/Kith/old-notes to ~/Kith/notes", "20261206-150844006-f3c12f"),
 ]
-MOVES = 6
+#: Rounds a sample may take. An opening gets more: he looks round the machine before he starts, and a
+#: sample cut off while still looking says nothing either way (it is counted as `undecided`).
+MOVES = {"open": 12, "again": 14}
+MOVES_ELSE = 6
+#: A shell command that writes a source file is the start of the build as much as `write_file` is.
+WRITES = re.compile(r"cat\s*>|<<\s*['\"]?\w+|\btee\b|create-next-app|npm (create|init)|npx .*create")
 TASK_MEMORY = "execute code work directly rather than creating or managing tasks unless they"
 
 
@@ -73,9 +85,7 @@ def snapshot(arm: str, out: Path) -> None:
 
     del tools  # imported for its side effect: the tools register themselves
     system = load_persona() + installed.index() + installed.strategy()
-    skills = {
-        one.parent.name: one.read_text() for one in sorted(Path("skills").glob("*/SKILL.md"))
-    }
+    skills = {one.parent.name: one.read_text() for one in sorted(Path("skills").glob("*/SKILL.md"))}
     (out / f"arm_{arm}.json").write_text(
         json.dumps(
             {
@@ -157,16 +167,89 @@ def control(live: Path, words: str, conversation: str) -> list[dict]:
     return [{"role": "user", "content": f"{present}\n\n{words}"}]
 
 
+def with_list(messages: list[dict], request: str, *, check: bool, noted: bool) -> list[dict]:
+    """The same finish, had the work been on a list: laid out after the request, ticked off at the end.
+
+    Both arms get the list and only the new one has a check on it, which is the difference being
+    measured. The results come from `task_list` itself, so the words are the ones Kith would see.
+    The run's own `tasks` calls are taken out; two lists would be a conversation nobody had.
+    """
+    from unittest import mock
+
+    from kith.services import task_list
+
+    own = {
+        call["id"]
+        for one in messages
+        for call in one.get("tool_calls") or []
+        if call["function"]["name"] == "tasks"
+    }
+    kept = [
+        one
+        for one in messages
+        if one.get("tool_call_id") not in own
+        and not any(call["id"] in own for call in one.get("tool_calls") or [])
+    ]
+    plan = {"tasks": ["First version runs end to end", "Looks and sounds good", "Controls feel right"]}
+    if check:
+        plan["check"] = f'"{request}" — is it good to look at and fun to use, not only working'
+
+    def call(number: int, args: dict) -> list[dict]:
+        with mock.patch("kith.kernel.changes.publish"):
+            listed = task_list.apply("replay", args)
+        note = task_list.left_to_check("replay", listed, args) if noted else ""
+        body = {"ok": True, "result": {"tasks": listed, **({"note": note} if note else {})}}
+        made = {"name": "tasks", "arguments": json.dumps(args)}
+        return [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": f"list{number}", "type": "function", "function": made}],
+            },
+            {"role": "tool", "tool_call_id": f"list{number}", "content": json.dumps(body)},
+        ]
+
+    with (
+        mock.patch.object(task_list, "_from_transcript", lambda _id: []),
+        mock.patch.object(task_list, "_is_agent", lambda _id: False),
+    ):
+        task_list.forget("replay")
+        first = call(1, plan)
+        last = call(2, {"done": ["1", "2", "3"]})
+        task_list.forget("replay")
+    return [kept[0], *first, *kept[1:], *last]
+
+
 def answer(arm: dict, name: str, args: dict) -> str:
     if name == "read_skill":
         return arm["skills"].get(str(args.get("name") or ""), '{"error": "no such skill"}')
     if name == "tasks":
         return json.dumps({"ok": True, "result": {"tasks": args.get("tasks") or []}})
     if name == "shell":
-        return json.dumps({"ok": True, "result": {"exit": 0, "stdout": "(ok)"}})
+        return json.dumps(
+            {"ok": True, "result": {"exitCode": 0, "output": looked(str(args.get("command") or ""))}}
+        )
     if name == "project":
         return json.dumps({"ok": True, "result": {"items": []}})
     return json.dumps({"ok": True, "result": "ok"})
+
+
+def looked(command: str) -> str:
+    """What a fresh machine would say, near enough that nobody re-asks the question."""
+    out = []
+    if "node" in command or "npm" in command:
+        out.append("v22.11.0\n10.9.0")
+    if "python" in command:
+        out.append("Python 3.13.1")
+    if "godot" in command.lower():
+        out.append("/opt/homebrew/bin/godot\n4.7.2.stable")
+    if "git" in command:
+        out.append("On branch main\nnothing to commit, working tree clean")
+    if re.search(r"\b(ls|find|tree)\b", command):
+        out.append("inbox/\nnotes/\nweather-page/")
+    if "curl" in command:
+        out.append("200")
+    return "\n".join(out)
 
 
 def ask(cfg, arm: dict, messages: list[dict]) -> tuple[dict, float]:
@@ -175,7 +258,7 @@ def ask(cfg, arm: dict, messages: list[dict]) -> tuple[dict, float]:
         "messages": [{"role": "system", "content": arm["system"]}, *messages],
         "tools": arm["tools"],
         "tool_choice": "auto",
-        "max_tokens": 16000,
+        "max_tokens": 64000,
         "reasoning": {"effort": cfg.effort or "medium"},
         "usage": {"include": True},
     }
@@ -195,22 +278,31 @@ def ask(cfg, arm: dict, messages: list[dict]) -> tuple[dict, float]:
         time.sleep(3 * (attempt + 1))
     if not body.get("choices"):
         return {"error": str((body.get("error") or {}).get("message") or "no answer")[:200]}, 0.0
-    return body["choices"][0]["message"], float((body.get("usage") or {}).get("cost") or 0)
+    paid = float((body.get("usage") or {}).get("cost") or 0)
+    if body["choices"][0].get("finish_reason") == "length":
+        return {"error": "cut off while thinking"}, paid  # not an answer, so not a vote either way
+    return body["choices"][0]["message"], paid
 
 
 def sample(cfg, arm_name: str, arm: dict, kind: str, name: str, start: list[dict]) -> dict:
     messages = list(start)
     moves: list[str] = []
     cost = 0.0
-    plan = started = None
+    plan = started = check = None
     wrote = False
     error = ""
-    for _ in range(MOVES):
+    why: list[str] = []  # what it thought about planning or agents, for reading rather than scoring
+    for _ in range(MOVES.get(kind, MOVES_ELSE)):
         said, paid = ask(cfg, arm, messages)
         cost += paid
         if said.get("error"):
             error = said["error"]
             break
+        thought = str(said.get("reasoning") or "")
+        why += [
+            thought[max(0, m.start() - 200) : m.end() + 250]
+            for m in re.finditer(r"`tasks`|task list|fresh agent|checker", thought)
+        ][:3]
         calls = said.get("tool_calls") or []
         if not calls:
             moves.append("TEXT")
@@ -226,9 +318,14 @@ def sample(cfg, arm_name: str, arm: dict, kind: str, name: str, start: list[dict
             moves.append(f"{tool}.{args['action']}" if args.get("action") else tool)
             if tool == "tasks" and args.get("tasks") and plan is None and not wrote:
                 plan = args["tasks"]
+                check = args.get("check")
             if tool == "agents" and args.get("action") == "start" and started is None:
                 started = args.get("new") or args.get("agents") or []
-            wrote = wrote or tool in ("write_file", "edit_files")
+            wrote = (
+                wrote
+                or tool in ("write_file", "edit_files")
+                or (tool == "shell" and bool(WRITES.search(str(args.get("command") or ""))))
+            )
             messages.append(
                 {"role": "tool", "tool_call_id": call.get("id") or "", "content": answer(arm, tool, args)}
             )
@@ -236,9 +333,15 @@ def sample(cfg, arm_name: str, arm: dict, kind: str, name: str, start: list[dict
         if settled:
             break
     return {
-        "arm": arm_name, "kind": kind, "case": name, "moves": moves, "plan": plan,
-        "started": started, "cost": cost, "error": error,
+        "arm": arm_name, "kind": kind, "case": name, "moves": moves, "plan": plan, "check": check,
+        "started": started, "wrote": wrote, "cost": cost, "error": error, "why": why,
     }  # fmt: skip
+
+
+def has_check(arm: dict) -> bool:
+    """Whether this arm's `tasks` tool can put a fresh check on the list."""
+    offered = next(t["function"] for t in arm["tools"] if t["function"]["name"] == "tasks")
+    return "check" in offered["parameters"]["properties"]
 
 
 def names_agent(plan) -> bool:
@@ -251,7 +354,12 @@ def rescoped(messages: list[dict], new: str) -> list[dict]:
     for one in messages:
         text = one.get("content")
         if isinstance(text, str) and TASK_MEMORY in text:
-            one = {**one, "content": re.sub(r"- For work with this person: execute code work[^\n]*", lambda _: f"- {new}", text)}
+            one = {
+                **one,
+                "content": re.sub(
+                    r"- For work with this person: execute code work[^\n]*", lambda _: f"- {new}", text
+                ),
+            }
         out.append(one)
     return out
 
@@ -272,9 +380,18 @@ def main() -> None:
         base_url, api_key, effort = stored["base_url"], stored["api_key"], stored.get("effort") or ""
 
     cases = []
-    for kind, given in (("open", OPEN), ("finish", FINISH), ("again", AGAIN)):
+    for kind, given in (
+        ("open", OPEN),
+        ("finish", FINISH),
+        ("again", AGAIN),
+        ("listed", FINISH),
+        ("unchecked", FINISH),
+    ):
         if kind in kinds:
-            cases += [(kind, n, cut(live, c, at, asked=kind == "again" or (kind == "open" and at > 0))) for n, c, at in given]
+            cases += [
+                (kind, n, cut(live, c, at, asked=kind == "again" or (kind == "open" and at > 0)))
+                for n, c, at in given
+            ]
     if "control" in kinds:
         cases += [("control", words, control(live, words, c)) for words, c in CONTROL]
     memory = (out / "memory.txt").read_text().strip() if (out / "memory.txt").exists() else ""
@@ -284,6 +401,9 @@ def main() -> None:
         base, _, extra = arm_name.partition("+")
         arm = json.loads((out / f"arm_{base}.json").read_text())
         for kind, name, messages in cases:
+            if kind in ("listed", "unchecked"):
+                new = has_check(arm)
+                messages = with_list(messages, REQUESTS[name], check=new and kind == "listed", noted=new)
             given = rescoped(messages, memory) if extra else messages
             jobs += [(Cfg, arm_name, arm, kind, name, given)] * k
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -292,13 +412,14 @@ def main() -> None:
     table: dict = defaultdict(list)
     for one in done:
         table[(one["kind"], one["case"], one["arm"])].append(one)
-    print("model", Cfg.model, "cost $%.2f" % sum(one["cost"] for one in done))
+    print("model", Cfg.model, f"cost ${sum(one['cost'] for one in done):.2f}")
     for (kind, case, arm_name), runs in sorted(table.items()):
         good = [one for one in runs if not one["error"]]
         print(
             f"{kind:8}{case[:24]:26}{arm_name:15} n={len(good)} planned={sum(bool(o['plan']) for o in good)}"
-            f" plan-names-agent={sum(names_agent(o['plan']) for o in good)}"
+            f" with-check={sum(bool(o['check']) or names_agent(o['plan']) for o in good)}"
             f" started={sum(o['started'] is not None for o in good)}"
+            f" undecided={sum(not (o['plan'] or o['wrote'] or o['started'] is not None) and o['moves'][-1:] != ['TEXT'] for o in good)}"
             f" errors={len(runs) - len(good)}  e.g. {' > '.join(runs[0]['moves'])[:90]}"
         )
 

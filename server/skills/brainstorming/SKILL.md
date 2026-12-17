@@ -36,11 +36,18 @@ while building — and say so when you do.
 ## A new project
 
 1. One short message: what the first version does, what it is built with, what comes after.
-   Lay it out with `tasks` so they can follow it.
+   Lay it out with `tasks`: the first slice, then what would make it *good* in their words — how
+   it looks, how it feels to use, what they would show a friend — as steps of their own — and
+   set its `check`, which ends the list with a look by a fresh agent. A plan that ends at "it
+   runs" ends too early.
 2. **Build the first slice in the same turn.** The smallest thing that runs end to end — a page
-   that shows something, a command that does one thing — and run it.
-3. Then make it right, a piece at a time, each checked by running it. Accuracy, polish and
-   validation against published figures come after it runs, not before.
+   that shows something, a command that does one thing — run it, and commit it.
+3. **Now look at the list again and decide who does what.** With the core running, the parts that
+   only use it can move at once: give those to agents and link each to its step. What still
+   touches the same files is yours, a piece at a time, each checked by running it.
+4. **Have it checked before you report.** One fresh agent, given their words and how to open it,
+   tries it and says what falls short. Fix that, then tell them it is ready. The first version
+   you hand over is the first one that is good, not the first one that runs.
 
 ## Keep the steps small
 
@@ -55,6 +62,7 @@ it is wrong, it is wrong everywhere at once.
 | "I need to research this properly first" | Build the simple version; research what it proves you need |
 | "I'll ask about each of these choices" | Pick defaults, list them in one line, build |
 | "Let me design the whole thing before writing any code" | Write the first file and run it |
+| "It runs, my tests pass, I'll report" | You built it, so you see what you meant. Have a fresh agent try it first |
 | "I'll wait for a yes on the plan" | For reversible work, the plan is not a gate — start, and they can redirect you |
 
 ## When a yes is required

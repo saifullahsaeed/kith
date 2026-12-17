@@ -36,8 +36,10 @@ _START_TEXT = (
     "repository, its own worktree on a new branch from your last commit. This call then "
     "WAITS: it returns when the first of them reports or asks you something, and that report "
     "or question is right below. Handle it, then call `agents` wait for the next. Follow the "
-    "agent strategy in your instructions for when to do this and how to split the work; doing "
-    "a small or tightly coupled task yourself is often right."
+    "agent strategy in your instructions for when to do this and how to split the work. Two uses: "
+    "parts that can move at the same time, and one fresh agent to try what you built — alone or "
+    "not — before you tell your person it is ready. Build a small or tightly coupled task "
+    "yourself, and still have it tried."
 )
 _START_PARAMS = {
     "agents": {

@@ -29,7 +29,9 @@ _STEP = {
         "is the second task, '2.3' its third step, and `done` on a task finishes all its steps. A "
         "task or step handed to an agent names it (`agent` on the step, or `assign` to link one "
         "later) and shows that agent's live state. Mark a step done when it is done and checked, "
-        "not when it is started. Skip the list for a question or a one-step job."
+        "not when it is started. `check` ends the list with a look by a fresh agent — set it with the "
+        "list for anything your person will open, play, use or rely on. Skip the list for a question "
+        "or a one-step job."
     ),
     {
         "tasks": {
@@ -45,6 +47,16 @@ _STEP = {
                 "required": ["title"],
             },
         },
+        "check": {
+            **STR,
+            "description": (
+                "Set with the list: what a fresh agent, who did not build it, will try before you say "
+                "it is ready — what your person asked for in their own words, and what would make it "
+                "good rather than only working. It becomes the last task and is ticked after that "
+                'agent reports. "" drops it. Leave it out when nobody will look at the result, and '
+                "when you are an agent: the one who started you has your part checked."
+            ),
+        },
         "start": {**LIST_STR, "description": "Ids you are starting now."},
         "done": {**LIST_STR, "description": "Ids that are finished."},
         "assign": {
@@ -56,4 +68,7 @@ _STEP = {
     required=(),
 )
 def tasks(path: Path, args: dict):
-    return {"tasks": task_list.apply(task_list.in_this_turn(), args)}
+    here = task_list.in_this_turn()
+    listed = task_list.apply(here, args)
+    note = task_list.left_to_check(here, listed, args)
+    return {"tasks": listed, "note": note} if note else {"tasks": listed}
