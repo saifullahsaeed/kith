@@ -23,6 +23,7 @@ from __future__ import annotations
 import pytest
 
 from kith.kernel import events, live_turns
+from kith.services import conversations
 
 
 @pytest.fixture(autouse=True)
@@ -314,26 +315,60 @@ class TestTwoTurnsDoNotRaceInOneConversation:
     can stop it.
     """
 
-    def test_a_wake_steers_a_running_turn_rather_than_starting_one(self, db, monkeypatch):
+    @pytest.fixture
+    def running(self, db, monkeypatch):
+        """A conversation with a turn running in it, and what any second turn would have been."""
         from kith.api.routes import chat as route
         from kith.kernel import turns
-        from kith.services import steering
+        from kith.services import agents
 
         monkeypatch.setattr(route, "AGENT_DB_PATH", db)
+        monkeypatch.setattr(agents, "AGENT_DB_PATH", db)
         started: list = []
         monkeypatch.setattr(route, "begin_turn", lambda *a, **k: started.append(a) and None)
         turns.install(route.run_queued)
-
-        turn = live_turns.begin("c-race")
+        cid = conversations.start(db, "a chat")["id"]
+        turn = live_turns.begin(cid)
         try:
-            steering.forget("c-race")
-            route.continue_conversation("c-race", "One of your reminders just fired.")
-
-            assert started == [], "no second turn"
-            assert steering.take("c-race") == "One of your reminders just fired."
+            yield cid, started, route
         finally:
-            steering.forget("c-race")
             live_turns.finish(turn)
+
+    def test_a_wake_reaches_a_running_turn_rather_than_starting_one(self, running):
+        cid, started, route = running
+        route.continue_conversation(cid, "One of your reminders just fired.")
+
+        assert started == [], "no second turn"
+        delivered = route._deliver_steer(cid)
+        assert "One of your reminders just fired." in str(delivered)
+
+    def test_a_wake_in_a_running_turn_is_never_the_persons_words(self, running):
+        """It went through the steer queue, which is the person's: drawn in the composer as
+        something they typed, then recorded as their message. 22 of December's 36 were."""
+        from kith.services import steering
+
+        cid, _, route = running
+        route.continue_conversation(cid, "Something you started in the background has finished.")
+        assert steering.pending(cid) == [], "nothing for the composer to show or take back"
+
+        route._deliver_steer(cid)
+        last = [e for e in conversations.read(cid) if e["type"] == "message"][-1]
+        assert last["role"] == "system"
+        assert last["content"] == "Something you started in the background has finished."
+        assert "from" not in last
+
+    def test_five_waiting_steers_do_not_turn_a_wake_into_a_second_turn(self, running):
+        from kith.services import steering
+
+        cid, started, route = running
+        for n in range(steering.MAX_WAITING):
+            steering.steer(cid, f"and {n}")
+        try:
+            route.continue_conversation(cid, "One of your reminders just fired.")
+            assert started == []
+            assert "One of your reminders just fired." in str(route._deliver_steer(cid))
+        finally:
+            steering.forget(cid)
 
     def test_a_wake_with_nothing_running_starts_a_turn_as_before(self, db, monkeypatch):
         from kith.api.routes import chat as route
@@ -346,22 +381,3 @@ class TestTwoTurnsDoNotRaceInOneConversation:
 
         route.continue_conversation("c-quiet", "One of your reminders just fired.")
         assert len(started) == 1
-
-    def test_a_refused_steer_falls_through_to_a_turn(self, db, monkeypatch):
-        """A reminder that says nothing is worse than one that says it a moment later."""
-        from kith.api.routes import chat as route
-        from kith.kernel import turns
-        from kith.services import steering
-
-        monkeypatch.setattr(route, "AGENT_DB_PATH", db)
-        monkeypatch.setattr(steering, "steer", lambda cid, text: False)
-        started: list = []
-        monkeypatch.setattr(route, "begin_turn", lambda *a, **k: started.append(a) and None)
-        turns.install(route.run_queued)
-
-        turn = live_turns.begin("c-full")
-        try:
-            route.continue_conversation("c-full", "One of your reminders just fired.")
-            assert len(started) == 1
-        finally:
-            live_turns.finish(turn)

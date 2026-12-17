@@ -744,15 +744,16 @@ def _wake(conversation_id: str, trigger: str, supervised: turns.Request | None =
     # the loser is a run nobody can stop, and `live_turns.begin` replacing the record is what
     # orphans it.
     #
-    # Steering is the mechanism that already exists for this: text delivered into a running turn
-    # at its next round boundary. `steering.steer`'s own docstring says the caller should have
-    # just asked `live_turns.current`, which is what this is. A wake is the harness changing the
-    # subject, which is a steer with a different author.
+    # It goes as mail from Kith, not as a steer. Both land at the next round boundary; a steer is
+    # the person's own queue, and everything in it is theirs — drawn in the composer as something
+    # they typed and can take back, recorded as their message, and in an agent headed "From your
+    # person" and passed up to its handler as "Your person wrote to me directly". Measured in
+    # December: 22 of 36 notices were in the transcript as the person's words.
     #
-    # Falling through when the steer is refused — the queue is full, or the turn ended between the
-    # check and the call — because a reminder that says nothing is worse than one that says it a
-    # moment later in a turn of its own.
-    if live_turns.current(conversation_id) is not None and steering.steer(conversation_id, trigger):
+    # `post` asks again whether a turn is running, under the conversation's lock: one that ended
+    # since the check above gets the notice in a turn of its own, the way any mail does.
+    if live_turns.current(conversation_id) is not None:
+        agents.post(conversation_id, "", agents.NOTICE, trigger)
         return None
 
     # `system`, not `user`. This was recorded as a message from the person, and it is not one:
@@ -767,7 +768,8 @@ def _wake(conversation_id: str, trigger: str, supervised: turns.Request | None =
     conversations.record(AGENT_DB_PATH, conversation_id, "system", trigger)
     return begin_turn(
         conversation_id,
-        default_config(),
+        # An agent's own model, not the install's: a finished task of its own can wake it.
+        _config_for(conversation_id),
         lambda: _history_for_turn(conversation_id, {"role": "system", "content": trigger}),
         trigger,
         supervised=supervised,
