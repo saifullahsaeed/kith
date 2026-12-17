@@ -22,7 +22,7 @@ case, about $4 in all.
   unless asked, 16 of 43 with it reworded; with the new prompt, 2 of 24 and 17 of 50. The memory is
   the lever there, not the prompt.
 - **Nothing here changed what he does when told it is not good**: 0/12, then 0/15 with two cuts of the
-  whiteboard chat added, and 0/15 with the memory reworded (4 of those laid out a list). He goes and
+  whiteboard chat added, and 0/15 with the memory reworded (3 of those laid out a list). He goes and
   looks for himself; many samples were still looking when they ended, against canned answers, so this
   is weak evidence. The paragraph written for it was taken out again.
 - **Re-deciding the split once the first version runs is not measured.** It is words only.
