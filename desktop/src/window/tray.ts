@@ -346,7 +346,7 @@ async function answer(requestId: string, verdict: "session" | "always" | "deny")
   }
 }
 
-function render(onQuit: () => void): void {
+function render(): void {
   if (!tray || tray.isDestroyed()) return;
   const current = state;
 
@@ -394,16 +394,16 @@ function render(onQuit: () => void): void {
                       { type: "separator" as const },
                       {
                         label: "Allow once",
-                        click: () => void answer(one.requestId!, "session").then(() => refresh(onQuit)),
+                        click: () => void answer(one.requestId!, "session").then(() => refresh()),
                       },
                       {
                         label: "Always allow this",
-                        click: () => void answer(one.requestId!, "always").then(() => refresh(onQuit)),
+                        click: () => void answer(one.requestId!, "always").then(() => refresh()),
                       },
                       { type: "separator" as const },
                       {
                         label: "Refuse",
-                        click: () => void answer(one.requestId!, "deny").then(() => refresh(onQuit)),
+                        click: () => void answer(one.requestId!, "deny").then(() => refresh()),
                       },
                       { type: "separator" as const },
                       { label: "Open Kith to decide", click: () => showMainWindow() },
@@ -451,10 +451,8 @@ function render(onQuit: () => void): void {
         // the control that actually ends the app.
         label: "Quit Kith",
         accelerator: "Command+Q",
-        click: () => {
-          onQuit();
-          app.quit();
-        },
+        // Asks first, like every other quit — `before-quit` in `main.ts`.
+        click: () => app.quit(),
       },
     ]),
   );
@@ -467,12 +465,12 @@ function render(onQuit: () => void): void {
  * The delay is long enough to collapse a burst and short enough that the count beside the icon
  * appears while you are still looking at the screen it appeared on.
  */
-function refresh(onQuit: () => void): void {
+function refresh(): void {
   reread ??= singleFlight(
     async () => {
       state = await readState();
-      render(onQuit);
-      countdown(onQuit);
+      render();
+      countdown();
     },
     400,
     (callback, ms) => (refreshing = setTimeout(callback, ms)),
@@ -531,14 +529,14 @@ export function singleFlight(
 }
 
 /** Keep "next: in 12m" honest while nothing else is happening. Stops when there is nothing due. */
-function countdown(onQuit: () => void): void {
+function countdown(): void {
   if (ticking) clearTimeout(ticking);
   ticking = null;
   if (!state.nextWake) return;
   ticking = setTimeout(() => {
     ticking = null;
-    render(onQuit);
-    countdown(onQuit);
+    render();
+    countdown();
   }, 60_000);
 }
 
@@ -556,7 +554,7 @@ async function openWorkspace(): Promise<void> {
   }
 }
 
-export function createTray(onQuit: () => void): Tray | null {
+export function createTray(): Tray | null {
   const icon = nativeImage.createFromPath(TRAY_ICON);
   if (icon.isEmpty()) {
     // Not fatal — the app is perfectly usable without a menu-bar icon, and a missing asset
@@ -569,13 +567,13 @@ export function createTray(onQuit: () => void): Tray | null {
   icon.setTemplateImage(true);
 
   tray = process.platform === "darwin" ? new Tray(icon, TRAY_GUID) : new Tray(icon);
-  render(onQuit);
-  refresh(onQuit);
+  render();
+  refresh();
 
   unsubscribe = onServerEvent((event) => {
     const kind = (event.data as { kind?: string } | null)?.kind;
     if (event.type === "changed" && kind && !WATCHED.has(kind)) return;
-    refresh(onQuit);
+    refresh();
   });
 
   // Note: once a context menu is set, macOS stops delivering click events, so left-clicking

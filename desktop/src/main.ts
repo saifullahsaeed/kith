@@ -23,7 +23,7 @@
  * a window that opens on a connection error is a blank window.
  */
 
-import { app, dialog } from "electron";
+import { app, dialog, powerMonitor } from "electron";
 
 import { tolerateDroppedSockets } from "./server/sockets";
 
@@ -39,6 +39,7 @@ import { onStreamOpen, startEvents, stopEvents } from "./server/events";
 import { installTurnStreams } from "./server/turn-streams";
 import { keepRegistered, unregisterRenderer } from "./render/renderer-registration";
 import { startRenderService } from "./render/render-service";
+import { mayQuit, quitWithoutAsking } from "./window/quit-confirm";
 import { createTray, destroyTray } from "./window/tray";
 import { ensureServer, stopServer } from "./server/server-process";
 import { createMainWindow, markQuitting, showMainWindow } from "./window/window";
@@ -90,8 +91,17 @@ async function start(): Promise<void> {
   lockDownPermissions();
   installApplicationMenu();
 
+  // Logging out, restarting and `./run stop` are decisions already made. See `quit-confirm.ts`.
+  powerMonitor.on("shutdown", quitWithoutAsking);
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      quitWithoutAsking();
+      app.quit();
+    });
+  }
+
   const window = createMainWindow();
-  createTray(markQuitting);
+  createTray();
 
   // Start the server ourselves. Until now the shell only ever *waited* for one, which meant
   // a packaged app opened and sat there unless the user happened to have a Python server
@@ -211,7 +221,7 @@ function reportBackendMissing(noBinary = false): void {
         : ["It started but stopped answering. Its log is at ~/.kith/server.log."]),
     ].join("\n"),
   );
-  markQuitting();
+  quitWithoutAsking();
   app.quit();
 }
 
@@ -220,7 +230,12 @@ function reportBackendMissing(noBinary = false): void {
  * and the window's own close handler cancels closing unless we have already said
  * we are quitting. Doing teardown here breaks that circle.
  */
-app.on("before-quit", () => {
+app.on("before-quit", (event) => {
+  // Nothing below may run for a quit that is then cancelled: each line takes something down.
+  if (!mayQuit()) {
+    event.preventDefault();
+    return;
+  }
   markQuitting();
   destroyTray();
   // Let the stream go before the server is asked to stop, so its retry loop does not spend the

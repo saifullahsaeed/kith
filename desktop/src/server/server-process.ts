@@ -122,6 +122,11 @@ export async function ensureServer(): Promise<"already-running" | "started" | "n
 
 let quitting = false;
 
+/** Whether the server is ours, and so stops when we do. False when we attached to a running one. */
+export function ownsServer(): boolean {
+  return child !== null && child.exitCode === null;
+}
+
 /**
  * Stop the server we started.
  *
