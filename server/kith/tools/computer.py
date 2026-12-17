@@ -35,6 +35,7 @@ def _shell(command: str) -> dict:
     `run_command` result has.
     """
     from kith.domain import secrets
+    from kith.tools import browser
 
     with sandbox.shell.may_keep_running():
         result = sandbox.run_command(command)
@@ -43,8 +44,9 @@ def _shell(command: str) -> dict:
         out = _handed_over(command, running, result.output)
     else:
         out = {"exitCode": result.exit_code, **_shown(result.output, result.exit_code)}
-    if secrets.carries_a_secret(command):
-        out["note"] = secrets.ADVICE
+    remarks = [secrets.ADVICE if secrets.carries_a_secret(command) else "", browser.instead_of(command)]
+    if any(remarks):
+        out["note"] = " ".join(filter(None, remarks))
     return out
 
 

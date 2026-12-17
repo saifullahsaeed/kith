@@ -19,7 +19,7 @@ from kith.engine.code import search as search_service
 from kith.engine.run import processes as process_service
 from kith.engine.run import testing as testing_service
 from kith.tools import actions
-from kith.tools.browser import preview_server
+from kith.tools.browser import instead_of, preview_server
 from kith.tools.params import INT, LIST_STR, STR
 from kith.tools.registry import tool
 
@@ -276,7 +276,12 @@ def start_process(path: Path, args: dict):
         said = preview_server(str(started.get("name") or args["name"]), started)
     except Exception:
         said = ""
-    return {**started, "preview": said} if said else started
+    remark = instead_of(str(args["command"]))
+    return {
+        **started,
+        **({"preview": said} if said else {}),
+        **({"note": remark} if remark else {}),
+    }
 
 
 #: The longest `check_process` will sit waiting before it looks anyway.

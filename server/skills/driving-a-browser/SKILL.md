@@ -440,8 +440,14 @@ panel at that browser's folder; pressing Open there is the permission.
 
 ## Things worth knowing
 
-- **The app has to be running.** The browser is a view the Kith app draws, so a scheduled turn
-  with no app has none. The call tells you in a sentence; do not retry it.
+- **The app has to be running.** The browser is a view the Kith app draws, so with the app closed
+  there is none, and the call says so. Do not call it again in a loop. It is back the moment the
+  app is reopened, so at your next check call `browser` first, even if you checked the last page
+  another way. A Chrome of your own, started from the shell, is for when there is no window.
+- **Every conversation has its own tabs, and so does every agent.** An agent can browse while you
+  do, and while its handler does: do not tell one to keep off the browser. What is shared is the
+  sign-ins and the storage, so an agent that clears storage or signs out opens its page with
+  `private: true`.
 - **Opening, reading, clicking and typing all work with the tab shut.** The page is live whether
   or not anybody is looking at it, so you can do a whole errand and only then ask them to look.
 - **`look` works with the tab shut too.** It still costs a picture; see the top of this skill.
