@@ -110,23 +110,136 @@ def apply(conversation_id: str, args: dict) -> list[dict]:
     if not conversation_id:
         raise ValueError("there is no conversation to keep a task list for")
     tasks = current(conversation_id)
+    check = next((one for one in tasks if one.get("check")), None)
     if args.get("tasks") is not None:
         tasks = _fresh(args["tasks"])
-    for wanted, status in ((args.get("start"), DOING), (args.get("done"), DONE)):
-        for key in _ids(wanted):
-            _set_status(tasks, key, status)
+        # A re-plan keeps an unfinished check: losing it by not repeating it would make leaving it
+        # out the easy way past it. One already ticked belonged to the work before.
+        if check is not None and check["status"] != DONE:
+            tasks.append({**check, "id": str(len(tasks) + 1)})
+    if args.get("check") is not None:
+        tasks = _with_check(tasks, str(args["check"] or "").strip())
     # `assign`, so the argument cannot be read as the `agents` tool; `agents` was its first name.
     links = args.get("assign") or args.get("agents") or {}
     if not isinstance(links, dict):
         raise ValueError('`assign` maps an id to an agent\'s name, e.g. {"1.2": "api"}')
     for key, name in links.items():
         _find(tasks, str(key))["agent"] = str(name or "").strip()[:40] or None
+    for wanted, status in ((args.get("start"), DOING), (args.get("done"), DONE)):
+        for key in _ids(wanted):
+            found = _find(tasks, key)
+            if status == DONE and found.get("check") and _looker(conversation_id, found) not in _LOOKED:
+                continue  # left open, and `left_to_check` says why
+            _set_status(tasks, key, status)
     tasks = _settle(tasks)
     with _lock:
         _cache[conversation_id] = _copy(tasks)
     # The card under the chat listens for this rather than waiting for its next poll.
     changes.publish("task", conversation_id)
     return tasks
+
+
+def _with_check(tasks: list[dict], what: str) -> list[dict]:
+    """The list with its fresh check set to `what`, always last; with "" it has none."""
+    tasks = [one for one in tasks if not one.get("check")]
+    if what:
+        tasks.append(
+            {
+                "id": str(len(tasks) + 1),
+                "title": f"A fresh agent checks: {what}"[:_TEXT],
+                "status": TODO,
+                "agent": None,
+                "steps": [],
+                "check": True,
+            }
+        )
+    return tasks
+
+
+def _looker(conversation_id: str, check: dict) -> str:
+    """Where the agent on the check is, in `agents.state_of`'s words; "" when there is none."""
+    from kith.services import agents
+
+    name = check.get("agent")
+    found = agents.find_child(conversation_id, name, closed=True) if name else None
+    return agents.state_of(found) if found else ""
+
+
+def _is_agent(conversation_id: str) -> bool:
+    from kith.services import agents
+
+    return bool((agents.row(conversation_id) or {}).get("parent_id"))
+
+
+def _someone_looked(conversation_id: str) -> bool:
+    """Whether any agent of this conversation, on the list or not, has finished and reported."""
+    from kith.services import agents
+
+    return any(agents.state_of(child) in _LOOKED for child in agents.children(conversation_id, closed=True))
+
+
+def _reported_unlinked(conversation_id: str, tasks: list[dict]) -> list[str]:
+    """Agents of this conversation that have reported and are on no step of the list, oldest first."""
+    from kith.services import agents
+
+    named = {
+        str(one.get("agent") or "").casefold() for task in tasks for one in (task, *task.get("steps", []))
+    }
+    return [
+        str(child.get("agent_name") or "")
+        for child in agents.children(conversation_id, closed=True)
+        if agents.state_of(child) in _LOOKED and str(child.get("agent_name") or "").casefold() not in named
+    ]
+
+
+#: States of an agent that has finished looking. A stopped one has not, and will not by itself.
+_LOOKED = ("reported", "closed")
+
+
+def left_to_check(conversation_id: str, tasks: list[dict], args: dict) -> str:
+    """What to say when the work on the list is finished and nobody else has looked at it; else "".
+
+    Said in the result of the call that finishes the rest, because that is the moment he goes on
+    to write his report. It is not a refusal: everything else in the call was applied. A list that
+    never had a check gets the question too, since most are laid out without one — except in an
+    agent, whose part its handler has checked, and in a call that says `check` "" itself.
+    """
+    if not tasks:
+        return ""
+    check = next((one for one in tasks if one.get("check")), None)
+    finished = all(one["status"] == DONE for one in tasks if one is not check)
+    if check is None:
+        if not finished or args.get("check") is not None or _is_agent(conversation_id):
+            return ""
+        if _someone_looked(conversation_id):
+            return ""  # he put the look on the list as a step of his own, which is as good
+        return (
+            "The list is finished and nobody but you has looked at the result. If your person will "
+            "open, play, use or rely on it, set `check` now and have a fresh agent try it before you "
+            "report. If there is nothing for them to open, go on."
+        )
+    if check["status"] == DONE or not (finished or check["id"] in _ids(args.get("done"))):
+        return ""
+    state = _looker(conversation_id, check)
+    if state in _LOOKED:
+        return f'The agent on "{check["id"]}" has reported: fix what it found, then tick it.'
+    if state and state != "stopped":
+        return f'"{check["id"]}" stays open: {check["agent"]} is still on it ({state}). `agents` wait for it.'
+    unlinked = _reported_unlinked(conversation_id, tasks)
+    if unlinked:
+        # Started without `step`, which 3 of 15 briefs in the replays were. Without this the check
+        # could never be ticked, and the way out would be a second checker.
+        return (
+            f'"{check["id"]}" has no agent linked to it. If {" or ".join(unlinked)} was that look, fix '
+            f'what it found, then `assign` {{"{check["id"]}": "{unlinked[-1]}"}} and tick it in one call.'
+        )
+    return (
+        f'"{check["id"]}" is next, before you report: nobody but you has looked yet. Start one fresh agent with `step` '
+        f'"{check["id"]}", `workspace` "read" (it sees the folder as it is, uncommitted work included) '
+        "and the work's `folder`, and give it your person's own words and how to open it. Fix what it "
+        "finds, then tick this. Your own run of it does not count: you know what you meant. If there "
+        'is nothing here for anyone to look at, drop it with `check` "".'
+    )
 
 
 def _fresh(given: Any) -> list[dict]:

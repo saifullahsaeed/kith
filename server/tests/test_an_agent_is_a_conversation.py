@@ -566,8 +566,31 @@ class TestWhatTheStrategySays:
 
         return (settings.BUNDLED_SKILLS_DIR / "lead-dont-read" / "SKILL.md").read_text()
 
-    def test_when_unsure_it_does_the_work_itself(self):
-        assert "When unsure, do it yourself" in self.manifest()
+    def test_when_unsure_whether_parts_are_independent_it_builds_them_itself(self):
+        assert "When unsure whether parts are independent, build them yourself" in self.manifest()
+
+    def test_building_alone_is_not_a_reason_to_skip_the_fresh_check(self):
+        """From November to 2026-12-17 he chose agents himself in about 3 of 17 builds. "Tightly
+        coupled, do it myself" was a fair answer to splitting, and it also threw away the only
+        place a fresh check was asked for — so solo builds were graded by the one who built them,
+        and the next message was "wtf is this" or "shit no fun".
+        """
+        text = self.manifest()
+        assert "This holds when you built every line yourself" in text
+        assert "Decide the split a second time once something runs" in text
+
+    def test_an_agent_does_not_start_a_checker_of_its_own_part(self):
+        assert "if you are an agent yourself, your handler has your part checked" in self.manifest()
+
+    def test_the_skill_every_build_reads_names_the_plan_and_the_check(self):
+        """`brainstorming` is the procedure he is already following when he builds; a step that is
+        only in the strategy is one he has to remember."""
+        from kith import settings
+
+        text = (settings.BUNDLED_SKILLS_DIR / "brainstorming" / "SKILL.md").read_text()
+        assert "set its `check`" in text
+        assert "Have it checked before you report" in text
+        assert "Build the first slice in the same turn" in text
 
     def test_what_others_build_on_goes_first_and_is_checked_before_they_start(self):
         text = self.manifest()
