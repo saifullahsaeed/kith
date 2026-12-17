@@ -391,9 +391,9 @@ class TestEveryRequestCarriesWhatTheLastOneDid:
         tuning.apply({"fold_at_tokens": 1_000_000})
         convo = self.history(5)  # pictures at 2, 5, 8, 11, 14; the last two in the second block
 
-        def fold(c, ask):
+        def fold(c, ask, *_rest):
             del c[1:4]  # the first look, picture and all
-            return True
+            return compaction.Folded("notes", c[1:])
 
         monkeypatch.setattr(agent_loop.history, "fold_due", lambda used, window: True)
         monkeypatch.setattr(compaction, "can_fold", lambda c, *a, **k: True)

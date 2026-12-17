@@ -132,7 +132,7 @@ class TestTheFoldStillWorks:
             convo.append({"role": "user", "content": f"question {i}"})
             convo.append({"role": "assistant", "content": "answer " + "detail " * 300})
         kept, made = history.compact(
-            convo, lambda _t: "## What they asked for\n- four questions", {}, max_chars=1, keep_recent=1
+            convo, lambda _t: "## What they asked for\n- four questions", {}, max_chars=1, keep_chars=100
         )
         assert kept[0]["role"] == "system"
         assert history._SUMMARY_HEADER in str(kept[0]["content"])
@@ -142,7 +142,7 @@ class TestTheFoldStillWorks:
     def test_a_summariser_that_fails_still_leaves_the_history_alone(self):
         """Unchanged and load-bearing: a big prompt beats a broken turn."""
         convo = [{"role": "user", "content": "x" * 5_000}, {"role": "assistant", "content": "y" * 5_000}]
-        kept, made = history.compact(convo, lambda _t: "", {}, max_chars=1, keep_recent=1)
+        kept, made = history.compact(convo, lambda _t: "", {}, max_chars=1, keep_chars=100)
         assert kept == convo and made is None
 
 
@@ -198,7 +198,11 @@ class TestABadFoldAlreadyStoredIsPassedOver:
         conversation = conversations.start(db, "testing")["id"]
         conversations.record_summary(conversation, 10, _a_brief("the first ten"))
         conversations.record_summary(conversation, 20, _A_REPLY)
-        assert history.prior_brief(conversation) == {"through": 10, "text": _a_brief("the first ten")}
+        assert history.prior_brief(conversation) == {
+            "through": 10,
+            "text": _a_brief("the first ten"),
+            "mark": "",
+        }
 
     def test_briefs_from_before_the_headings_are_kept_as_they_were(self, db):
         """A conversation folded before 2026-08-17 has no good brief to fall back to, and refolding
@@ -208,7 +212,7 @@ class TestABadFoldAlreadyStoredIsPassedOver:
         conversation = conversations.start(db, "testing")["id"]
         conversations.record_summary(conversation, 10, "an old paragraph")
         conversations.record_summary(conversation, 20, "a later paragraph")
-        assert history.prior_brief(conversation) == {"through": 20, "text": "a later paragraph"}
+        assert history.prior_brief(conversation) == {"through": 20, "text": "a later paragraph", "mark": ""}
 
     def test_a_conversation_never_folded_has_none(self, db):
         from kith.services import conversations

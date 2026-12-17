@@ -181,6 +181,16 @@ def manifest(path: Path, conversation_id: str) -> str:
     return "\n".join(lines)
 
 
+def listed(path: Path, conversation_id: str) -> str:
+    """The same files as a plain list for a fold to keep: which, and whether he changed them.
+
+    Not :func:`manifest`, which says what can still be trusted *now* — a brief is read long after it
+    is written, and "unchanged since" would go on being said of a file that had changed.
+    """
+    rows = seen(path, conversation_id, MANIFEST_LIMIT)
+    return "\n".join(f"- {_short(row['path'])} — {row['action']}" for row in rows)
+
+
 def _state(row: dict) -> str:
     """The one useful sentence about a file: what he did, how much of it, and whether it holds.
 

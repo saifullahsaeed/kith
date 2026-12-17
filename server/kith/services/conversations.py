@@ -260,14 +260,15 @@ def record_event(conversation_id: str, kind: str, payload: dict) -> None:
     _append(conversation_id, {"type": kind, "at": _now(), **payload})
 
 
-def record_summary(conversation_id: str, through: int, text: str) -> None:
-    """Persist the running brief that folds the conversation's older turns.
+def record_summary(conversation_id: str, through: int, text: str, mark: str = "") -> None:
+    """Persist the running brief that folds the older part of the conversation.
 
     An ordinary transcript event, so it rides the same append-only file everything else does
     — a brief written mid-turn survives a crash the way a message does. ``through`` is how many
-    of the conversation's turns it covers, so the next turn knows how much is already folded.
+    of :func:`full_messages` it covers, so the next turn knows how much is already folded, and
+    ``mark`` identifies the message after that — see `history.covered_by`, which checks it.
     """
-    record_event(conversation_id, "summary", {"through": int(through), "text": text})
+    record_event(conversation_id, "summary", {"through": int(through), "text": text, "mark": mark})
 
 
 def latest_summary(conversation_id: str) -> dict:
@@ -282,11 +283,15 @@ def latest_summary(conversation_id: str) -> dict:
 
 def summaries(conversation_id: str) -> list[dict]:
     """Every folded brief, oldest first — see `history.prior_brief` for why one is not enough."""
-    return [
-        {"through": int(entry.get("through") or 0), "text": str(entry.get("text") or "")}
-        for entry in read(conversation_id)
-        if entry.get("type") == "summary"
-    ]
+    return [_brief_from(entry) for entry in read(conversation_id) if entry.get("type") == "summary"]
+
+
+def _brief_from(entry: dict) -> dict:
+    return {
+        "through": int(entry.get("through") or 0),
+        "text": str(entry.get("text") or ""),
+        "mark": str(entry.get("mark") or ""),
+    }
 
 
 def latest_reading(conversation_id: str) -> dict:
@@ -369,6 +374,7 @@ def full_messages(conversation_id: str) -> list[dict]:
     joinable: dict[str, Any] | None = None
     #: The reasoning behind the turn's closing answer, recorded just before it, waiting for it.
     closing: dict[str, Any] | None = None
+    briefs: list[dict] = []
     for entry in read(conversation_id):
         kind = entry.get("type")
         follows, joinable = joinable, None
@@ -426,14 +432,22 @@ def full_messages(conversation_id: str) -> list[dict]:
             # first place two had arrived together. Nothing else records two in a row: a turn
             # writes its marker after the message that opened it.
             content = entry.get("content") or ""
+            theirs = entry["role"] != "system"
             if follows is not None:
+                # Which part of a joined message the person wrote, when not all of it is: a fold
+                # keeps their words and not the reports that arrived beside them.
+                before = follows.get("_asked", "" if follows.get("_wake") else follows["content"])
+                both = "\n\n".join(part for part in (before, content if theirs else "") if part)
                 follows["content"] = f"{follows['content']}\n\n{content}"
-                if entry["role"] != "system":
+                follows.pop("_asked", None)
+                if both and both != follows["content"]:
+                    follows["_asked"] = both
+                if theirs:
                     follows.pop("_wake", None)  # the person is in it, so it is not only a wake
                 joinable = follows
                 continue
             message: dict[str, Any] = {"role": "user", "content": content}
-            if entry["role"] == "system":
+            if not theirs:
                 message["_wake"] = True
             out.append(message)
             joinable = message
@@ -445,6 +459,8 @@ def full_messages(conversation_id: str) -> list[dict]:
                 if message.get("role") == "user":
                     message.setdefault("_present", []).append(str(entry.get("text") or ""))
                     break
+        elif kind == "summary":
+            briefs.append(_brief_from(entry))
         elif kind == "kept_reasoning":
             # The thinking behind the answer that closes this turn — sent back with it, to the
             # model that thought it (`openai_compat._to_openai`).
@@ -501,7 +517,10 @@ def full_messages(conversation_id: str) -> list[dict]:
             shown = _pictures_again(entry.get("pictures"))
             if shown:
                 out.append({**picture_message(shown), "_picture": True})
-    _point_again(out, turn_of)
+    from kith.services import history
+
+    covered, _ = history.covered_by(out, history.standing(briefs))
+    _point_again(out, turn_of, covered)
     for message in out:
         message.pop("_call", None)
     return out
@@ -565,7 +584,7 @@ def _pictures_again(kept: Any) -> list[dict]:
     return out
 
 
-def _point_again(out: list[dict], turn_of: dict[int, int]) -> None:
+def _point_again(out: list[dict], turn_of: dict[int, int], folded: int = 0) -> None:
     """Put back the pointers a turn sent in place of results it already held, in place.
 
     A turn does not always send a result as it came: a byte-identical copy, or lines of a file it
@@ -579,15 +598,21 @@ def _point_again(out: list[dict], turn_of: dict[int, int]) -> None:
     messages in front of it, gets the same answer on every turn — until something it relied on
     ages out, at which point the answer changes to the truth. Results already trimmed are left
     alone; they were trimmed from the full text, not from a note.
+
+    ``folded`` is how much of ``out`` the standing brief covers. None of that is sent, so nothing
+    after it may point into it — the turn's own pointers were settled the same way when the fold
+    was made (`turn.history._settle_pointers`).
     """
     from kith.services.turn.history import _tool_result_message
 
     for index in sorted(turn_of):
+        if index < folded:
+            continue
         message = out[index]
         if message.get("_trimmed"):
             continue
         raw = str(message.get("content") or "")
-        sent = _tool_result_message(out[:index], str(message.get("tool_name") or ""), raw)
+        sent = _tool_result_message(out[folded:index], str(message.get("tool_name") or ""), raw)
         if sent["content"] != raw:
             out[index] = {**message, **sent}
 

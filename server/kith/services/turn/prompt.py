@@ -157,7 +157,7 @@ def _build_messages(
         schemas=schemas,
     )
     if fresh is not None and conversation_id:
-        conversations.record_summary(conversation_id, fresh["through"], fresh["text"])
+        conversations.record_summary(conversation_id, fresh["through"], fresh["text"], fresh["mark"])
     # Reported rather than inferred by the caller. Comparing what went in against what comes
     # out cannot see a fold: this function also prepends the persona and appends the present
     # state, so a heavily folded turn can still produce a longer list than it was given.
@@ -276,6 +276,7 @@ def _replayed(folded: list[dict]) -> list[dict]:
                     "role": "tool",
                     "tool_name": message.get("tool_name", ""),
                     "content": message.get("content", ""),
+                    **_noted(message, "_whole", "_deduped"),
                 }
             )
             continue
@@ -296,7 +297,9 @@ def _replayed(folded: list[dict]) -> list[dict]:
         # step that can turn `content` into a list of parts for a vision model, which a note
         # cannot append to. Reversed, this once composed away a whole feature (the retired
         # canvas readings) and the unit test never noticed, because it called the step directly.
-        out.append(_with_attachments(_with_diagrams(message)))
+        out.append(
+            {**_with_attachments(_with_diagrams(message)), **_noted(message, "_wake", "_asked", "_picture")}
+        )
         # The present-state block this message was sent with on an earlier turn, put back where
         # it went. It is history now, not the present — the ledger counts it with the
         # conversation — but it has to be here, byte for byte, or the prompt stops matching the
@@ -304,6 +307,13 @@ def _replayed(folded: list[dict]) -> list[dict]:
         for snapshot in message.get("_present") or []:
             out.append({"role": "system", "content": snapshot, "_present": True})
     return out
+
+
+def _noted(message: dict, *keys: str) -> dict:
+    """What the loop has to know about a message and the provider never sees: who wrote it, for a
+    fold inside the turn to keep the person's words; what a pointer stands in for, for it to be
+    put back when the fold takes what it points at."""
+    return {key: message[key] for key in keys if message.get(key)}
 
 
 def _assemble(out: list[dict], folded: list[dict], conversation_id: str) -> list[dict]:

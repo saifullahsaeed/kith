@@ -85,7 +85,7 @@ class TestTheRequestBetweenTurns:
     def test_the_instruction_is_the_last_message_and_it_is_the_persons_slot(self):
         seen: list[list[dict]] = []
         history.compact(
-            _turns(12), lambda request: seen.append(request) or "", max_chars=5_000, keep_recent=2
+            _turns(12), lambda request: seen.append(request) or "", max_chars=5_000, keep_chars=4_400
         )
 
         last = seen[0][-1]
@@ -161,7 +161,7 @@ class TestARefusedFoldSendsWhatTheLastTurnSent:
         convo = _turns(24, 1000)
         prior = {"through": 8, "text": _a_brief("the first eight")}
 
-        kept, made = history.compact(convo, lambda _request: "", prior, max_chars=5_000, keep_recent=2)
+        kept, made = history.compact(convo, lambda _request: "", prior, max_chars=5_000, keep_chars=4_400)
 
         assert made is None
         assert kept == history._as_sent(convo, 8, prior["text"])
@@ -196,7 +196,7 @@ class TestWhatAFoldCostIsCounted:
         assert kinds == ["compacting", "stats"]
         assert events[1]["purpose"] == "fold" and events[1]["outcome"] == "brief"
         assert events[1]["stats"]["uncachedTokens"] == 100
-        assert folds == 1
+        assert folds == 0, "it worked, so it does not count against the turn"
 
 
 def _a_long_turn(results: int = 40, size: int = 4_000):
@@ -271,10 +271,9 @@ class TestWithinATurn:
         assert sent[0]["tools"] == schemas and sent[0]["choice"] == "auto"
         assert sent[0]["routing"] == "the-turns-routing"
 
-    def test_a_turn_tries_at_most_two_folds_failures_included(self, monkeypatch):
-        """`_MAX_FOLDS` counted the notes in the conversation, and a fold absorbs the notes before
-        it — so the count never passed one — and a failed fold left no notes at all. A summariser
-        that always failed was asked again on every round."""
+    def test_a_summariser_that_keeps_failing_is_asked_twice(self, monkeypatch):
+        """The cap once counted the notes in the conversation, and a failed fold leaves none — so a
+        summariser that always failed was asked again on every round."""
         convo, schemas, room = _a_long_turn()
         calls: list[int] = []
 
@@ -287,14 +286,14 @@ class TestWithinATurn:
         for _ in range(5):
             _events, (_book, folds) = _drive(_make_room(convo, schemas, room, folds=folds))
 
-        assert len(calls) == agent_loop._MAX_FOLDS
-        assert not any(m.get("_folded") for m in convo), "a failed fold leaves the turn as it was"
+        assert len(calls) == agent_loop._MAX_FUTILE_FOLDS
+        assert not any(m.get("_summary") for m in convo), "a failed fold leaves the turn as it was"
 
     def test_nothing_is_announced_when_there_is_nothing_to_fold(self, monkeypatch):
-        """Past the fold point with too few steps of its own to fold — three enormous reads — so
-        there is nothing worth a call. It used to say `compacting` anyway, and the turn was
+        """Past the fold point with nothing in front of what he is in the middle of — one
+        enormous read — so there is nothing worth a call. It used to say `compacting` anyway, and the turn was
         written down as folded."""
-        convo, schemas, room = _a_long_turn(results=3, size=40_000)
+        convo, schemas, room = _a_long_turn(results=1, size=120_000)
         monkeypatch.setattr(agent_loop, "_stream_once", lambda *a, **k: _stream(_a_brief("notes")))
 
         events, (_book, folds) = _drive(_make_room(convo, schemas, room))

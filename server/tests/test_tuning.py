@@ -121,14 +121,14 @@ class TestWriting:
         # Was idle_interval, which no longer exists: it was the 600-second backoff for
         # roaming over an empty board, and roaming is gone. min_gap is the same kind of knob
         # — a live-read number the loop consults every second — so it tests the same thing.
-        before = tuning.value("history_keep_recent")
-        tuning.apply({"history_keep_recent": 7})
+        before = tuning.value("tool_stub_chars")
+        tuning.apply({"tool_stub_chars": 700})
         # The whole reason these are read live rather than snapshotted at import.
-        assert tuning.value("history_keep_recent") == 7 != before
+        assert tuning.value("tool_stub_chars") == 700 != before
 
     def test_a_batch_saves_together(self):
-        tuning.apply({"background_turns": 60, "history_keep_recent": 8})
-        assert (tuning.value("background_turns"), tuning.value("history_keep_recent")) == (60, 8)
+        tuning.apply({"background_turns": 60, "tool_stub_chars": 800})
+        assert (tuning.value("background_turns"), tuning.value("tool_stub_chars")) == (60, 800)
 
     def test_an_unknown_key_is_refused_and_nothing_is_written(self):
         with pytest.raises(ValueError, match="mystery"):
@@ -154,10 +154,10 @@ class TestWriting:
         assert "background_turns" not in json.loads(isolated_tuning.read_text())
 
     def test_reset_with_no_argument_clears_everything(self):
-        tuning.apply({"background_turns": 12, "history_keep_recent": 9.0})
+        tuning.apply({"background_turns": 12, "tool_stub_chars": 900.0})
         tuning.reset()
         assert tuning.value("background_turns") == for_key("background_turns").default
-        assert tuning.value("history_keep_recent") == for_key("history_keep_recent").default
+        assert tuning.value("tool_stub_chars") == for_key("tool_stub_chars").default
 
 
 class TestSnapshot:
@@ -276,7 +276,7 @@ class TestOneWordPerConcept:
 
     The settings page used to say "turn" and "chat message" for the same thing depending which
     tunable you were reading (`background_turns` said "Tool rounds per **turn**", right next to
-    `history_keep_recent` saying "Recent messages kept verbatim" — the label and its own help
+    a since-removed `history_keep_recent` saying "Recent messages kept verbatim" — the label and its own help
     text disagreeing inside one entry). It also used "tick" and "step" for the unattended unit,
     and that whole second unit is now gone.
 

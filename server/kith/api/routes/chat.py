@@ -176,7 +176,7 @@ def fold_now(conversation_id: str):
     # Saving it is enough to make it stick. `compact` skips its "short and never folded" exit the
     # moment a brief exists, and reuses the stored one for as long as the turns since it fit the
     # budget — so the next turn replays the brief plus the recent tail rather than everything.
-    conversations.record_summary(conversation_id, brief["through"], brief["text"])
+    conversations.record_summary(conversation_id, brief["through"], brief["text"], brief["mark"])
     after = _conversation_chars(folded)
     return jsonify(
         {
@@ -811,15 +811,21 @@ def _deliver_steer(conversation_id: str) -> str | dict:
             parts.append(agents.from_person(conversation_id, said)[0] if shown else said)
     # And mail from the agent tree — a handler's instruction, an agent's report or question — on
     # the same boundary, recorded by `agents.take` as it is taken.
-    parts.extend(str(mail["content"]) for mail in agents.take(conversation_id))
+    mail = agents.take(conversation_id)
+    #: The part a fold keeps word for word: what the person said, and what an agent's handler did —
+    #: the handler is that agent's person. Reports and notices are work, and may be summarised.
+    asked = "\n\n".join([*parts, *(str(one["content"]) for one in mail if one["role"] == "user")])
+    parts.extend(str(one["content"]) for one in mail)
     words = "\n\n".join(parts)
+    mixed = {"asked": asked} if asked != words else {}
     if not attached:
-        return {"content": words, "said": shown} if shown else words
+        return {"content": words, "said": shown or words, **mixed} if shown or mixed else words
     # A picture goes in the way one sent with a message does: saved to his inbox, then shown to
     # him if the model can see and pointed at if it cannot. The same step, so the two cannot drift.
     return {
         "content": _with_attachments({"role": "user", "content": words, "attachments": attached})["content"],
         "said": _as_recorded(said, attached),
+        **mixed,
     }
 
 

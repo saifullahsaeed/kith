@@ -330,22 +330,6 @@ TUNABLES: tuple[Tunable, ...] = (
         maximum=4_000_000,
         unit="tokens",
     ),
-    Tunable(
-        key="history_keep_recent",
-        env="KITH_HISTORY_KEEP_RECENT",
-        label="Recent messages kept verbatim",
-        help="How many of your most recent messages stay word-for-word — the tool calls "
-        "each one made included, not just what was said — when older ones are folded into "
-        "a summary. Only yours count: a reminder or a background run reporting back does not. "
-        "Too few and he forgets what he just read or ran; too many and the fold barely shrinks "
-        "anything, since one message's worth of tool calls can be far bigger than a plain "
-        "reply — so they never take more than half the fold point, however many that leaves.",
-        default=5,
-        group="chat",
-        minimum=1,
-        maximum=20,
-        unit="messages",
-    ),
     # -- rhythm ------------------------------------------------------------- #
     # `max_answer_tokens` stood here, labelled "Longest single answer", beside the Conversation
     # page's "Longest single reply" (`num_predict`). Only the second reached the request; the first

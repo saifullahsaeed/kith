@@ -59,7 +59,7 @@ def _asked(messages: list[dict]) -> list[str]:
 class TestTheQuestionsSurvive:
     def test_every_question_from_the_folded_part_is_still_there(self):
         convo = _loud()
-        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_recent=1)
+        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_chars=5_000)
         assert _asked(kept) == ["question 0", "question 1", "question 2", "question 3"]
 
     def test_they_are_word_for_word_rather_than_summarised(self):
@@ -71,20 +71,20 @@ class TestTheQuestionsSurvive:
             {"role": "user", "content": "?"},
             {"role": "assistant", "content": "still CI. " * 400},
         ]
-        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_recent=1)
+        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_chars=5_000)
         assert "ok whats on the milestone, ui and backend, whole extension system" in _asked(kept)
 
     def test_his_own_output_is_still_compressed(self):
         """This is not "stop folding". The mass is his prose and his tool results, and that is
         exactly what the fold is for."""
         convo = _loud()
-        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_recent=1)
+        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_chars=5_000)
         assert len(kept) < len(convo)
         assert sum(1 for m in kept if m.get("role") == "tool") <= 1
 
     def test_the_brief_still_leads(self):
         convo = _loud()
-        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_recent=1)
+        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_chars=5_000)
         assert kept[0]["role"] == "system"
         assert history._SUMMARY_HEADER in str(kept[0]["content"])
 
@@ -92,7 +92,7 @@ class TestTheQuestionsSurvive:
         """Chronological. The brief is the oldest thing, then what was asked, then whatever was
         kept verbatim — anything else reads as the questions happening after the recent work."""
         convo = _loud()
-        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_recent=1)
+        kept, _ = history.compact(convo, _brief, {}, max_chars=1, keep_chars=5_000)
         roles = _roles(kept)
         assert roles[0] == "system"
         assert roles[1] == "user"
@@ -101,9 +101,9 @@ class TestTheQuestionsSurvive:
         """The cheap path — no model call — had the same hole, and it is the path most turns
         actually take."""
         convo = _loud()
-        _, made = history.compact(convo, _brief, {}, max_chars=1, keep_recent=1)
+        _, made = history.compact(convo, _brief, {}, max_chars=1, keep_chars=5_000)
         assert made is not None
-        again, fresh = history.compact(convo, _brief, made, max_chars=10_000_000, keep_recent=1)
+        again, fresh = history.compact(convo, _brief, made, max_chars=10_000_000, keep_chars=5_000)
         assert fresh is None, "this is the reuse path, not a second fold"
         assert _asked(again), "the questions survive the reuse path as well"
 
@@ -137,5 +137,5 @@ class TestItStaysCheap:
 
     def test_nothing_changes_for_a_conversation_too_short_to_fold(self):
         convo = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}]
-        kept, made = history.compact(convo, _brief, {}, max_chars=1_000_000, keep_recent=1)
+        kept, made = history.compact(convo, _brief, {}, max_chars=1_000_000, keep_chars=5_000)
         assert kept == convo and made is None

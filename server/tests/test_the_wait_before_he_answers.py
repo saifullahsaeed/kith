@@ -138,7 +138,7 @@ class TestTheRequestThreadDoesNothingSlow:
     def test_the_fold_says_it_is_folding(self, db: Path, feed, monkeypatch):
         """Silence is the failure. A wait you can see is a wait you can forgive."""
         monkeypatch.setattr(
-            route.history, "fold", lambda *a, **k: (list(a[0]), {"through": 2, "text": "a brief"})
+            route.history, "fold", lambda *a, **k: (list(a[0]), {"through": 2, "text": "a brief", "mark": ""})
         )
         monkeypatch.setattr(route, "stream_agent", lambda *a, **k: iter(()))
 
@@ -201,7 +201,9 @@ class TestTheMeterTellsTheTruth:
         size that made the fold necessary, or the one number a person checks is the one number
         that cannot show the problem."""
         monkeypatch.setattr(
-            route.history, "fold", lambda *a, **k: (list(a[0])[:1], {"through": 9, "text": "brief"})
+            route.history,
+            "fold",
+            lambda *a, **k: (list(a[0])[:1], {"through": 9, "text": "brief", "mark": ""}),
         )
         monkeypatch.setattr(route, "stream_agent", lambda *a, **k: iter(()))
 

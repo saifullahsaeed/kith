@@ -4,6 +4,7 @@ Two folds share this. `services.history` folds the older turns of a conversation
 that is stored and replayed on every later turn; `services.compaction` folds the middle of one
 long turn into notes that last until the turn ends. They used to have two instructions, two
 shapes and two ideas of what a failed reply looks like, and only one of them checked at all.
+Since 2026-12-18 they make the same stored brief, from inside a turn or between two.
 
 **The request is the conversation's own prompt, with this appended as its last message.** Both
 folds used to send a fresh two-message request — the instruction as a system message, then the
@@ -27,6 +28,11 @@ real conversation "What was done" went from 6,455 characters to 2,421 and "What 
 carried by `carried`, word for word, and the model is asked only for what is new under them;
 the two that describe the present are rewritten whole each time, because the present is what
 changed.
+
+**Until it is too long to carry.** Added to without end, one real brief went from 27,249 characters
+to 207,782 in eight folds of one day (2026-12-17): ~57k tokens of it on every request, most of it
+the steps of work long finished. So past a size (`history.adds_to`) the earlier brief is replaced
+like the rest of what is folded — one brief is written of both — and adding starts again from there.
 """
 
 from __future__ import annotations
@@ -54,6 +60,11 @@ SECTIONS = (
 #: part that moves, so each fold replaces them.
 ACCUMULATING = SECTIONS[:4]
 
+#: A section the code writes and the model is never asked for: the files the conversation touched.
+#: Counted, not remembered. Written again by each fold made inside a turn, and left out of one made
+#: between turns, where the present-state block carries a fresher list (`touched.manifest`).
+FILES = "Files touched"
+
 #: How many of :data:`SECTIONS` a reply must carry to be taken as a brief. A majority, not all
 #: six: the instruction asks for every one, but a brief that dropped a section is still a brief,
 #: and one with none is not. A brief that lost its tail to the output cap used to pass this with
@@ -71,9 +82,10 @@ MIN_TOKENS = 1_600
 #: 4,000 tokens with "Where it stands" missing, and one ended mid-list ("…deliberately
 #: deferred.\n-"). A cut-off brief was then stored as though it were whole. It is refused now
 #: (`read`), so a ceiling that real briefs reach would turn into a fold that fails on every turn.
-#: A ceiling costs nothing until it is reached, and what bounds a brief's size now is the
+#: It went from 8,000 to 12,000 for a brief written again whole, which is asked for at up to 5,000
+#: words. A ceiling costs nothing until it is reached, and what bounds a brief's size now is the
 #: instruction and the chaining — each fold writes only what is new since the last one.
-MAX_TOKENS = 8_000
+MAX_TOKENS = 12_000
 
 
 def tokens(window: int) -> int:
@@ -124,23 +136,30 @@ _GUIDANCE = {
         "not tried again."
     ),
     "What is still open": (
-        "Questions asked and not answered, work deferred, anything known to be broken, unverified "
-        "or waiting on someone."
+        "Every request of theirs not finished yet, the latest included, each with what is left of "
+        "it. Then questions asked and not answered, findings not acted on yet, work deferred, "
+        "changes not committed or not live, anything known to be broken, unverified or waiting on "
+        "someone."
     ),
     "Where it stands": (
-        "What was being worked on at the moment this text ends, and the next step if there is an obvious one."
+        "What was being worked on at the moment this text ends, and which of their requests it is "
+        "for; what is still running and will report back — agents, background commands, servers; "
+        "the plan's next step; and what they still have to be told."
     ),
 }
 
 
-def instruction(replaces: str, *, earlier: str = "", continuing: bool = False) -> str:
+def instruction(
+    replaces: str, *, earlier: str = "", continuing: bool = False, overgrown: bool = False
+) -> str:
     """The message appended to the prompt to ask for a brief of it.
 
     ``replaces`` names what the brief stands in for, as the subject of a sentence — "The
     conversation above". ``earlier`` is the header an earlier summary already in the prompt is
     marked with, if there is one. With ``continuing`` that summary is a brief of this shape and
-    is kept (see `carried`), so only what is new is asked for; without it, the summary is an
-    older shape that this brief replaces along with everything else.
+    is kept (see `carried`), so only what is new is asked for. With ``overgrown`` it is a brief of
+    this shape that has been added to until it is too long, and is written again as one with what
+    is new. With neither, it is an older shape that this brief replaces along with the rest.
 
     Opens by telling the model to stop, because the message it follows is a conversation that is
     mid-flight and the most natural thing to do with one is to carry on with it — which is what
@@ -175,6 +194,19 @@ def instruction(replaces: str, *, earlier: str = "", continuing: bool = False) -
             "write each of those two whole, as things stand now, keeping whatever in the earlier "
             "ones is still true. Do not summarise the earlier brief again: compressing a summary "
             "is how a conversation forgets.",
+        ]
+    elif earlier and overgrown:
+        lines += [
+            "",
+            f"The summary marked {earlier} above is your own earlier brief. It has been added to until "
+            "it is too long to carry, so this time it is replaced as well: write ONE brief of that "
+            "summary and everything after it together. Keep whole what is still in force or could be "
+            "needed again: each request not finished, every decision, constraint and preference with "
+            "its reason, the exact names, paths, identifiers and figures later work depends on, "
+            "problems not resolved, and what was tried and did not work. Give finished work one line "
+            "each — what it was and where it is now — and leave out its steps, anything said twice, "
+            "and anything later work overtook. Name every file that was made or changed, with a few "
+            "words on what it is for. Aim for about 4,000 words, and never more than 5,000.",
         ]
     elif earlier:
         lines += [
@@ -266,7 +298,7 @@ def _sections(text: str) -> dict[str, str]:
     """The body under each of :data:`SECTIONS`, keyed by heading. Anything before the first
     heading is dropped — it is the preamble ("Here is the brief:") the instruction asks for
     none of."""
-    known = {heading.lower(): heading for heading in SECTIONS}
+    known = {heading.lower(): heading for heading in (*SECTIONS, FILES)}
     found: dict[str, list[str]] = {}
     current: list[str] | None = None
     for line in text.splitlines():
@@ -280,8 +312,19 @@ def _sections(text: str) -> dict[str, str]:
     return {name: "\n".join(body).strip() for name, body in found.items()}
 
 
+def with_files(text: str, files: str) -> str:
+    """``text`` with the list of files the conversation touched under it, when there is one."""
+    return f"{text}\n\n## {FILES}\n{files.strip()}" if text and files.strip() else text
+
+
 def _says_nothing(body: str) -> bool:
     return bool(_NOTHING.fullmatch(body.strip(" \t\n-*•_")) or not body.strip())
+
+
+def _not_in(old: str, new: str) -> str:
+    """The lines of ``new`` that ``old`` does not already have, word for word."""
+    had = {line.strip() for line in old.splitlines()}
+    return "\n".join(line for line in new.splitlines() if not line.strip() or line.strip() not in had)
 
 
 def carried(prior: str, fresh: str) -> str:
@@ -292,6 +335,10 @@ def carried(prior: str, fresh: str) -> str:
     the whole of the last two. The result is always the six sections in order, so every stored
     brief has one shape however the model laid out its reply.
 
+    A line the earlier brief already has is not added again. Told to write only what is new, a model
+    once wrote the whole earlier brief out and the new items after it, and both copies were kept:
+    62,514 characters became 145,805 in one fold.
+
     A present-tense section the model left out keeps the earlier one: a slightly stale "Where it
     stands" is worse than a current one and better than none.
     """
@@ -300,7 +347,7 @@ def carried(prior: str, fresh: str) -> str:
     for heading in SECTIONS:
         old, new = before.get(heading, ""), now.get(heading, "")
         if heading in ACCUMULATING:
-            kept = [part for part in (old, new) if not _says_nothing(part)]
+            kept = [part for part in (old, _not_in(old, new)) if not _says_nothing(part)]
             body = "\n".join(kept)
         else:
             body = new if heading in now else old

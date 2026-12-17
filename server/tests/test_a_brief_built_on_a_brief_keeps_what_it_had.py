@@ -87,7 +87,7 @@ class TestARefoldAsksOnlyForWhatIsNew:
         seen: list[list[dict]] = []
 
         history.compact(
-            convo, lambda request: seen.append(request) or _brief(), prior, max_chars=5_000, keep_recent=2
+            convo, lambda request: seen.append(request) or _brief(), prior, max_chars=5_000, keep_chars=4_400
         )
 
         asked = seen[0][-1]["content"]
@@ -107,7 +107,7 @@ class TestARefoldAsksOnlyForWhatIsNew:
                 ),
                 prior,
                 max_chars=5_000,
-                keep_recent=2,
+                keep_chars=4_400,
             )
             assert made is not None
             prior = made
@@ -128,10 +128,38 @@ class TestARefoldAsksOnlyForWhatIsNew:
             lambda request: seen.append(request) or _brief(done="- all of it"),
             prior,
             max_chars=5_000,
-            keep_recent=2,
+            keep_chars=4_400,
         )
 
         asked = seen[0][-1]["content"]
         assert "ONLY what is new" not in asked
         assert "older summary in a different shape" in asked
         assert made is not None and "talked about the export" not in made["text"]
+
+
+class TestItDoesNotGrowWithoutEnd:
+    """27,249 characters to 207,782 in one day's eight folds, carried on every request."""
+
+    def test_lines_it_already_had_are_not_added_again(self):
+        old = _brief(done="- built lib/router.ts")
+        again = _brief(done="- built lib/router.ts\n- and lib/ports.ts")
+
+        done = brief.carried(old, again).split("## What was done")[1].split("## What was found")[0]
+
+        assert done.count("lib/router.ts") == 1
+        assert "lib/ports.ts" in done
+
+    def test_one_too_long_to_carry_is_written_again_with_what_is_new(self):
+        keep = 10_000
+        long = _brief(done="- a step of finished work\n" * 200)
+        assert len(long) > keep * history._BRIEF_SHARE
+
+        assert "ONE brief" in history.request(long, keep)["content"]
+        assert "ONLY what is new" not in history.request(long, keep)["content"]
+        assert history.joined(long, _brief(done="- all of it"), keep) == _brief(done="- all of it")
+
+    def test_one_that_is_not_is_added_to(self):
+        short = _brief(done="- a step")
+
+        assert "ONLY what is new" in history.request(short, 10_000)["content"]
+        assert "- a step" in history.joined(short, _brief(done="- another"), 10_000)

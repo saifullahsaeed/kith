@@ -1,14 +1,18 @@
 """Folding the old part of a long conversation into a running brief.
 
 History is replayed in full on every turn, so a conversation that runs for days grows a prompt
-without bound. This folds everything but the most recent turns into a brief and keeps the
-recent ones verbatim, which is how the field bounds the same axis (Claude's compaction, Cursor's
-self-summarisation).
+without bound. This folds everything but a small recent stretch into a brief, and keeps that
+stretch and everything the person said word for word — the shape Codex, OpenCode and pi all have.
 
 **Rolling, not per-turn.** Summarising a growing history on every turn would cost a model
-call each time and defeat the point. So a brief, once made, covers the first *N* turns and is
-reused for as long as the prompt it makes stays under the fold point; only when that is crossed
+call each time and defeat the point. So a brief, once made, covers everything before one place
+in the transcript and is reused for as long as the prompt it makes stays under the fold point; only when that is crossed
 is it regenerated, and the new brief is built on the old one (`brief.carried`).
+
+**One fold, made from two places.** Most are made inside a running turn (`services.compaction`),
+where a long job crosses the point; this module makes the same one when a turn opens already past
+it, or when it is asked for (`/fold`). Either way the brief is stored with where it stops, so every
+later turn starts from it.
 
 **One fold point, measured one way.** `fold_at` is the only threshold, and this module and the
 in-turn fold (`agent_loop._make_room`) both compare the whole request against it — every message
@@ -32,6 +36,8 @@ the returned brief — see ``services.turn.prompt`` / ``routes.chat``.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from dataclasses import replace
 from math import inf
@@ -54,6 +60,24 @@ _REPLACES = "The conversation above"
 #: fold's own request, which carries a brief on top of what it folds.
 _MOST_OF_A_WINDOW = 0.8
 
+#: How much of the fold point the recent stretch may take, kept word for word beside the brief.
+#:
+#: A tenth: ~37k tokens at the default, against 15-20k in OpenCode and pi. The fold between turns
+#: kept up to *half*, so it left 200-315k and was due again within the hour. Replayed over a real
+#: 1,243-round chat: at half, 12 folds and 4.4M uncached tokens; at a tenth, 6 and 2.4M, with the
+#: average round a quarter smaller. Between 8k and 60k the cost hardly moves, so the size is for
+#: what he is in the middle of, not for the bill.
+_KEEP_SHARE = 0.1
+
+
+#: How long a brief may be and still be added to, as a share of that recent stretch — ~18k tokens
+#: at the default. Past it the next fold writes one brief of the old and the new together.
+#:
+#: Not lower, because writing it again costs detail: replayed on a real brief of 173,793 characters,
+#: the new one kept about half of the files it named and a sixth of the other exact names. Adding
+#: costs only cached tokens, so it goes on for a few folds between one rewrite and the next.
+_BRIEF_SHARE = 0.5
+
 
 def fold_at(window: int) -> int:
     """How many tokens a request may carry before its history is folded. The one threshold.
@@ -73,6 +97,11 @@ def fold_at(window: int) -> int:
     return min(at, int(window * _MOST_OF_A_WINDOW)) if window > 0 else at
 
 
+def keep_chars(window: int, chars_per_token: float) -> float:
+    """How many characters of the recent stretch a fold keeps word for word."""
+    return fold_at(window) * _KEEP_SHARE * chars_per_token
+
+
 def fold_due(tokens: int, window: int) -> bool:
     """Has a request of this many tokens passed the fold point?"""
     return tokens > fold_at(window)
@@ -89,9 +118,46 @@ def prior_brief(conversation_id: str) -> dict:
     """
     from kith.services import conversations
 
-    briefs = conversations.summaries(conversation_id) if conversation_id else []
+    return standing(conversations.summaries(conversation_id) if conversation_id else [])
+
+
+def standing(briefs: list[dict]) -> dict:
+    """Which of a conversation's briefs is the one in force. See :func:`prior_brief`."""
     good = [one for one in briefs if is_a_brief(one["text"])]
     return (good or briefs or [{}])[-1]
+
+
+def calls(message: dict[str, Any]) -> list[str]:
+    """The names of the tools a message calls."""
+    return [str((call.get("function") or {}).get("name") or "") for call in message.get("tool_calls") or []]
+
+
+def mark(message: dict[str, Any]) -> str:
+    """A fingerprint of a message, for a stored brief to say which one it stops before."""
+    words = message.get("content")
+    said = [message.get("role"), words if isinstance(words, str) else "", message.get("tool_calls") or []]
+    return hashlib.sha256(json.dumps(said, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def covered_by(history: list[dict[str, Any]], prior: dict[str, Any] | None) -> tuple[int, str]:
+    """How much of ``history`` a stored brief covers, and the brief — or ``(0, "")``.
+
+    A stored cursor only means anything against the list it was cut from: if what
+    `conversations.full_messages` produces ever changes shape, the same number can land between a
+    tool call and its result, and replaying from there is a message list a provider refuses
+    outright. So a brief says which message it stops before (`mark`) and is used only while that
+    is still the message there. One from before marks were written was always cut at a message of
+    the person's, and is held to that.
+    """
+    prior = prior or {}
+    covered, text = int(prior.get("through") or 0), str(prior.get("text") or "")
+    if not covered or not text or covered > len(history):
+        return 0, ""
+    if covered == len(history):
+        return covered, text
+    there = history[covered]
+    fits = mark(there) == prior["mark"] if prior.get("mark") else there.get("role") == "user"
+    return (covered, text) if fits else (0, "")
 
 
 def _chars_per_token(conversation_id: str) -> float:
@@ -99,9 +165,8 @@ def _chars_per_token(conversation_id: str) -> float:
 
     The in-turn check divides by a ratio calibrated against what the provider billed, and this
     one has to use the same, or the two disagree about where the fold point is. A check here
-    that read a conversation as just under it while the turn read it as just over would leave
-    every turn folding in-turn — a fold that is thrown away when the turn ends — and none of
-    them folding here, where it is kept.
+    that read a conversation as just under it while the turn read it as just over would have
+    one of them folding what the other had just called small enough.
     """
     if not conversation_id:
         return SEED_CHARS_PER_TOKEN
@@ -132,6 +197,11 @@ def _budget(config, conversation_id: str, head_chars: int) -> int:
     """How many characters of history fit under the fold point, beside the head and tools."""
     window = int(getattr(config, "context_window", 0) or 0)
     return max(0, int(fold_at(window) * _chars_per_token(conversation_id)) - head_chars)
+
+
+def _kept_beside(config, conversation_id: str) -> float:
+    window = int(getattr(config, "context_window", 0) or 0)
+    return keep_chars(window, _chars_per_token(conversation_id))
 
 
 def fold(
@@ -165,10 +235,8 @@ def fold(
     a turn defending itself — a fold costs a model call — and the wrong test for a person who
     has just asked: it is the whole reason `/fold` once declined with "not enough here to be
     worth folding" on a conversation of six hundred thousand tokens. Asked for, everything but
-    the recent turns is old enough to summarise; nothing else about the fold changes.
+    the recent stretch is old enough to summarise; nothing else about the fold changes.
     """
-    from kith.services import tuning
-
     frame = framing or (lambda part: list(part))
     budget = _budget(config, conversation_id, _head_chars(config, framing, schemas, tool_chars))
 
@@ -183,8 +251,7 @@ def fold(
         summarize,
         prior_brief(conversation_id),
         max_chars=1 if force else budget,
-        keep_recent=int(tuning.value("history_keep_recent")),
-        keep_chars=budget // 2,
+        keep_chars=_kept_beside(config, conversation_id),
         max_fold_chars=budget,
     )
 
@@ -214,8 +281,6 @@ def fold_dry(
     before it sends. It is exactly "`compact` asked for a summary", so it cannot disagree with
     the real fold about whether one was due.
     """
-    from kith.services import tuning
-
     budget = _budget(config, conversation_id, _head_chars(config, framing, schemas, tool_chars))
     asked: list[bool] = []
     folded, _ = compact(
@@ -223,8 +288,7 @@ def fold_dry(
         lambda _request: asked.append(True) or "",  # never summarise — see above
         prior_brief(conversation_id),
         max_chars=budget,
-        keep_recent=int(tuning.value("history_keep_recent")),
-        keep_chars=budget // 2,
+        keep_chars=_kept_beside(config, conversation_id),
         max_fold_chars=budget,
     )
     return folded, bool(asked)
@@ -309,92 +373,95 @@ def compact(
     prior: dict[str, Any] | None = None,
     *,
     max_chars: float,
-    keep_recent: int,
-    keep_chars: float = inf,
+    keep_chars: float,
     max_fold_chars: float = inf,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
-    """Fold old turns into a brief. Returns ``(messages, new_brief_or_None)``.
+    """Fold the older part of a conversation into a brief. Returns ``(messages, new_brief_or_None)``.
 
-    ``new_brief`` is ``{"through": n, "text": ...}`` when a fresh summary was made and should
-    be persisted, or ``None`` when the history was left as-is or an existing brief was reused.
+    ``new_brief`` is ``{"through": n, "text": ..., "mark": ...}`` when a fresh summary was made and
+    should be persisted, or ``None`` when the history was left as-is or an existing brief was reused.
 
     ``summarize(messages) -> str`` is handed the fold request: the prompt as the last turn sent
     it, up to where this fold ends, with the instruction as the last message. It returns the
     brief, or "" when there is none to be had.
 
     ``max_chars`` is the history's room under the fold point. ``keep_chars`` bounds the recent
-    turns kept verbatim, and ``max_fold_chars`` how much new territory one call may read.
+    stretch kept verbatim, and ``max_fold_chars`` how much new territory one call may read.
 
     Sized with :func:`kith.llm.budget.message_chars` rather than a bare ``len(content)`` —
     ``history`` carries replayed tool calls (see ``conversations.full_messages``), and a
     ``{"role": "assistant", "tool_calls": [...]}`` message has no string ``content`` at all.
     Measuring only string content made one of those invisible, however large its arguments.
-    """
-    prior = prior or {}
-    covered = int(prior.get("through") or 0)
-    earlier = str(prior.get("text") or "")
-    count = len(history)
 
-    # A stored cursor only means anything against the shape it was cut from. Replayed tool
-    # calls (`conversations.full_messages`) changed that shape from under any brief made
-    # before them: the same numeric index that used to land between two turns can now land
-    # inside one — between a tool call and its own result. Replaying from there is not "a
-    # slightly wrong resume point", it is a message list a provider will refuse outright.
-    # Distrust the cursor whenever it no longer points at an actual boundary, and start over
-    # rather than build on a number that has stopped meaning what it once did.
-    if covered and not (covered == count or (covered < count and history[covered].get("role") == "user")):
-        covered, earlier = 0, ""
+    The twin of `compaction.fold`, which makes the same fold inside a running turn. Most folds are
+    made there; this one is for a conversation that was already past the point when a turn opened —
+    a lower setting, a smaller model, a large attachment — and for `/fold`.
+    """
+    covered, earlier = covered_by(history, prior)
+    count = len(history)
 
     # What the last turn sent: the brief, the questions it may not compress, and everything
     # since. Measured whole — the brief and the questions ride on every request too — against
-    # the same room the first fold is judged by.
-    #
-    # Deliberately *not* a message count. An earlier version compared `count - covered`
-    # against a multiple of `keep_recent`, which folds on a made-up turn cadence with no idea
-    # whether the window is anywhere near full: two one-line replies and a 4,000-token tool dump
-    # both count as "one turn" to a message counter. Measured against a real 2-day, 40-fold
-    # conversation, it was still folding every ~9 messages long after the accumulated text was
-    # nowhere near what the window could hold.
+    # the same room the first fold is judged by. Deliberately *not* a message count: two one-line
+    # replies and a 4,000-token tool dump both count as "one turn" to a message counter.
     sent = _as_sent(history, covered, earlier)
     if _chars(sent) <= max_chars:
         return sent, None
 
-    # (Re)fold everything but the most recent turns.
-    cut = _turn_aware_cut(history, keep_recent, keep_chars)
+    cut = cut_at(history, keep_chars)
     # How far past `covered` one call may read. A conversation that fell behind before this
     # ever ran can owe far more new territory than a brief is sized to compress; catching up
     # over a few bounded folds beats one asked to compress all of it into the same few
     # thousand tokens, which is how a brief comes back cut off.
     cut = _capped_cut(history, covered, cut, max_fold_chars)
     if cut <= covered:
-        # Nothing new precedes the protected tail — leave it alone rather than pay for a
+        # Nothing new precedes the recent stretch — leave it alone rather than pay for a
         # summary of nothing, and send what the last turn sent.
         return sent, None
 
     # The prompt the last turn sent, up to the cut: `sent` ends with `history[covered:]`, so the
-    # protected tail is its last `count - cut` items. Nothing after the cut is shown — the brief
+    # recent stretch is its last `count - cut` items. Nothing after the cut is shown — the brief
     # is of exactly what it replaces, and the instruction does not have to say where to stop.
-    continuing = bool(earlier) and is_a_brief(earlier)
-    request = [
-        *sent[: len(sent) - (count - cut)],
-        {
-            "role": "user",
-            "content": brief.instruction(
-                _REPLACES, earlier=_SUMMARY_HEADER if earlier else "", continuing=continuing
-            ),
-        },
-    ]
-    fresh = (summarize(request) or "").strip()
+    asked = request(earlier, keep_chars)
+    fresh = (summarize([*sent[: len(sent) - (count - cut)], asked]) or "").strip()
     if not fresh:
         # Summariser failed — a big prompt beats a broken turn, and the prompt that is sent is
         # the one the last turn sent: its brief, not the whole history the brief replaced.
         return sent, None
-    text = brief.carried(earlier, fresh) if continuing else fresh
-    # The brief covers what he did; these are the questions it was not allowed to compress.
-    return (
-        [_summary_message(text), *_what_they_asked(history, cut), *history[cut:]],
-        {"through": cut, "text": text},
-    )
+    text = joined(earlier, fresh, keep_chars)
+    # A pointer in the recent stretch may be to a result that has just been folded away.
+    from kith.services.turn.history import _settle_pointers
+
+    folded = [*history[:cut], *(dict(message) for message in history[cut:])]
+    tail = folded[cut:]
+    _settle_pointers(tail)
+    folded[cut:] = tail
+    return _as_sent(folded, cut, text), {"through": cut, "text": text, "mark": mark(history[cut])}
+
+
+def adds_to(earlier: str, keep: float) -> bool:
+    """Is the earlier brief one to add to, rather than replace? See `brief`'s "too long to carry"."""
+    return is_a_brief(earlier) and len(earlier) <= keep * _BRIEF_SHARE
+
+
+def request(earlier: str, keep: float) -> dict[str, Any]:
+    """The message appended to a prompt to ask for a brief of it, given the brief already in it."""
+    adding = adds_to(earlier, keep)
+    return {
+        "role": "user",
+        "content": brief.instruction(
+            _REPLACES,
+            earlier=_SUMMARY_HEADER if earlier else "",
+            continuing=adding,
+            overgrown=is_a_brief(earlier) and not adding,
+        ),
+    }
+
+
+def joined(earlier: str, fresh: str, keep: float) -> str:
+    """The brief to keep: the earlier one's lasting sections with the new ones under them, or the
+    new one alone where it was asked to replace the earlier."""
+    return brief.carried(earlier, fresh) if adds_to(earlier, keep) else fresh
 
 
 def _as_sent(history: list[dict[str, Any]], covered: int, earlier: str) -> list[dict[str, Any]]:
@@ -423,6 +490,21 @@ def _theirs(message: dict[str, Any]) -> bool:
     return message.get("role") == "user" and not message.get("_wake") and not message.get("_picture")
 
 
+def _opening(history: list[dict[str, Any]], upto: int) -> int | None:
+    """The message the turn being cut through opened with, or None when the cut is between turns.
+
+    Every turn's opening message carries the present-state block it was sent with, which is how it
+    is told from something said while the turn ran. A cut that lands *on* one — or on the last
+    message there is, which is a turn about to open — leaves nothing of the turn before it.
+    """
+    if upto >= len(history):
+        return None
+    there = history[upto]
+    if there.get("role") == "user" and (there.get("_present") or upto == len(history) - 1):
+        return None
+    return next((i for i in range(upto - 1, -1, -1) if history[i].get("_present")), None)
+
+
 def _what_they_asked(history: list[dict[str, Any]], upto: int) -> list[dict[str, Any]]:
     """The person's own messages from the part being folded away, kept word for word.
 
@@ -433,26 +515,38 @@ def _what_they_asked(history: list[dict[str, Any]], upto: int) -> list[dict[str,
     faithfully summarises the work and drops the questions. One fold turned six turns into
     "CI optimization is pushed in ce06d61", which was true, and lost a question about milestones
     that had never been answered. Neither is fixed by asking the model to try harder — so the
-    questions are not offered to the summariser's judgement at all.
+    questions are never in front of it to drop.
 
-    **Only the person's.** A wake — a reminder firing, a background run coming back — is stored as
-    `system` and replayed in the person's slot, marked `_wake`. Counted here it outweighed them:
+    **Not wakes.** A reminder firing or a background run reporting back is recorded as the
+    harness's and replayed in the person's slot because a request needs something to answer;
     in one conversation wakes were 94% of the characters this kept, so the ceiling below spent
-    itself on the harness talking and dropped the person's oldest real requests first.
+    itself on the harness talking and dropped the person's oldest real requests first. Where one
+    went out joined to something the person said, only their part is kept (`_asked`).
 
     Their words and nothing else rides with them: the present-state block a message was sent with
     is harness context from the moment it was sent, and a copy carried here is not where it was
     sent, so it buys neither accuracy nor cache.
 
+    **Except for the turn still running.** When the cut falls inside a turn, the message that
+    opened it is what the turn is for, whoever wrote it — a wake included — and its present-state
+    block is still the present: his memory, the project, the plan. That one is kept as it was sent.
+
     Costs about one per cent, which is the number that makes this obvious rather than clever.
     """
-    asked = [m for m in history[:upto] if _theirs(m)]
+    opening = _opening(history, upto)
+    asked = [(i, m) for i, m in enumerate(history[:upto]) if i == opening or _theirs(m)]
     kept: list[dict[str, Any]] = []
     spent = 0
-    for message in reversed(asked):  # newest first, so a ceiling drops the oldest
-        words = {"role": "user", "content": message.get("content") or ""}
+    for index, message in reversed(asked):  # newest first, so a ceiling drops the oldest
+        if index == opening:
+            kept.append(message)
+            spent += message_chars(message)
+            continue
+        words = {"role": "user", "content": message.get("_asked") or message.get("content") or ""}
         size = message_chars(words)
         if spent + size > _KEEP_ASKED_CHARS and kept:
+            if opening is not None and index > opening:
+                continue  # what the turn is for is still to come
             break
         kept.append(words)
         spent += size
@@ -469,86 +563,76 @@ def _summary_message(text: str) -> dict[str, Any]:
     return {"role": "system", "content": f"{_SUMMARY_HEADER}\n{text}", "_summary": True}
 
 
-def _turn_starts(history: list[dict[str, Any]]) -> list[int]:
-    """Index of each turn's own user message, in order.
+def brief_in(message: dict[str, Any]) -> str:
+    """The brief inside the message `_summary_message` made of it."""
+    return str(message.get("content") or "").removeprefix(_SUMMARY_HEADER).strip()
 
-    A ``role == "user"`` entry is always exactly one turn boundary and nothing else can be
-    mistaken for one: every synthetic user-role message the live loop injects mid-turn —
-    an in-turn fold's own summary, a picture — lives only in that turn's in-memory ``convo`` and
-    is never written to the transcript as a message, so ``conversations.full_messages`` never
-    manufactures one of these that isn't real. A wake is a boundary too — it starts a turn — and
-    is told apart where that matters (`_theirs`).
+
+def _boundaries(history: list[dict[str, Any]]) -> list[int]:
+    """Every place ``history`` can be cut, in order.
+
+    An assistant message carrying `tool_calls` must be followed by a `tool` message per call:
+    split them and the provider rejects the whole request, which would turn a routine fold into a
+    dead turn. A picture belongs to the result before it.
     """
-    return [i for i, m in enumerate(history) if m.get("role") == "user"]
+    found = []
+    waiting = 0
+    for index, message in enumerate(history):
+        role = message.get("role")
+        if role == "tool":
+            waiting = max(0, waiting - 1)
+            continue
+        if waiting == 0 and role in ("user", "assistant") and not message.get("_picture"):
+            found.append(index)
+        waiting += len(message.get("tool_calls") or [])
+    return found
 
 
-def _turn_aware_cut(history: list[dict[str, Any]], keep_recent: int, keep_chars: float = inf) -> int:
-    """Where to fold up to, keeping at most the last ``keep_recent`` of the person's turns whole.
+def cut_at(history: list[dict[str, Any]], keep: float, before: int | None = None) -> int:
+    """Where a fold ends: as early as leaves at most ``keep`` characters after it, or 0 for nowhere.
 
-    Counts turns, not list items — replayed tool calls make a turn anywhere from two items to
-    hundreds. A cut can safely land on any turn boundary and never needs to check for an open
-    tool call the way the in-turn fold does (``compaction._open_calls_at``): a turn's own calls
-    are always strictly between its opening message and the next one.
+    By size, not by counting turns or messages. Counting turns could not cut inside one, so a
+    conversation whose last turn was a long build either kept all of it or lost even his closing
+    answer; counting messages kept fourteen whether they were a page or a line each.
 
-    **The person's turns, not the harness's.** Wakes are boundaries, and they are kept when they
-    fall inside the protected stretch, but they are not counted towards it. Measured: at one fold
-    the protected tail was five wakes and the new message, so the person's own last request —
-    one turn further back — was folded away while a reminder's prose stayed verbatim.
-
-    **And no more than ``keep_chars`` of them.** A fold is only worth its call if what it leaves
-    is well under the fold point, and the recent turns can be most of a conversation: a turn of
-    heavy reading replays its results whole for the next two turns. Protecting them regardless
-    left a prompt still over the line after a fold, which folds again on the very next turn.
-    The turn being answered is kept whatever it weighs — it is the question.
-
-    ``keep_recent`` is a ceiling on what stays untouched, not a precondition a short
-    conversation must clear before folding is allowed to help: the first turn is never
-    protected, so a conversation with fewer turns than ``keep_recent`` still folds whatever
-    precedes its most recent ones. Only a single turn (or none) has nothing before it to fold,
-    and returns 0.
+    ``before`` is the first index the cut may not reach — by default, past the last message. When
+    even the last exchange is larger than ``keep`` the cut is in front of it: the stretch he is in
+    the middle of is kept whatever it weighs.
     """
-    starts = _turn_starts(history)
-    if len(starts) <= 1:
-        return 0
-    if keep_recent <= 0:
-        return len(history)
-    cut = starts[-1]
-    kept = 1 if _theirs(history[cut]) else 0
-    tail = _chars(history[cut:])
-    for start in reversed(starts[1:-1]):
-        if kept >= keep_recent:
+    limit = len(history) if before is None else before
+    cut = 0
+    size = _chars(history[limit:])
+    end = limit
+    for index in reversed([i for i in _boundaries(history) if 0 < i < limit]):
+        size += _chars(history[index:end])
+        end = index
+        if size > keep and cut:
             break
-        tail += _chars(history[start:cut])
-        if tail > keep_chars:
-            break
-        cut = start
-        kept += 1 if _theirs(history[start]) else 0
+        cut = index
     return cut
 
 
 def _capped_cut(history: list[dict[str, Any]], covered: int, cut: int, ceiling: float) -> int:
-    """The furthest turn boundary between ``covered`` and ``cut`` whose new territory —
-    ``history[covered:boundary]`` — still fits ``ceiling``.
+    """The furthest place between ``covered`` and ``cut`` whose new territory —
+    ``history[covered:place]`` — still fits ``ceiling``.
 
-    ``_turn_aware_cut`` answers "how far *should* this fold reach"; this answers "how much of
-    that can one brief honestly compress". They can disagree by a lot: a conversation that fell
-    behind before folding ever ran on it can owe hundreds of thousands of tokens of new
-    territory, and a brief asked to compress all of it runs into its own output cap.
+    ``cut_at`` answers "how far *should* this fold reach"; this answers "how much of that can one
+    brief honestly compress". They can disagree by a lot: a conversation that fell behind before
+    folding ever ran on it can owe hundreds of thousands of tokens of new territory, and a brief
+    asked to compress all of it runs into its own output cap.
 
-    Always advances at least one turn boundary when ``cut > covered``: a single turn whose own
-    content alone exceeds ``ceiling`` still has to move forward once, rather than stall here
-    permanently waiting for a smaller one that a real conversation will never produce.
+    Always advances at least one place when ``cut > covered``: an exchange larger than the ceiling
+    still has to be got past once, rather than stall here permanently.
     """
     if cut <= covered:
         return cut
-    starts = set(_turn_starts(history))
-    total = 0
     best = covered
-    for i in range(covered, cut):
-        total += message_chars(history[i])
-        if (i + 1) in starts or i + 1 == cut:
-            if total <= ceiling or best == covered:
-                best = i + 1
-            else:
-                break
+    total = 0
+    at = covered
+    for place in [i for i in _boundaries(history) if covered < i <= cut]:
+        total += _chars(history[at:place])
+        at = place
+        if total > ceiling and best > covered:
+            break
+        best = place
     return best

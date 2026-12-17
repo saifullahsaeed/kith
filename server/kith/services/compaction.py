@@ -1,167 +1,179 @@
-"""Fold the middle of a long turn into a summary, once, instead of shaving it every round.
+"""The fold, from inside a running turn: the same one `services.history` makes between turns.
 
-The difference between this and `_compact_tool_history` is shape, not degree, and the shape is
-what matters:
+There were two folds. The one between turns replaced old turns with a brief and kept it; the one
+in here replaced the middle of the running turn and threw its notes away when the turn ended. It
+could not touch what the turn was handed — the whole conversation so far — so on a long chat it
+folded the small part and left the large one. Measured on one real chat (2026-12-17, 19 folds in
+eight hours):
 
-* **Shaving** rewrites a little more of the history on every round, and the point it rewrites
-  moves forward as the conversation grows. So the prompt prefix changes every round, forever,
-  and the cache breakpoint on the last message can never be read. Measured: 7% of a turn
-  byte-identical between consecutive rounds, 93% re-billed uncached — by the mechanism that
-  existed to stop it being re-billed.
-* **Folding** happens once, at a threshold, and produces a *new stable prefix*. The round after
-  a fold is byte-identical to the fold, so caching resumes immediately and stays working for
-  the rest of the turn. It costs one model call, and buys back every round after it.
+* 366,828 tokens folded to 338,929; twice the next request was *larger* than the one before it;
+* two folds a turn were allowed, so after two of those the turn grew to 580,170;
+* the next turn replayed all of it from the transcript — a prompt no host had cached, because the
+  last thing sent was the folded one — and folded it again, reading 0 of 307,167 tokens from cache;
+* and what the person said *while the turn ran* was in the part being folded, so "put 10 agents on
+  it" became prose and the turn went back to answering the message it had opened with.
 
-What is kept verbatim, and why each one:
+Codex, OpenCode and pi each have one fold, allowed mid-turn, written into the conversation, that
+leaves a summary and a small recent stretch. So does this now:
 
-* **everything the turn was handed** — the system prompt, and in a conversation the folded
-  brief, the recent turns, the message being answered and the block about the present. It is
-  the cached head, and it holds the request: losing the actual request is the one unrecoverable
-  loss, and a summary of it is exactly the paraphrase that flattened "discover models through
-  the OpenRouter API" into "add model management" on a real project. This used to keep "the
-  system prompt and the first user message", which in a conversation is the first thing ever
-  said in it — so the message the turn was answering, the brief and the verbatim questions were
-  all folded into prose about them;
-* the last `keep_last` messages — the work in progress, where the detail is still live.
-
-The middle becomes one message. Everything about it is fixed at the moment it is written, so
-it never changes again. The request that writes it is the turn's own prompt up to the cut, with
-the instruction appended — see `services.brief` for why that, and not a transcript of the middle.
+* **The whole history is folded**, earlier turns and this one together, up to a cut chosen by size
+  (`history.cut_at`) rather than by counting messages.
+* **What the person said is kept word for word** (`history._what_they_asked`), including anything
+  said mid-turn, along with the message this turn opened with and its present-state block.
+* **It is saved** (`save`), at the place in the transcript the cut fell on. The next turn builds its
+  prompt from the same brief and the same cut, so it begins with exactly what this one was sending.
+* **The request that writes it is the turn's own prompt** up to the cut with the instruction
+  appended, so it is read from the cache.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from kith.services import brief
-
-#: How many messages at the end of the turn survive untouched. Generous on purpose: these are
-#: the rounds he is actually working in, and a fold that reaches into them replaces detail he
-#: is still using with prose about it.
-KEEP_LAST = 14
-
-#: Below this there is nothing worth folding — the call would cost more than the space it wins.
-MIN_TO_FOLD = 8
-
-_HEADER = "[Earlier steps of this turn, folded into notes to make room:]\n\n"
-
-#: What the notes stand in for, as the instruction's subject. Not "the conversation": the turn's
-#: head — its request, and in a conversation the history before it — is kept, and a brief that
-#: re-told it would pay twice for it.
-_REPLACES = "Everything this turn did above, after the message it is answering,"
+from kith.services import brief, history
 
 
-def _open_calls_at(convo: list[dict[str, Any]]) -> list[int]:
-    """For each index, how many tool calls are still awaiting their result.
+@dataclass(frozen=True)
+class Folded:
+    """A fold that happened: the brief, and the messages after the cut that were kept whole."""
 
-    A cut is only safe where this is zero. An assistant message carrying `tool_calls` must be
-    followed by a `tool` message per call: split them and the provider rejects the whole
-    request, which would turn a routine fold into a dead turn.
+    text: str
+    kept: list[dict[str, Any]]
+
+
+def _head(convo: list[dict[str, Any]]) -> int:
+    """How many messages at the front are not history: the system prompt."""
+    return 1 if convo and convo[0].get("role") == "system" and not convo[0].get("_summary") else 0
+
+
+def _as_history(body: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[int]]:
+    """The turn's messages in the shape the transcript replays them, and where each one was.
+
+    The difference is the present-state block. On the wire it is a message of its own after the
+    one it was sent with; in the history it belongs to that message. `_blocks` keeps the originals
+    so they go back exactly as they came, `_live` and its sizes included.
     """
-    open_now = 0
-    depth = []
-    for message in convo:
-        depth.append(open_now)
-        if message.get("role") == "assistant" and message.get("tool_calls"):
-            open_now += len(message.get("tool_calls") or [])
-        elif message.get("role") == "tool":
-            open_now = max(0, open_now - 1)
-    depth.append(open_now)
-    return depth
+    out: list[dict[str, Any]] = []
+    where: list[int] = []
+    for index, message in enumerate(body):
+        block = message.get("role") == "system" and (message.get("_live") or message.get("_present"))
+        if block and out and out[-1].get("role") == "user":
+            sent_with = out[-1]
+            sent_with["_present"] = [*(sent_with.get("_present") or []), str(message.get("content") or "")]
+            sent_with["_blocks"] = [*(sent_with.get("_blocks") or []), message]
+            continue
+        out.append(dict(message))
+        where.append(index)
+    return out, where
 
 
-def cut_point(convo: list[dict[str, Any]], keep_last: int = KEEP_LAST) -> int:
-    """Where the folded region ends — the largest safe boundary that still keeps `keep_last`.
+def _as_sent(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`_as_history` undone."""
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        out.append({key: value for key, value in message.items() if key not in ("_present", "_blocks")})
+        out.extend(message.get("_blocks") or [])
+    return out
 
-    Returns 0 when there is nothing safe to fold, which the caller must treat as "leave it
-    alone" rather than "fold everything".
+
+def _plan(convo: list[dict[str, Any]], keep_chars: float):
+    """What a fold of this turn would replace: ``(head, past, cut, place, earlier)``, or None.
+
+    None when there is no safe place to cut, or when what the cut takes away beyond what is kept
+    word for word is less than the stretch it leaves — a fold costs a call and the cached prompt,
+    and one that frees a tenth of the room is due again in minutes.
     """
-    depth = _open_calls_at(convo)
-    wanted = len(convo) - keep_last
-    for index in range(min(wanted, len(convo) - 1), 0, -1):
-        if depth[index] == 0 and convo[index].get("role") != "tool":
-            return index
-    return 0
+    head = _head(convo)
+    past, where = _as_history(convo[head:])
+    earlier = ""
+    if past and past[0].get("_summary"):
+        earlier = history.brief_in(past[0])
+    # Never the last message: a fold that left only a steer would have forgotten the work it is
+    # about.
+    cut = history.cut_at(past, keep_chars, before=len(past) - 1)
+    if cut <= (1 if earlier else 0):
+        return None
+    stays = history._what_they_asked(past, cut)
+    freed = history._chars(past[:cut]) - history._chars(stays) - len(earlier)
+    if freed < keep_chars:
+        return None
+    return head, past, cut, where[cut], earlier
 
 
-def _keep_head(convo: list[dict[str, Any]]) -> int:
-    """How many messages at the front are kept as-is: everything the turn was handed.
-
-    In a conversation that ends at the present-state block (`_live`), which the prompt builder
-    always puts last, straight after the message being answered. A turn with no such block — a
-    builder, a sub-agent, a test — was handed a system prompt and one request, and keeps both.
-    """
-    live = [index for index, message in enumerate(convo) if message.get("_live")]
-    if live:
-        return live[-1] + 1
-    head = 1 if convo and convo[0].get("role") == "system" else 0
-    if head < len(convo) and convo[head].get("role") == "user":
-        head += 1
-    return head
+def can_fold(convo: list[dict[str, Any]], keep_chars: float) -> bool:
+    """Is there anything worth folding? Asked before announcing one, so the person is not told a
+    turn is folding when there was nothing to fold."""
+    return _plan(convo, keep_chars) is not None
 
 
-def can_fold(convo: list[dict[str, Any]], keep_last: int = KEEP_LAST) -> bool:
-    """Is there a middle to fold? Asked before announcing one, so the person is not told a turn
-    is folding when there was nothing to fold."""
-    return len(convo) >= MIN_TO_FOLD and cut_point(convo, keep_last) > _keep_head(convo)
+def fold(convo: list[dict[str, Any]], ask, keep_chars: float, files: str = "") -> Folded | None:
+    """Fold `convo` in place. Returns what was made, or None when nothing changed.
 
-
-def _earlier_notes(middle: list[dict[str, Any]]) -> str:
-    """The text of an earlier fold's notes inside the region about to be folded, or ""."""
-    for message in middle:
-        if message.get("_folded"):
-            return str(message.get("content") or "").removeprefix(_HEADER)
-    return ""
-
-
-def fold(
-    convo: list[dict[str, Any]],
-    ask,
-    keep_last: int = KEEP_LAST,
-) -> bool:
-    """Replace the middle of `convo` in place with a summary of it. True if anything changed.
-
-    ``ask(messages) -> str`` makes the one model call and returns the notes, or "" when what came
+    ``ask(messages) -> str`` makes the one model call and returns the brief, or "" when what came
     back is not usable. It is handed the turn's own messages up to the cut with the instruction
     appended, and is injected rather than imported so this is testable without a provider and so
     the caller decides which model, tools and host to spend — which must be the turn's own, or
     the request is not the prompt the host already holds.
 
-    **A failed summary leaves the turn exactly as it was.** This used to replace the middle with
-    a note saying the summary could not be written, which was right when the fold fired at 80% of
-    the window and the room was needed whatever happened. It fires at the fold point now, far
-    below that on a large model, where it is about cost rather than room — and a turn that has
-    lost the results it was working from re-reads them, which costs more than the fold saved.
-    When room genuinely runs out, `_drop_oldest_exchange` is what makes it.
+    ``files`` is the list of files this conversation has touched, written by the code that kept
+    count rather than by the model, which names the ones it remembers.
 
-    A later fold in the same turn keeps the earlier notes' lasting sections as they are and asks
-    only for what is new (`brief.carried`): summarising the previous summary is how the start of a
-    long turn decays to nothing.
+    **A failed summary leaves the turn exactly as it was.** It fires at the fold point, where it is
+    about cost rather than room, and a turn that has lost the results it was working from re-reads
+    them. When room genuinely runs out, `_drop_oldest_exchange` is what makes it.
     """
-    if not can_fold(convo, keep_last):
-        return False
-    head = _keep_head(convo)
-    end = cut_point(convo, keep_last)
-
-    earlier = _earlier_notes(convo[head:end])
-    continuing = brief.is_a_brief(earlier)
-    request = [
-        *convo[:end],
-        {
-            "role": "user",
-            "content": brief.instruction(
-                _REPLACES, earlier=_HEADER.strip() if earlier else "", continuing=continuing
-            ),
-        },
-    ]
+    plan = _plan(convo, keep_chars)
+    if plan is None:
+        return None
+    head, past, cut, place, earlier = plan
     try:
-        notes = str(ask(request) or "").strip()
+        text = str(ask([*convo[: head + place], history.request(earlier, keep_chars)]) or "").strip()
     except Exception:
-        notes = ""
-    if not notes:
-        return False
-    if continuing:
-        notes = brief.carried(earlier, notes)
+        text = ""
+    if not text:
+        return None
+    text = brief.with_files(history.joined(earlier, text, keep_chars), files)
+    kept = past[cut:]
+    front = history._as_sent(past, cut, text)[: -len(kept)]
+    convo[head : head + place] = _as_sent(front)
+    return Folded(text, kept)
 
-    convo[head:end] = [{"role": "user", "content": _HEADER + notes, "_folded": True}]
+
+def save(conversation_id: str, folded: Folded) -> bool:
+    """Write the fold into the transcript, so the next turn starts from it. False if it could not be.
+
+    The brief is stored with where it stops, as a place in `conversations.full_messages` — and the
+    turn's own list is not that list, so the place is found by lining the two up from the end: the
+    kept stretch must be, message for message, the last thing the transcript holds. A message the
+    transcript never had (the loop's own directives) is passed over. If they do not line up nothing
+    is written, and the next turn folds for itself, which is what every turn used to do.
+    """
+    from kith.services import conversations
+
+    kept = [message for message in folded.kept if message.get("role") != "system"]
+    recorded = conversations.full_messages(conversation_id) if conversation_id else []
+    through = len(recorded) - len(kept)
+    if not kept or through < 1:
+        return False
+    if not all(_same(one, other) for one, other in zip(kept, recorded[through:], strict=True)):
+        return False
+    conversations.record_summary(conversation_id, through, folded.text, history.mark(recorded[through]))
     return True
+
+
+def _same(sent: dict[str, Any], recorded: dict[str, Any]) -> bool:
+    """Is this the same message, as the turn holds it and as the transcript does?
+
+    Role and the tool called, and for prose the words. Not a result's text, which may be a pointer
+    on one side and whole on the other, nor a message with a picture, whose words the transcript
+    keeps without its parts.
+    """
+    if sent.get("role") != recorded.get("role"):
+        return False
+    if history.calls(sent) != history.calls(recorded):
+        return False
+    one, other = sent.get("content"), recorded.get("content")
+    if sent["role"] == "tool" or not (isinstance(one, str) and isinstance(other, str)):
+        return True
+    return one.strip() == other.strip()
