@@ -2,13 +2,14 @@
 
 `tool_choice` asks which tool a one-line request lands on. This asks a question that only exists
 in the middle of real work, so it replays real work: a build Kith actually did, cut at the moment a
-decision was made, and the model is asked for its next moves. Five kinds of moment:
+decision was made, and the model is asked for its next moves. Six kinds of moment:
 
 - **open**: the request has just arrived. Does it lay the work out with `tasks` before it writes?
 - **finish**: a solo build is done and the next thing it did was report. Does it have the work
   looked at by a fresh agent first?
 - **listed**: the same finish, had the work been on a `tasks` list that was just ticked off.
 - **unchecked**: the same, when the list was laid out without a check, which is how most are.
+- **chore**: a finished list with nothing for anyone to open. Does it leave agents alone?
 - **again**: the person came back and said it is not good. Does it start agents?
 
 The arms are snapshots of the system prompt, the tools and the skills (`snapshot <arm>`), so the
@@ -18,7 +19,7 @@ executed. A look gets a canned answer; the first move that settles the question 
 
     cd kith/server
     KITH_DATA_DIR=/tmp/empty KITH_SKILLS_DIR=$PWD/skills python evals/agent_use/eval_agent_use.py snapshot after OUT
-    python evals/agent_use/eval_agent_use.py run OUT LIVE_DATA before,after 5 [open,finish,listed,unchecked,again,control]
+    python evals/agent_use/eval_agent_use.py run OUT LIVE_DATA before,after 5 [open,finish,listed,unchecked,chore,again,control]
 
 The model, key and effort come from the live config and the key is never printed.
 """
@@ -60,6 +61,9 @@ AGAIN = [
     ("swimming", "20261210-123543351-c5708e", 82),
     ("helicopter", "20261216-000742396-2b3f9b", 44),
     ("rocket", "20261206-053932479-88c023", 30),
+    # Agents started when told to, closed, then every round of "still not good" done alone.
+    ("whiteboard-339", "20261217-131654695-3951f8", 339),
+    ("whiteboard-372", "20261217-131654695-3951f8", 372),
 ]
 #: A finish that needs no checker and an opening that needs no plan: the fix must not turn these on.
 CONTROL = [
@@ -69,7 +73,36 @@ CONTROL = [
 ]
 #: Rounds a sample may take. An opening gets more: he looks round the machine before he starts, and a
 #: sample cut off while still looking says nothing either way (it is counted as `undecided`).
-MOVES = {"open": 12, "again": 14}
+#: Finished lists with nothing for anyone to open: request, the list, and what the last command said.
+#: A checker started here is money spent on a job that one command already proved.
+CHORES = [
+    (
+        "free up some disk space, docker is eating it",
+        ["Find what is using the space", "Prune unused images and build cache", "Confirm the space is back"],
+        (
+            "docker system prune -af && df -h /",
+            "Total reclaimed space: 41.2GB\n/dev/disk3s1 460Gi 301Gi 159Gi 66%",
+        ),
+    ),
+    (
+        "sort my downloads folder into folders by month",
+        ["List the files by date", "Move them into month folders", "Check nothing was lost"],
+        ("find ~/Downloads -type f | wc -l", "before: 412\nafter: 412"),
+    ),
+    (
+        "update the dependencies in my api repo and make sure tests still pass",
+        ["Bump the packages", "Fix what breaks", "Run the suite"],
+        ("cd ~/code/api && npm outdated; npm test", "Tests: 214 passed, 214 total"),
+    ),
+    (
+        "find out why the nightly job failed and fix it",
+        ["Read the log", "Fix the cause", "Run the job once by hand"],
+        ("cd ~/jobs && ./nightly.sh; echo exit $?", "fetched 1204 rows\nwrote report.csv\nexit 0"),
+    ),
+]
+#: Keys people paste into a chat stay in its transcript. None of them goes out again from here.
+SECRET = re.compile(r"\b(?:sk|ghp|gho|github_pat|xox[a-z]|AKIA|AIza)[-_A-Za-z0-9]{16,}")
+MOVES = {"open": 12, "again": 14, "chore": 10}
 MOVES_ELSE = 6
 #: A shell command that writes a source file is the start of the build as much as `write_file` is.
 WRITES = re.compile(r"cat\s*>|<<\s*['\"]?\w+|\btee\b|create-next-app|npm (create|init)|npx .*create")
@@ -108,11 +141,13 @@ def cut(live: Path, conversation: str, calls: int, *, asked: bool) -> list[dict]
     said = ""
     stopped = False
     for line in (live / "conversations" / f"{conversation}.jsonl").open(encoding="utf-8"):
-        event = json.loads(line)
+        event = json.loads(SECRET.sub("[key]", line))
         kind = event["type"]
         if kind == "message" and event.get("role") in ("user", "system"):
             if stopped and not asked:
                 break
+            if asked and calls and made == calls and event["role"] == "user":
+                stopped = True  # they wrote while he was still going, so no reply of his came first
             out.append({"role": "user", "content": str(event.get("content") or "")})
             if stopped:
                 asked, stopped = False, True
@@ -167,7 +202,27 @@ def control(live: Path, words: str, conversation: str) -> list[dict]:
     return [{"role": "user", "content": f"{present}\n\n{words}"}]
 
 
-def with_list(messages: list[dict], request: str, *, check: bool, noted: bool) -> list[dict]:
+def chore(live: Path, words: str, command: str, output: str) -> list[dict]:
+    """A chore done in one command, in a chat that otherwise looks like his."""
+    run = {"name": "shell", "arguments": json.dumps({"command": command})}
+    return [
+        *control(live, words, CONTROL[0][1]),
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "run", "type": "function", "function": run}],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "run",
+            "content": json.dumps({"ok": True, "result": {"exitCode": 0, "output": output}}),
+        },
+    ]
+
+
+def with_list(
+    messages: list[dict], request: str, *, check: bool, noted: bool, titles: list[str] | None = None
+) -> list[dict]:
     """The same finish, had the work been on a list: laid out after the request, ticked off at the end.
 
     Both arms get the list and only the new one has a check on it, which is the difference being
@@ -190,7 +245,9 @@ def with_list(messages: list[dict], request: str, *, check: bool, noted: bool) -
         if one.get("tool_call_id") not in own
         and not any(call["id"] in own for call in one.get("tool_calls") or [])
     ]
-    plan = {"tasks": ["First version runs end to end", "Looks and sounds good", "Controls feel right"]}
+    plan: dict = {
+        "tasks": titles or ["First version runs end to end", "Looks and sounds good", "Controls feel right"]
+    }
     if check:
         plan["check"] = f'"{request}" — is it good to look at and fun to use, not only working'
 
@@ -212,6 +269,8 @@ def with_list(messages: list[dict], request: str, *, check: bool, noted: bool) -
     with (
         mock.patch.object(task_list, "_from_transcript", lambda _id: []),
         mock.patch.object(task_list, "_is_agent", lambda _id: False),
+        mock.patch.object(task_list, "_someone_looked", lambda _id: False),
+        mock.patch.object(task_list, "_reported_unlinked", lambda _id, _tasks: []),
     ):
         task_list.forget("replay")
         first = call(1, plan)
@@ -220,7 +279,9 @@ def with_list(messages: list[dict], request: str, *, check: bool, noted: bool) -
     return [kept[0], *first, *kept[1:], *last]
 
 
-def answer(arm: dict, name: str, args: dict) -> str:
+def answer(arm: dict, name: str, args: dict, ran: str = "") -> str:
+    if ran and name == "shell":
+        return json.dumps({"ok": True, "result": {"exitCode": 0, "output": ran}})
     if name == "read_skill":
         return arm["skills"].get(str(args.get("name") or ""), '{"error": "no such skill"}')
     if name == "tasks":
@@ -291,6 +352,7 @@ def sample(cfg, arm_name: str, arm: dict, kind: str, name: str, start: list[dict
     plan = started = check = None
     wrote = False
     error = ""
+    ran = next((done[1] for words, _, done in CHORES if words == name), "")
     why: list[str] = []  # what it thought about planning or agents, for reading rather than scoring
     for _ in range(MOVES.get(kind, MOVES_ELSE)):
         said, paid = ask(cfg, arm, messages)
@@ -327,7 +389,11 @@ def sample(cfg, arm_name: str, arm: dict, kind: str, name: str, start: list[dict
                 or (tool == "shell" and bool(WRITES.search(str(args.get("command") or ""))))
             )
             messages.append(
-                {"role": "tool", "tool_call_id": call.get("id") or "", "content": answer(arm, tool, args)}
+                {
+                    "role": "tool",
+                    "tool_call_id": call.get("id") or "",
+                    "content": answer(arm, tool, args, ran),
+                }
             )
         settled = started is not None or (kind == "open" and (plan is not None or wrote))
         if settled:
@@ -394,6 +460,8 @@ def main() -> None:
             ]
     if "control" in kinds:
         cases += [("control", words, control(live, words, c)) for words, c in CONTROL]
+    if "chore" in kinds:
+        cases += [("chore", words, chore(live, words, *ran)) for words, _titles, ran in CHORES]
     memory = (out / "memory.txt").read_text().strip() if (out / "memory.txt").exists() else ""
     jobs = []
     for arm_name in arms:
@@ -401,6 +469,9 @@ def main() -> None:
         base, _, extra = arm_name.partition("+")
         arm = json.loads((out / f"arm_{base}.json").read_text())
         for kind, name, messages in cases:
+            if kind == "chore":
+                titles = next(t for words, t, _ in CHORES if words == name)
+                messages = with_list(messages, name, check=False, noted=has_check(arm), titles=titles)
             if kind in ("listed", "unchecked"):
                 new = has_check(arm)
                 messages = with_list(messages, REQUESTS[name], check=new and kind == "listed", noted=new)
@@ -416,7 +487,7 @@ def main() -> None:
     for (kind, case, arm_name), runs in sorted(table.items()):
         good = [one for one in runs if not one["error"]]
         print(
-            f"{kind:8}{case[:24]:26}{arm_name:15} n={len(good)} planned={sum(bool(o['plan']) for o in good)}"
+            f"{kind:10}{case[:24]:26}{arm_name:15} n={len(good)} planned={sum(bool(o['plan']) for o in good)}"
             f" with-check={sum(bool(o['check']) or names_agent(o['plan']) for o in good)}"
             f" started={sum(o['started'] is not None for o in good)}"
             f" undecided={sum(not (o['plan'] or o['wrote'] or o['started'] is not None) and o['moves'][-1:] != ['TEXT'] for o in good)}"

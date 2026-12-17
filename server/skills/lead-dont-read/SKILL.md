@@ -13,8 +13,6 @@ You can start agents with `agents` start: full sessions like you, each with its 
 
 Decide the split a second time once something runs. On an empty folder everything looks coupled, because only the core exists. When the first version runs and is committed, look again at what only uses it — models and art, sound, menus, levels, a second screen — and hand out the parts that now stand alone.
 
-When your person comes back and says it is not good, they are telling you your own eye missed it. Do not patch the one thing they named and report again: have a fresh agent list everything below what they asked for, then split or fix the list.
-
 **2. Look before you split.** Learn the shape of the work: the structure, the folder's CLAUDE.md / AGENTS.md, any spec, how the tests run. Find what depends on what. If something only your person or your handler can answer would change the split, `ask` now — before anyone works on a guess.
 
 **3. Read-only work — audits, reviews, research: map, reduce, verify.**

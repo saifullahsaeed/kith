@@ -171,6 +171,27 @@ def _is_agent(conversation_id: str) -> bool:
     return bool((agents.row(conversation_id) or {}).get("parent_id"))
 
 
+def _someone_looked(conversation_id: str) -> bool:
+    """Whether any agent of this conversation, on the list or not, has finished and reported."""
+    from kith.services import agents
+
+    return any(agents.state_of(child) in _LOOKED for child in agents.children(conversation_id, closed=True))
+
+
+def _reported_unlinked(conversation_id: str, tasks: list[dict]) -> list[str]:
+    """Agents of this conversation that have reported and are on no step of the list, oldest first."""
+    from kith.services import agents
+
+    named = {
+        str(one.get("agent") or "").casefold() for task in tasks for one in (task, *task.get("steps", []))
+    }
+    return [
+        str(child.get("agent_name") or "")
+        for child in agents.children(conversation_id, closed=True)
+        if agents.state_of(child) in _LOOKED and str(child.get("agent_name") or "").casefold() not in named
+    ]
+
+
 #: States of an agent that has finished looking. A stopped one has not, and will not by itself.
 _LOOKED = ("reported", "closed")
 
@@ -190,6 +211,8 @@ def left_to_check(conversation_id: str, tasks: list[dict], args: dict) -> str:
     if check is None:
         if not finished or args.get("check") is not None or _is_agent(conversation_id):
             return ""
+        if _someone_looked(conversation_id):
+            return ""  # he put the look on the list as a step of his own, which is as good
         return (
             "The list is finished and nobody but you has looked at the result. If your person will "
             "open, play, use or rely on it, set `check` now and have a fresh agent try it before you "
@@ -202,6 +225,14 @@ def left_to_check(conversation_id: str, tasks: list[dict], args: dict) -> str:
         return f'The agent on "{check["id"]}" has reported: fix what it found, then tick it.'
     if state and state != "stopped":
         return f'"{check["id"]}" stays open: {check["agent"]} is still on it ({state}). `agents` wait for it.'
+    unlinked = _reported_unlinked(conversation_id, tasks)
+    if unlinked:
+        # Started without `step`, which 3 of 15 briefs in the replays were. Without this the check
+        # could never be ticked, and the way out would be a second checker.
+        return (
+            f'"{check["id"]}" has no agent linked to it. If {" or ".join(unlinked)} was that look, fix '
+            f'what it found, then `assign` {{"{check["id"]}": "{unlinked[-1]}"}} and tick it in one call.'
+        )
     return (
         f'"{check["id"]}" is next, before you report: nobody but you has looked yet. Start one fresh agent with `step` '
         f'"{check["id"]}", `workspace` "read" (it sees the folder as it is, uncommitted work included) '

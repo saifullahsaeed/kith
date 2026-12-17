@@ -179,6 +179,11 @@ class TestTheFreshCheck:
             lambda _chat, name, closed=False: {"id": "a1"} if name == "eyes" and state["now"] else None,
         )
         monkeypatch.setattr(agents, "state_of", lambda _found: state["now"])
+        monkeypatch.setattr(
+            agents,
+            "children",
+            lambda _chat, closed=False: [{"id": "a1", "agent_name": "eyes"}] if state["now"] else [],
+        )
         return state
 
     def _planned(self, db) -> str:
@@ -212,11 +217,20 @@ class TestTheFreshCheck:
         waiting = _call(db, chat, done=["3"])["result"]
         assert waiting["tasks"][-1]["status"] == "todo" and "eyes" in waiting["note"]
 
-        agent["now"] = "stopped"
+        agent["now"] = "stopped"  # it will not finish by itself, so somebody has to look
         assert "Start one fresh agent" in _call(db, chat, done=["3"])["result"]["note"]
 
         agent["now"] = "reported"
         ticked = _call(db, chat, done=["3"])["result"]
+        assert ticked["tasks"][-1]["status"] == "done" and "note" not in ticked
+
+    def test_a_checker_started_without_its_step_is_linked_not_started_again(self, db, agent):
+        chat = self._planned(db)
+        agent["now"] = "reported"
+        note = _call(db, chat, done=["1", "2", "3"])["result"]["note"]
+        assert "eyes" in note and "`assign`" in note and "Start one fresh agent" not in note
+
+        ticked = _call(db, chat, assign={"3": "eyes"}, done=["3"])["result"]
         assert ticked["tasks"][-1]["status"] == "done" and "note" not in ticked
 
     def test_replanning_keeps_it_last_until_it_is_dropped_on_purpose(self, db):
@@ -242,6 +256,11 @@ class TestTheFreshCheck:
         finished = _call(db, chat, done=["1", "2"])["result"]
         assert "set `check` now" in finished["note"]
         assert all("check" not in t for t in finished["tasks"])
+
+    def test_a_look_he_planned_as_a_step_of_his_own_counts(self, db, agent):
+        """The first real build under this wrote "Fresh-agent playtest" as a task, not a `check`."""
+        agent["now"] = "reported"
+        assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"])["result"]
 
     def test_saying_there_is_nothing_to_check_is_the_end_of_it(self, db):
         assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"], check="")["result"]
