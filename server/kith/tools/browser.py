@@ -198,11 +198,47 @@ LIMITS = {
 MOST = {"files": 10, "sizes": 4}
 
 
+#: What a call says while the app is closed. It names the way back because the first version did
+#: not: on 2026-12-17 the window was shut for half an hour, he started a headless Chrome and wrote
+#: scripts for it, and went on using those after the window was open again. In December five
+#: chats went from this refusal straight to a Chrome of their own.
+NO_WINDOW = (
+    "No window is open: the Kith app is closed, so there is no Browser tab right now. It is back as "
+    "soon as the app is reopened. If a page has to be checked before then, check it another way this "
+    "once and say how; for the next check, call `browser` first again."
+)
+
+#: A command that starts a browser of its own to look at a page: a debugging port, a browser run
+#: headless, or a Playwright or Puppeteer launch typed into a script. `--headless` alone is not
+#: one — Godot and Blender have it too — and neither is running a project's own test suite.
+_OWN_BROWSER = re.compile(
+    r"--remote-debugging-port"
+    r"|(?:chrome|chromium|msedge|microsoft edge|brave)[^\n;|]*--headless"
+    r"|\b(?:chromium|puppeteer)\.launch\(",
+    re.IGNORECASE,
+)
+
+
+def instead_of(command: str) -> str:
+    """What to say beside a command that started its own browser while the Browser tab was there,
+    or "". A remark on what happened, after it ran: a browser of one's own is sometimes right."""
+    from kith.infra import renderer
+
+    if not _OWN_BROWSER.search(command) or not renderer.available():
+        return ""
+    return (
+        "[this started a separate browser, which your person cannot see. The Browser tab is open "
+        "now: `browser` looks, clicks, resizes and runs scripts there, and `private: true` on "
+        "`open` gives a clean page that leaves theirs alone. Use it for the next check.]"
+    )
+
+
 @tool(
     "browser",
     (
-        "The Browser tab: a real browser the person also uses — same pages and logins — driven "
-        "with real mouse and keyboard input. act: open (url; new_tab, private, login), read, "
+        "The Browser tab: a real browser shared with the person: their pages and logins, real "
+        "mouse and keys. Each agent has its own tabs. "
+        "act: open (url; new_tab, private, login), read, "
         "click (ref|text|selector|x,y; button, count), hover, drag (to: {ref|text|x,y|by_x,by_y}), "
         "type (text; into|ref; slowly), press (key or chord, hold ms), scroll (by), wait "
         "(text|selector|url; gone), look (ref|text|selector crop; sizes, full, labels, whole), "
@@ -316,7 +352,7 @@ def browser(path: Path, args: dict):
 
     answer = _browse(act, wanted)
     if answer is None:
-        return {"error": "No window is open, so nothing could do that. Carry on and say what you skipped."}
+        return {"error": NO_WINDOW}
     if answer.get("error"):
         return {"error": str(answer["error"])}
     # Every long text an answer can carry is held to the same cap `read` is: a tool result is read
@@ -429,7 +465,7 @@ def _run(script: str) -> dict:
     def drive(act: str, args: dict) -> dict:
         answer = _browse(act, args, turn)
         if answer is None:
-            return {"error": "No window is open, so nothing could do that."}
+            return {"error": NO_WINDOW}
         return answer
 
     try:
@@ -881,7 +917,7 @@ def _pdf(wanted: dict) -> dict:
 
     answer = _browse("pdf", {})
     if answer is None:
-        return {"error": "No window is open, so nothing could do that. Carry on and say what you skipped."}
+        return {"error": NO_WINDOW}
     if answer.get("error"):
         return {"error": str(answer["error"])}
     data = base64.b64decode(str(answer.get("pdf") or ""))
@@ -907,7 +943,7 @@ def _downloads(wanted: dict) -> dict:
     wanted_id, target = wanted.get("id") or "", wanted.get("path") or ""
     answer = _browse_raw("downloads", {"id": wanted_id} if wanted_id else {})
     if answer is None:
-        return {"error": "No window is open, so nothing could do that. Carry on and say what you skipped."}
+        return {"error": NO_WINDOW}
     if answer.get("error"):
         return {"error": str(answer["error"])}
     if not wanted_id:
@@ -948,7 +984,7 @@ def _storage(wanted: dict) -> dict:
             return {"error": f"{path} could not be read: {missing}"}
     answer = _browse("storage", args)
     if answer is None:
-        return {"error": "No window is open, so nothing could do that. Carry on and say what you skipped."}
+        return {"error": NO_WINDOW}
     if answer.get("error"):
         return {"error": str(answer["error"])}
     out = {key: answer[key] for key in ("url", "title") if answer.get(key)}
@@ -1121,7 +1157,7 @@ def _record(wanted: dict) -> dict:
 
     answer = _browse("record", {"action": wanted["action"]})
     if answer is None:
-        return {"error": "No window is open, so nothing could do that. Carry on and say what you skipped."}
+        return {"error": NO_WINDOW}
     if answer.get("error"):
         return {"error": str(answer["error"])}
     if wanted["action"] == "start":
