@@ -278,6 +278,8 @@ class TestTheLoopActuallyUsesIt:
         calls = {"n": 0}
 
         def fake_stream(convo, config, host, tools=None, tool_choice="auto", routing=None):
+            if str(convo[-1].get("content")).startswith("Stop here."):
+                return iter([])  # a fold, refused: these are about what happens without one
             seen.append([dict(m) for m in convo])
             calls["n"] += 1
             stats = {"promptTokens": prompt_tokens, "responseTokens": 10}
@@ -362,6 +364,8 @@ class TestTheMeterMatchesWhatWasActuallySent:
         calls = {"n": 0}
 
         def fake_stream(convo, config, host, tools=None, tool_choice="auto", routing=None):
+            if str(convo[-1].get("content")).startswith("Stop here."):
+                return iter([])  # a fold, refused: these are about what happens without one
             seen.append([dict(m) for m in convo])
             calls["n"] += 1
             stats = {"promptTokens": prompt_tokens, "responseTokens": 10}

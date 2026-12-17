@@ -30,11 +30,11 @@ from kith.domain.tooling import ToolHost, itself
 from kith.kernel import live_turns, session_context, tool_output
 from kith.llm import ledger, ollama, openai_compat
 from kith.llm.budget import ContextBudget, conversation_chars
-from kith.services import brief, compaction, conversations, history, tuning
+from kith.services import brief, compaction, conversations, history, touched, tuning
 from kith.services.turn import frozen
 from kith.services.turn.history import (
     _CHARS_PER_TOKEN,
-    _MAX_FOLDS,
+    _MAX_FUTILE_FOLDS,
     _compact_call_arguments,
     _compact_images,
     _compact_tool_history,
@@ -615,15 +615,17 @@ def _make_room(
     offload=None,
     routing=None,
     folds: int = 0,
+    conversation_id: str = "",
+    agent_db_path: Path | None = None,
 ) -> Iterator[dict]:
     """Reduce the turn's history until the next request fits. Returns the reading after, and
-    how many folds the turn has now tried.
+    how many folds in a row have bought nothing.
 
     A generator because the fold is worth announcing — it costs a model call and several
     seconds, and before the `compacting` event existed that wait was indistinguishable from a
     slow provider. Driven with ``book, folds = yield from _make_room(...)``, which forwards the
     events and hands back the return value. ``folds`` goes in and comes back out because it is a
-    fact about the turn, not about the history: see `_MAX_FOLDS`.
+    fact about the turn, not about the history: see `_MAX_FUTILE_FOLDS`.
 
     The fold's own call is reported as a `stats` event tagged ``purpose: "fold"``, like every
     model request — which is what puts it on the meter, the transcript and the session budget.
@@ -632,9 +634,10 @@ def _make_room(
 
     Three moves, cheapest first, and the order is the whole design:
 
-    1. **Fold** the middle into a summary. Costs one model call, happens at most `_MAX_FOLDS`
-       times, and produces a *new stable prefix* — the round after a fold is byte-identical to
-       the fold, so caching resumes immediately.
+    1. **Fold** everything but the recent stretch into a brief, the conversation before this turn
+       included, and save it (`compaction`). Costs one model call and produces a *new stable
+       prefix* — the round after a fold is byte-identical to the fold, and so is the next turn's
+       first request, so caching resumes immediately and stays.
     2. **Shave** — stub old tool results, strip bulky call arguments. Lossy, and it rewrites the
        middle of the history every time it runs, so the prefix cache dies with it.
     3. **Drop** whole exchanges. Guaranteed to free room and guaranteed to break the cache,
@@ -673,8 +676,9 @@ def _make_room(
     over = history.fold_due(book.used, config.context_window)
     tight = room.is_tight(conversation_chars(convo, schemas))
     if over or tight:
-        folded = False
-        if folds < _MAX_FOLDS and compaction.can_fold(convo):
+        folded = None
+        keep = history.keep_chars(config.context_window, room.chars_per_token)
+        if folds < _MAX_FUTILE_FOLDS and compaction.can_fold(convo, keep):
             yield {"type": "compacting", "used": book.used, "window": book.window}
             folds += 1
             replies: list[brief.Reply] = []
@@ -684,16 +688,22 @@ def _make_room(
                 replies.append(reply)
                 return reply.text
 
-            folded = compaction.fold(convo, ask)
+            files = (
+                touched.listed(agent_db_path, conversation_id) if agent_db_path and conversation_id else ""
+            )
+            folded = compaction.fold(convo, ask, keep, files)
+            saved = folded is None or not conversation_id or compaction.save(conversation_id, folded)
             for reply in replies:
                 spent = measured(reply.stats)
                 if spent:
                     _record(spent)
-                    yield {"type": "stats", "stats": spent, "purpose": "fold", "outcome": reply.outcome}
-        if not folded and tight:
-            # Either it has been folded as often as is worth paying for, there was no safe place
-            # to cut, or the summary failed and the history was left as it was — and the room is
-            # genuinely running out. Fall back to the older shaving, which is lossy and breaks
+                    # Unsaved means the next turn starts from the whole history again, uncached.
+                    outcome = reply.outcome if saved else f"{reply.outcome}, not saved"
+                    yield {"type": "stats", "stats": spent, "purpose": "fold", "outcome": outcome}
+        if folded is None and tight:
+            # Either folding has stopped buying anything, there was no safe place to cut, or the
+            # summary failed and the history was left as it was — and the room is genuinely
+            # running out. Fall back to the older shaving, which is lossy and breaks
             # the prefix, and is still better than a turn that dies on a 400.
             #
             # Only then. Past the fold point alone is not short of room any more: on a large
@@ -709,6 +719,8 @@ def _make_room(
             _compact_tool_history(convo, offload, window=config.context_window)
             _compact_call_arguments(convo)
         book = take_reading()
+        if folded is not None and not history.fold_due(book.used, config.context_window):
+            folds = 0
 
     # Still tight after folding or shaving — the fold was exhausted, or neither move freed
     # enough room.
@@ -914,7 +926,7 @@ def _run_turn(
     #: Whether the next request must call a tool, because the last one tried to and the provider
     #: could not parse what it wrote. One round only. See `_MALFORMED_CALL`.
     constrain_next = False
-    #: Folds this turn has tried, whether or not they came back with notes. See `_MAX_FOLDS`.
+    #: Folds in a row that failed, or left the request still due one. See `_MAX_FUTILE_FOLDS`.
     folds = 0
     #: Rounds in a row that were nothing but refused repeats. See `_STALLED_ROUNDS_BEFORE_STOPPING`.
     stalled_rounds = 0
@@ -942,7 +954,10 @@ def _run_turn(
         if steer is not None:
             said = steer()
             if isinstance(said, dict):
-                convo.append({"role": "user", "content": said["content"]})
+                asked = said.get("asked")
+                # Who wrote it, for a fold: none of it the person's, or only part of it.
+                whose = {} if asked is None else {"_asked": asked} if asked else {"_wake": True}
+                convo.append({"role": "user", "content": said["content"], **whose})
                 yield {"type": "steered", "text": str(said.get("said") or "")}
             elif said:
                 convo.append({"role": "user", "content": said})
@@ -991,6 +1006,8 @@ def _run_turn(
             offload=offload_result,
             routing=routing,
             folds=folds,
+            conversation_id=conversation_id,
+            agent_db_path=agent_db_path,
         )
 
         # Taken last, so it always describes the request about to be sent — not a reading from
@@ -1295,7 +1312,7 @@ def _run_turn(
                     # of the same app, in this case — so splitting them would put six turns of
                     # nothing between the first and the last.
                     convo.append(answer)
-                    convo.append(conversations.picture_message(images))
+                    convo.append({**conversations.picture_message(images), "_picture": True})
                     continue
                 convo.append(answer)
 

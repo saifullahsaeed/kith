@@ -899,6 +899,24 @@ class TestThePersonTalksToAnAgent:
         )
         assert any("skip the docs" in m["body"] for m in repo.agent_mail.waiting(db, chat))
 
+    def test_a_finished_background_task_is_not_passed_up_as_the_person(self, db, started):
+        """Seen on 2026-12-17: an agent's own finished task reached its handler as "Your person
+        wrote to me directly: Something you started in the background has finished"."""
+        from kith.api.routes import chat as route
+
+        chat, agent = started
+        before = len(repo.agent_mail.waiting(db, chat))
+        live = live_turns.begin(agent["id"])
+        try:
+            route._wake(agent["id"], "Something you started in the background has finished.")
+            route._deliver_steer(agent["id"])
+        finally:
+            live_turns.finish(live)
+
+        last = _transcript(agent["id"])[-1]
+        assert last["role"] == "system" and "From your person" not in last["content"]
+        assert len(repo.agent_mail.waiting(db, chat)) == before, "nothing said to the handler"
+
     def test_your_unread_steer_restarts_an_agent_its_handler_had_stopped_and_it_still_reports(
         self, db, started, monkeypatch
     ):

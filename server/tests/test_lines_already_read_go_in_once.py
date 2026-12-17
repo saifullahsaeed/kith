@@ -29,7 +29,7 @@ import pytest
 
 from kith.domain.chat import Config
 from kith.llm import budget, ledger
-from kith.llm.budget import ContextBudget
+from kith.llm.budget import ContextBudget, conversation_chars
 from kith.services import agent_loop, compaction, tuning
 from kith.services.turn import history
 from kith.tools import computer
@@ -267,12 +267,12 @@ class TestAPointerIsNeverLeftPointingAtNothing:
 
     def test_a_folded_original_brings_the_lines_back(self, root):
         convo, _, pointer = self._pointed(root)
-        # The fold keeps the last fourteen messages; pad after the pointer until the original
-        # falls into the middle it summarises and the pointer does not.
         for offset in range(200, 290, 15):
-            _read(convo, paths=["app.py"], offset=offset, limit=5)
-        assert compaction.fold(convo, lambda prompt: "notes")
-        assert any(m is pointer for m in convo), "the pointer should be in the tail the fold keeps"
+            _read(convo, paths=["app.py"], offset=offset, limit=1)
+        at = next(i for i, m in enumerate(convo) if m is pointer)
+        keep = conversation_chars(convo[at - 1 :])  # the pointer and what follows, not the original
+        assert compaction.fold(convo, lambda prompt: "notes", keep)
+        pointer = next(m for m in convo if m.get("_whole") or m.get("_deduped"))
 
         assert history._settle_pointers(convo) is True
         assert _numbered(pointer) == list(range(20, 80))

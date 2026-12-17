@@ -133,7 +133,7 @@ class TestPastThePointIsNotShortOfRoom:
                     model="m", num_ctx=0, num_predict=0, system="", think=False, context_window=1_000_000
                 ),
                 host="",
-                folds=agent_loop._MAX_FOLDS,
+                folds=agent_loop._MAX_FUTILE_FOLDS,
             )
         )
 
@@ -163,7 +163,7 @@ class TestBothFoldsAgreeWhereThePointIs:
             max_chars=history._budget(
                 _cfg(window), "", history._head_chars(_cfg(window), _frame, _SCHEMAS, 0)
             ),
-            keep_recent=2,
+            keep_chars=500,
         )
         return bool(asked)
 
@@ -173,8 +173,8 @@ class TestBothFoldsAgreeWhereThePointIs:
 
     def test_just_under_neither_folds_and_just_over_both_do(self):
         """The same history, framed as the turn sends it, judged by both checks. A disagreement
-        either way is the failure: under here and over there folds within every turn — a fold
-        thrown away when the turn ends — and never between them, where it is kept."""
+        either way is the failure: one of them would fold what the other had just called small
+        enough."""
         tuning.apply({"fold_at_tokens": 20_000})
         window = 1_050_000
         room = history.fold_at(window) * 3.7
@@ -185,11 +185,10 @@ class TestBothFoldsAgreeWhereThePointIs:
             assert self._within_a_turn_folds(messages, window) is expected, size
 
 
-class TestAFoldLandsUnderThePoint:
-    def test_recent_turns_too_big_to_keep_whole_are_folded_too(self):
-        """Six recent turns protected whatever they weigh, and a turn of heavy reading replays its
-        results whole for the two turns after it: a fold that kept them all could leave the prompt
-        still past the point, and fold again on the very next turn. The tail gets half the room."""
+class TestAFoldLandsWellUnderThePoint:
+    def test_what_is_left_is_a_fraction_of_it(self):
+        """The tail used to get half the room, so a fold that cost a call and the whole cached
+        prompt was due again within the hour. A tenth, and what the person said."""
         convo: list[dict] = []
         for i in range(8):
             convo.append({"role": "user", "content": f"q{i}"})
@@ -200,9 +199,8 @@ class TestAFoldLandsUnderThePoint:
             convo,
             lambda _request: brief.carried("", "## What was done\nall of it"),
             max_chars=budget,
-            keep_recent=6,
-            keep_chars=budget // 2,
+            keep_chars=budget // 10,
         )
 
         assert made is not None
-        assert conversation_chars(kept) <= budget
+        assert conversation_chars(kept) <= budget / 4

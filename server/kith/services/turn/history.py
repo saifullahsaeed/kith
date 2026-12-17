@@ -8,7 +8,7 @@ The one that did not come is `_summarise`, which needs a `Config`, a host and th
 it is a model call wearing a compaction function's clothes, and it stays where the calls are.
 
 Read `llm/ledger.py` and `services/compaction.py` alongside this: the ledger is what decides
-these are needed, and `compaction.fold` is the once-per-turn alternative to shaving that these
+these are needed, and `compaction.fold` is the alternative to shaving that these
 functions are the fallback for.
 """
 
@@ -211,11 +211,14 @@ def _carries_image(message: dict[str, Any]) -> bool:
 #: which missed tool-call arguments — about half of a replayed history — while the fold between
 #: turns measured the same history with them.
 
-#: How many folds a single turn will pay for before it gives up and lets shaving and
-#: `_drop_oldest_exchange` take over. Counted by the turn, attempts included: a fold absorbs the
-#: notes of the one before it, so a count of the notes still in the conversation never passed one
-#: and never stopped anything, and a fold that failed left no note to count at all.
-_MAX_FOLDS = 2
+#: How many folds in a row may buy nothing — fail, or leave the request still past the fold point —
+#: before the turn stops asking and lets shaving and `_drop_oldest_exchange` take over. A summariser
+#: that is down would otherwise be asked again on every round.
+#:
+#: It was a cap on folds per turn, whatever they did, and that was the cause of the largest requests
+#: there were: a turn that had used its two ran on to 580k tokens at whatever a round of that costs.
+#: A fold that works leaves hundreds of rounds before the next is due, so it needs no cap.
+_MAX_FUTILE_FOLDS = 2
 
 
 #: Rough chars-per-token, matching `llm/caching.py`, for sizing the live tool set against a
@@ -299,7 +302,7 @@ def _settle_pointers(convo: list[dict[str, Any]]) -> bool:
 
     A pointer is only as good as what it points at, and three things take results away mid-turn:
     `_compact_tool_history` stubs the oldest once the live set is over budget, `compaction.fold`
-    replaces the middle with a summary, `_drop_oldest_exchange` removes the oldest exchange. Each goes oldest-first, and a pointer always points *back* — so
+    replaces everything but the recent stretch with a brief, `_drop_oldest_exchange` removes the oldest exchange. Each goes oldest-first, and a pointer always points *back* — so
     the thing pointed at is always the first to go, and the pointer, being small, survives it.
     Left alone it would then send him to lines that are no longer anywhere in the conversation.
 

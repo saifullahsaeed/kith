@@ -514,7 +514,8 @@ def take(conversation_id: str) -> list[dict]:
     out = []
     for mail in rows:
         role, text, sender = _render(conversation_id, mail)
-        conversations.record(AGENT_DB_PATH, conversation_id, role, text, extra={"from": sender})
+        extra = {"from": sender} if sender else None
+        conversations.record(AGENT_DB_PATH, conversation_id, role, text, extra=extra)
         out.append({"role": role, "content": text})
     changes.publish("agents", conversation_id)
     return out
@@ -532,7 +533,15 @@ _HEADINGS = {
 }
 
 
-def _render(conversation_id: str, mail: dict) -> tuple[str, str, dict]:
+#: Mail from Kith itself that a running turn should hear: a reminder that fired, a background task
+#: that finished. Its body is already the whole line (`scheduler.DUE`, `scheduler.FINISHED`), so it
+#: is recorded as it stands and with no sender — exactly what waking an idle session records.
+NOTICE = "notice"
+
+
+def _render(conversation_id: str, mail: dict) -> tuple[str, str, dict | None]:
+    if mail.get("kind") == NOTICE:
+        return "system", str(mail.get("body") or "").strip(), None
     from_id = str(mail.get("from_id") or "")
     sender = row(from_id) if from_id else None
     who = label(sender)

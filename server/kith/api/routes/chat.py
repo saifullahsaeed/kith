@@ -176,7 +176,7 @@ def fold_now(conversation_id: str):
     # Saving it is enough to make it stick. `compact` skips its "short and never folded" exit the
     # moment a brief exists, and reuses the stored one for as long as the turns since it fit the
     # budget — so the next turn replays the brief plus the recent tail rather than everything.
-    conversations.record_summary(conversation_id, brief["through"], brief["text"])
+    conversations.record_summary(conversation_id, brief["through"], brief["text"], brief["mark"])
     after = _conversation_chars(folded)
     return jsonify(
         {
@@ -744,15 +744,16 @@ def _wake(conversation_id: str, trigger: str, supervised: turns.Request | None =
     # the loser is a run nobody can stop, and `live_turns.begin` replacing the record is what
     # orphans it.
     #
-    # Steering is the mechanism that already exists for this: text delivered into a running turn
-    # at its next round boundary. `steering.steer`'s own docstring says the caller should have
-    # just asked `live_turns.current`, which is what this is. A wake is the harness changing the
-    # subject, which is a steer with a different author.
+    # It goes as mail from Kith, not as a steer. Both land at the next round boundary; a steer is
+    # the person's own queue, and everything in it is theirs — drawn in the composer as something
+    # they typed and can take back, recorded as their message, and in an agent headed "From your
+    # person" and passed up to its handler as "Your person wrote to me directly". Measured in
+    # December: 22 of 36 notices were in the transcript as the person's words.
     #
-    # Falling through when the steer is refused — the queue is full, or the turn ended between the
-    # check and the call — because a reminder that says nothing is worse than one that says it a
-    # moment later in a turn of its own.
-    if live_turns.current(conversation_id) is not None and steering.steer(conversation_id, trigger):
+    # `post` asks again whether a turn is running, under the conversation's lock: one that ended
+    # since the check above gets the notice in a turn of its own, the way any mail does.
+    if live_turns.current(conversation_id) is not None:
+        agents.post(conversation_id, "", agents.NOTICE, trigger)
         return None
 
     # `system`, not `user`. This was recorded as a message from the person, and it is not one:
@@ -767,7 +768,8 @@ def _wake(conversation_id: str, trigger: str, supervised: turns.Request | None =
     conversations.record(AGENT_DB_PATH, conversation_id, "system", trigger)
     return begin_turn(
         conversation_id,
-        default_config(),
+        # An agent's own model, not the install's: a finished task of its own can wake it.
+        _config_for(conversation_id),
         lambda: _history_for_turn(conversation_id, {"role": "system", "content": trigger}),
         trigger,
         supervised=supervised,
@@ -809,15 +811,21 @@ def _deliver_steer(conversation_id: str) -> str | dict:
             parts.append(agents.from_person(conversation_id, said)[0] if shown else said)
     # And mail from the agent tree — a handler's instruction, an agent's report or question — on
     # the same boundary, recorded by `agents.take` as it is taken.
-    parts.extend(str(mail["content"]) for mail in agents.take(conversation_id))
+    mail = agents.take(conversation_id)
+    #: The part a fold keeps word for word: what the person said, and what an agent's handler did —
+    #: the handler is that agent's person. Reports and notices are work, and may be summarised.
+    asked = "\n\n".join([*parts, *(str(one["content"]) for one in mail if one["role"] == "user")])
+    parts.extend(str(one["content"]) for one in mail)
     words = "\n\n".join(parts)
+    mixed = {"asked": asked} if asked != words else {}
     if not attached:
-        return {"content": words, "said": shown} if shown else words
+        return {"content": words, "said": shown or words, **mixed} if shown or mixed else words
     # A picture goes in the way one sent with a message does: saved to his inbox, then shown to
     # him if the model can see and pointed at if it cannot. The same step, so the two cannot drift.
     return {
         "content": _with_attachments({"role": "user", "content": words, "attachments": attached})["content"],
         "said": _as_recorded(said, attached),
+        **mixed,
     }
 
 

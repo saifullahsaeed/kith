@@ -59,35 +59,42 @@ class TestWhatTheyAskedIsOnlyThem:
         assert history._what_they_asked(convo, 1) == [{"role": "user", "content": "check it"}]
 
 
-class TestTheRecentTurnsAreCountedInTheirTurns:
-    def test_five_wakes_do_not_push_their_last_request_out_of_the_tail(self):
-        """The measured case. With two of their turns protected, the last two are what they
-        typed — and the wakes between them stay, because they happened inside that stretch."""
-        convo = [*_person("an old question"), *_person("their real last request")]
-        for n in range(5):
-            convo += _wake(f"reminder {n}")
-        convo += _person("so, where are we?")
+class TestNoNumberOfWakesLosesTheirLastRequest:
+    """The measured case: the protected tail was five wakes and the new message, so the person's
+    last request — one turn further back — was folded into a summary while a reminder's prose
+    stayed word for word."""
 
-        cut = history._turn_aware_cut(convo, keep_recent=2)
-
-        assert convo[cut]["content"] == "their real last request"
-
-    def test_the_turn_being_answered_is_kept_even_when_it_is_a_wake(self):
-        convo = [*_person("one"), *_person("two"), *_wake("a background run finished")]
-
-        cut = history._turn_aware_cut(convo, keep_recent=1)
-
-        assert cut <= len(convo) - 2, "the wake that opened this turn is still in the tail"
-        assert convo[cut]["content"] == "two", "and one of their own turns with it"
-
-    def test_the_fold_itself_keeps_their_request_verbatim(self):
+    def _convo(self) -> list[dict]:
         convo = [*_person("A" * 2_000), *_person("their real last request " + "B" * 2_000)]
         for n in range(5):
             convo += _wake(f"reminder {n} " + "C" * 2_000)
-        convo += _person("so, where are we?")
+        return convo
 
-        kept, made = history.compact(convo, lambda _request: "the brief", max_chars=1, keep_recent=2)
+    def test_it_is_kept_word_for_word_wherever_the_cut_falls(self):
+        convo = [*self._convo(), *_person("so, where are we?")]
+
+        for keep in (100, 3_000, 9_000):
+            kept, made = history.compact(convo, lambda _request: "the brief", max_chars=1, keep_chars=keep)
+
+            assert made is not None
+            said = [m["content"] for m in kept if m["role"] == "user"]
+            assert [s for s in said if s.startswith("their real last request")], keep
+
+    def test_the_turn_being_answered_is_kept_even_when_it_is_a_wake(self):
+        convo = [*self._convo(), *_wake("a background run finished")[:1]]
+
+        kept, made = history.compact(convo, lambda _request: "the brief", max_chars=1, keep_chars=100)
 
         assert made is not None
-        tail = kept[1 + len(history._what_they_asked(convo, made["through"])) :]
-        assert tail[0]["content"].startswith("their real last request")
+        assert kept[-1]["content"] == "a background run finished"
+
+    def test_a_wake_the_fold_cuts_through_is_kept_because_the_turn_is_about_it(self):
+        wake = {"role": "user", "content": "check the build", "_wake": True, "_present": ["the clock"]}
+        work = [{"role": "assistant", "content": f"step {n} " + "x" * 500} for n in range(10)]
+
+        kept, made = history.compact(
+            [*_person("hello"), wake, *work], lambda _request: "the brief", max_chars=1, keep_chars=1_200
+        )
+
+        assert made is not None and made["through"] > 3
+        assert wake in kept
