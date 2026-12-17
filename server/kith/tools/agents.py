@@ -88,8 +88,8 @@ _START_PARAMS = {
         "type": "string",
         "description": (
             "Where the work is: the project folder or repository they branch from or "
-            "share. Defaults to where you are working; needed when that is the whole "
-            "workspace."
+            "share. Defaults to where you are working, or with no project open, to the one "
+            "you have been writing in."
         ),
     },
     "wait": {
@@ -105,7 +105,8 @@ def start_agents(path: Path, args: dict):
     here = _here()
     if not here:
         return {"ok": False, "error": "Agents can only be started from a conversation."}
-    specs = [one for one in args.get("agents") or [] if isinstance(one, dict)]
+    # None named: the ones a start refused for want of a folder, now that it has one.
+    specs = [one for one in args.get("agents") or [] if isinstance(one, dict)] or agents.kept(here)
     if not specs:
         return {"ok": False, "error": "Name at least one agent and its task."}
     answer = agents.start(here, specs, folder=str(args.get("folder") or ""))

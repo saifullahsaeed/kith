@@ -35,6 +35,7 @@ from pathlib import Path
 from kith.domain.tooling import many
 from kith.infra import workspace
 from kith.infra.db import repositories as repo
+from kith.infra.workspace.git import project_of
 from kith.kernel import session_context
 
 #: Which tools touch a file, and what to call what they did. `read` and `wrote` rather than
@@ -135,6 +136,20 @@ def seen(path: Path, conversation_id: str, limit: int | None = None) -> list[dic
         return []
     rows = repo.touches.touched_files(path, conversation_id, limit)
     return [{**row, "stale": _version(row["path"]) != row["version"]} for row in rows]
+
+
+def written_in(path: Path, conversation_id: str) -> list[Path]:
+    """The projects this conversation has changed files in, the latest first.
+
+    Reads do not count: a project is read for reference without being worked on.
+    """
+    found: dict[Path, None] = {}
+    for row in reversed(repo.touches.touched_files(path, conversation_id)):
+        if row["action"] in ("wrote", "deleted"):
+            project = project_of(row["path"])
+            if project is not None:
+                found.setdefault(project)
+    return list(found)
 
 
 def manifest(path: Path, conversation_id: str) -> str:

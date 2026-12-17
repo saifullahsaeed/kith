@@ -40,7 +40,7 @@ from kith.infra.workspace import worktrees
 from kith.infra.workspace.base import WorkspaceError
 from kith.infra.workspace.paths import base_dir, root
 from kith.kernel import changes, live_turns, session_context, stopping, turns
-from kith.services import conversations, steering, tuning
+from kith.services import conversations, steering, touched, tuning
 from kith.services.turn import stop as turn_stop
 from kith.settings import AGENT_DB_PATH
 
@@ -232,17 +232,33 @@ def _task_of(conversation_id: str) -> str:
 #: The longest agent name. A name is how its handler addresses it, not a description.
 NAME_CHARS = 40
 
+#: The agents a start was refused for want of a folder, by the session that asked. A brief is
+#: thousands of characters and the missing piece is one path, so the retry passes only the path.
+#: In memory: after a restart the retry is told to name its agents, as if none had been kept.
+_kept: dict[str, list[dict]] = {}
+
+
+def kept(handler_id: str) -> list[dict]:
+    """The agents ``handler_id`` asked for and has yet to give a folder."""
+    return _kept.get(handler_id, [])
+
 
 def start(handler_id: str, specs: list[dict], folder: str = "") -> dict:
     """Start agents under ``handler_id``. One entry per spec: what was started, or why not.
 
     ``folder`` is where the work is — the repository the agents branch from, or the folder they
-    share. Defaults to where the handler is working, and is required when that is only the
-    workspace itself (see :func:`_where`).
+    share. Defaults to where the handler is working, or — when that is only the workspace itself —
+    to the one project it has been writing in (see :func:`_where`). Refused when neither says;
+    the specs are then kept for a retry that passes only ``folder`` (:func:`kept`).
     """
-    where = _where(folder)
+    where, worked_out = _where(handler_id, folder)
     if isinstance(where, str):
-        return {"ok": False, "error": where}
+        _kept[handler_id] = specs
+        return {
+            "ok": False,
+            "error": f"{where} Your agents and their tasks are kept: call start again with only `folder`.",
+        }
+    _kept.pop(handler_id, None)
     handler = row(handler_id) or {}
     project_id = repo.conversations.project_of(AGENT_DB_PATH, handler_id)
     started: list[dict] = []
@@ -268,6 +284,8 @@ def start(handler_id: str, specs: list[dict], folder: str = "") -> dict:
             started.append({"name": name, "error": str(exc)})
     changes.publish("agents", root_of(handler_id))
     answer: dict = {"agents": started}
+    if worked_out:
+        answer["working_from"] = f"{where} — the project you have been writing in"
     if left_out:
         shown = ", ".join(left_out[:8]) + (f" and {len(left_out) - 8} more" if len(left_out) > 8 else "")
         answer["note"] = (
@@ -278,13 +296,14 @@ def start(handler_id: str, specs: list[dict], folder: str = "") -> dict:
     return answer
 
 
-def _where(asked: str) -> Path | str:
-    """The folder agents work from, or why it cannot be decided.
+def _where(handler_id: str, asked: str) -> tuple[Path | str, bool]:
+    """The folder agents work from, or why it cannot be decided; and whether it was worked out.
 
-    Named by the caller, or else wherever the caller is working. Refused when that is the bare
-    workspace: a conversation bound to no project works from the workspace root, which is one
-    repository holding many projects — and an agent branched from it gets a checkout of all of
-    them (2.5 GB each, measured on 2026-10-20) and none of the repository the work is actually in.
+    Named by the caller, or else wherever the caller is working. Never the bare workspace: a
+    conversation bound to no project works from the workspace root, which is one repository
+    holding many projects — and an agent branched from it gets a checkout of all of them (2.5 GB
+    each, measured on 2026-10-20) and none of the repository the work is actually in. There the
+    files the conversation has written say where the work is, when they are all in one project.
     """
     text = str(asked or "").strip()
     if text:
@@ -292,14 +311,22 @@ def _where(asked: str) -> Path | str:
         if not chosen.is_absolute():
             chosen = Path(session_context.isolated_base() or base_dir()) / chosen
         if not chosen.is_dir():
-            return f"There is no folder at {chosen}."
-        return chosen
+            return f"There is no folder at {chosen}.", False
+        return chosen, False
     here = Path(session_context.isolated_base() or base_dir())
     try:
         bare = here.resolve() == root().resolve()
     except OSError:
         bare = False
     if bare:
+        projects = touched.written_in(AGENT_DB_PATH, handler_id)
+        if len(projects) == 1:
+            return projects[0], True
+        wrote = (
+            f" You have been writing in {len(projects)} projects: {', '.join(map(str, projects[:6]))}."
+            if projects
+            else ""
+        )
         typed = session_context.sent_from_directory()
         hint = (
             f" This message came from a terminal in {typed} — if the work is there, pass that."
@@ -309,9 +336,9 @@ def _where(asked: str) -> Path | str:
         return (
             "Say which folder the work is in: pass `folder` (the project or repository the agents "
             f"should work from). This conversation is not bound to a project, so it is working from "
-            f"the whole workspace, {here}.{hint}"
-        )
-    return here
+            f"the whole workspace, {here}.{wrote}{hint}"
+        ), False
+    return here, False
 
 
 def _start_one(
@@ -1022,6 +1049,7 @@ def forget(conversation_id: str) -> None:
     agent left running under a conversation that no longer exists would report to nobody, in a
     worktree nobody can reach to clean up.
     """
+    _kept.pop(conversation_id, None)
     for one in [*subtree(conversation_id), *([row(conversation_id)] if is_agent(conversation_id) else [])]:
         if one:
             _close_one(one)

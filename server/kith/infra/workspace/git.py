@@ -14,7 +14,7 @@ from pathlib import Path
 from kith.infra import executables, permissions
 
 from .base import ExecResult, WorkspaceError
-from .paths import base_dir, resolve, root
+from .paths import INTERNAL_DIR, base_dir, internal, resolve, root
 
 #
 # None of his four projects had any. He would say "I redesigned the UI" and there was no way
@@ -127,6 +127,32 @@ def _repo_root(here: Path) -> Path | None:
         if (folder / ".git").exists():
             return folder
     return None
+
+
+def project_of(file: Path | str) -> Path | None:
+    """The project a file belongs to, or None when it is in none.
+
+    Its repository, when that is narrower than the workspace; otherwise the folder of the
+    workspace it is under. None for what is nobody's project: Kith's own records, the workspace's
+    own `.kith`, a file loose in the workspace, and one outside it that no repository holds —
+    which is what a check script in `/tmp` is.
+    """
+    try:
+        here = Path(file).parent.resolve()
+        home = root().resolve()
+        records = internal().resolve()
+    except OSError:
+        return None
+    if here.is_relative_to(records) or here.is_relative_to(home / INTERNAL_DIR):
+        return None
+    repository = _repo_root(here)
+    # The workspace is itself a repository, and may sit inside one; neither names a project.
+    if repository is not None and not home.is_relative_to(repository):
+        return repository
+    if here == home or not here.is_relative_to(home):
+        return None
+    folder = home / here.relative_to(home).parts[0]
+    return folder if folder.is_dir() else None
 
 
 def ensure_repo() -> bool:
