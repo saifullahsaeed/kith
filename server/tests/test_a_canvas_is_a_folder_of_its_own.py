@@ -105,6 +105,30 @@ def test_update_gives_up_after_one_retry():
     assert len(calls) == 2
 
 
+def test_a_write_landing_during_a_load_cannot_be_overwritten_by_it(monkeypatch):
+    canvases.open_or_create("Pricing")
+    real_read = canvases._read_index
+    raced = []
+
+    def read_then_he_writes(folder):
+        content = real_read(folder)
+        if not raced:
+            raced.append(True)
+            # His drag lands after we read the index and before we would have stamped it.
+            canvases._write_atomically(
+                folder / canvases.INDEX,
+                json.dumps({**content, "notes": {"n1": {"text": "dragged"}}}),
+            )
+        return content
+
+    monkeypatch.setattr(canvases, "_read_index", read_then_he_writes)
+    loaded = canvases.load("pricing")
+
+    with pytest.raises(canvases.CanvasConflict):
+        canvases.save(loaded, {**loaded.index, "pages": [{"id": "p1"}]})
+    assert canvases.load("pricing").index["notes"] == {"n1": {"text": "dragged"}}
+
+
 def test_loading_a_canvas_that_is_not_there_says_so():
     with pytest.raises(canvases.CanvasMissing):
         canvases.load("nothing-here")

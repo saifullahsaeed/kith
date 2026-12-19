@@ -130,10 +130,20 @@ def load(slug: str) -> Canvas:
     if not _SLUG.fullmatch(slug or ""):
         raise CanvasMissing(slug)
     folder = ROOT() / slug
-    index = _read_index(folder)
+    # The version is taken BEFORE the content. A writer that lands between the two leaves us
+    # holding newer content labelled with an older version, so our later save is refused (a
+    # spurious conflict, retried) rather than passing the check over a change we never read.
+    # The other order labels old content with the new version: a lost update. External
+    # writers don't take the lock, so the order matters even with it.
+    with _lock:
+        try:
+            version = _version_of(folder / INDEX)
+        except OSError as error:
+            raise CanvasMissing(slug) from error
+        index = _read_index(folder)
     if index is None:
         raise CanvasMissing(slug)
-    return Canvas(slug, folder, index, _version_of(folder / INDEX))
+    return Canvas(slug, folder, index, version)
 
 
 def open_or_create(title: str, project: int | None = None) -> Canvas:
