@@ -148,6 +148,30 @@ def _adhoc_id(paths) -> str:
     return hashlib.sha256("\n".join(listed).encode("utf-8")).hexdigest()[:16]
 
 
+def _in_data_folder(path: Path) -> bool:
+    """Whether `path` is Kith's data folder or inside it.
+
+    Compared by name and then by identity: on a case-insensitive volume (a Mac's, by default)
+    `~/KITH-DATA/api.token` is the same file as `~/kith-data/api.token`, and `resolve()` keeps
+    the case it was given, so the names alone would not match.
+    """
+    data = Path(settings.DATA_DIR).expanduser().resolve()
+    if path == data or path.is_relative_to(data):
+        return True
+    try:
+        mark = data.stat()
+    except OSError:
+        return False  # no data folder, nothing in it to read
+    for folder in (path, *path.parents):
+        try:
+            seen = folder.stat()
+        except OSError:
+            continue
+        if (seen.st_dev, seen.st_ino) == (mark.st_dev, mark.st_ino):
+            return True
+    return False
+
+
 def _not_a_page(path: Path) -> str | None:
     """Why `path` (absolute, resolved) may not be listed in an ad-hoc view, or None if it may."""
     if path.suffix.lower() not in PAGE_SUFFIXES:
@@ -155,8 +179,7 @@ def _not_a_page(path: Path) -> str | None:
     hidden = [part for part in path.parts if part.startswith(".") and part not in OPEN_DOT_FOLDERS]
     if hidden:
         return f"{path} is inside {hidden[0]}, a hidden folder an ad-hoc view does not open"
-    data = Path(settings.DATA_DIR).expanduser().resolve()
-    if path == data or path.is_relative_to(data):
+    if _in_data_folder(path):
         return f"{path} is in Kith's data folder, which no frame may read"
     if not path.is_file():
         return f"{path} is not a file that exists"
@@ -285,10 +308,12 @@ def within(where: Scope, rel: str) -> Path | None:
                 return None
             # Checked again here, so a record written before these rules cannot serve other files.
             return listed if real == listed and _not_a_page(listed) is None else None
-    # An asset directly beside a listed file: not a page, not below it, not a link out of it,
-    # and not a dot-file (`.env` has no suffix, but `.secret.json` would).
+    # An asset directly beside a listed page: not a page, not below it, not a link out of it,
+    # and not a dot-file (`.env` has no suffix, but `.secret.css` would). Only beside a listed
+    # file that is still a page, so an old record naming something else opens no folder.
     asked = where.parent / clean
-    if asked.name.startswith(".") or asked.parent not in {listed.parent for listed in where.files}:
+    beside = {listed.parent for listed in where.files if _not_a_page(listed) is None}
+    if asked.name.startswith(".") or asked.parent not in beside:
         return None
     try:
         real = asked.resolve(strict=True)

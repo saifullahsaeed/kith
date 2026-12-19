@@ -308,10 +308,52 @@ def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
     assert (board["x"], board["w"], board["title"]) == (1200 + canvas_layout.GAP, 1200, "Bee & co")
 
 
+def test_the_data_folder_is_refused_in_any_case(client, headers, tmp_path, monkeypatch):
+    """On a case-insensitive volume `DATA/x.html` is `data/x.html`; the refusal is by identity."""
+    data = tmp_path / "kithdata"
+    data.mkdir()
+    (data / "inside.html").write_text("<p>in the data folder</p>")
+    other = tmp_path / "KITHDATA"
+    if not other.exists():
+        pytest.skip("this volume is case-sensitive: KITHDATA is another folder")
+    monkeypatch.setattr(settings, "DATA_DIR", data)
+
+    answer = client.post("/api/canvas/ticket", json={"files": [str(other / "inside.html")]}, headers=headers)
+
+    assert answer.status_code == 400, answer.get_json()
+    assert "data folder" in answer.get_json()["error"]
+
+
+def test_an_adhoc_index_lays_pages_out_as_a_canvas_does(tmp_path):
+    """The ad-hoc row is laid out here, not by `canvas_layout.add`; for the `.html` pages `add`
+    takes, the two agree board for board."""
+    work = tmp_path / "work"
+    (work / "nested").mkdir(parents=True)
+    (work / "a.html").write_text("<title> Home &amp; away </title><p>a</p>")
+    (work / "b.dc.html").write_text(
+        '<x-dc><template data-dc-preview="1440x2000"></template></x-dc><script type="text/dc-component"></script>'
+    )
+    (work / "nested" / "c.html").write_text("<p>no title</p>")
+    files = [work / "a.html", work / "b.dc.html", work / "nested" / "c.html"]
+    where = canvas_frames.scope(canvas_frames.adhoc(files))
+    assert where is not None and where.parent is not None
+
+    ours = canvas_frames.adhoc_index(where, "View")
+    base = {**ours, "boards": {}, "order": []}
+    theirs, _ = canvas_layout.add(
+        base, [{"file": f.relative_to(where.parent).as_posix()} for f in where.files], where.parent
+    )
+
+    assert ours["order"] == theirs["order"]
+    assert ours["boards"] == theirs["boards"]
+
+
 def test_an_old_record_cannot_serve_other_files(client, tmp_path):
-    """A record written before the listing rules, naming a file that is not a page, opens nothing."""
+    """A record written before the listing rules, naming a file that is not a page, opens
+    nothing: not the file, and not the assets beside it."""
     secret = (tmp_path / "secret.txt").resolve()
     secret.write_text("SECRET")
+    (tmp_path / "beside.css").write_text("p {}")
     ident = canvas_frames._adhoc_id([secret])
     folder = canvases.ROOT() / canvas_frames.ADHOC_DIR
     folder.mkdir(parents=True, exist_ok=True)
@@ -322,6 +364,7 @@ def test_an_old_record_cannot_serve_other_files(client, tmp_path):
 
     assert canvas_frames.scope(ticket) is not None, "the record itself still reads"
     assert canvas_frames.resolve(ticket, "secret.txt") is None
+    assert canvas_frames.resolve(ticket, "beside.css") is None
     answer = client.get(f"/api/canvas/frame/{ticket}/secret.txt")
     assert answer.status_code == 404 and b"SECRET" not in answer.data
 
