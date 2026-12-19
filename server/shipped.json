@@ -11,7 +11,8 @@
     "v0.6.0",
     "v0.7.0",
     "v0.7.1",
-    "v0.8.0"
+    "v0.8.0",
+    "v0.9.0"
   ],
   "paths": {
     "persona/00-who.md": [
@@ -20,14 +21,17 @@
     ],
     "persona/05-where-you-are.md": [
       "80941064f2a2f68fe3a91cfe37e63297638b11ea4d57adff54af23f0f9d6a876",
+      "d2ad44f8568b0f9800e5556baf87006052396e3a040d2151a6862791e07ca4d8",
       "d5e97c14d10048ec8dc98ea1dfb90366b84574a69a25b9649b57dc1ecb682e12"
     ],
     "persona/10-how-you-judge.md": [
       "28c5d7bb6e8c5291a41a41ad473b5bfe0edb51f156896d8d33917f6a9a04bc2a",
       "40f476f1930c973d1ecca979a864e1480f005530e54c33ce820ea27539bab88c",
-      "b2821c54d0953b96b66a281a7220d4f3f9bca88b4a02f08cd8b4a2886cb252a1"
+      "b2821c54d0953b96b66a281a7220d4f3f9bca88b4a02f08cd8b4a2886cb252a1",
+      "ed3c66533e0dc4afa95eb47dd25eb628f6fa80095fc38259e3e212e87f4feee6"
     ],
     "persona/15-how-you-work.md": [
+      "413e2facd15e7fe4cf8bce9e2469f1f313e110d940863be09172b98bc30546d4",
       "931fac0024b608138e2384ad64b34c7ee38980abdd852c1f853f8e402a80c20f"
     ],
     "persona/17-asked-to-think.md": [
@@ -37,11 +41,13 @@
       "69cc082c0d27a536b8255a9e55d79300cc7aba9c3a74f8562f8fa215bbbd8c63",
       "708307cfa637a4c1827de50a928ffcb7cf2063df69abfb8eeb4365acbe51fb24",
       "c7010b31ba7df20a60778176475f57915260a152c77471124046f0aa22db2923",
+      "d1d21ea3e17bc71d391dca403baa8c340065ba592fe185b2e9731ee143322bdc",
       "d3e23b2a79e0a165f8c595e48724dffda970dc54919e0177ced0e290e27a6883",
       "d9a985073b0e14f323c8f145bdc903440cb74c392f19c0868ca6a20cb5d13d88"
     ],
     "persona/25-what-you-draw.md": [
       "6a837deb567ae32e31ca6397e2d9e29070de03faa7d0c696ff3f5297b0a7f0a3",
+      "9aea07c9e0d35a785f3595f49e37d099b9fbc632106307862a947732ae0ec871",
       "fcc24ef26b05a89584df60ce696b0b228e5cd5bb86780bc3e3cd6243641e84de"
     ],
     "persona/30-how-you-read.md": [
@@ -49,17 +55,20 @@
       "26dae4a06b68bb368247ea807893a23401f8d1a3f9f682876e251f483362f17e",
       "4987917128070dc0a69f5bee857050f5d3265abd42dd4c0d2fd0f08d0643d141",
       "636cb7ba369d12f6b5ff6f1ef1ffa401f143723dbbd1f91ed4871e8d0526b261",
+      "828352500f9bb54dcca36b158236ba7966ff10a4fa15d28d69d7500817f98c84",
       "bcf4d9b523cdc87dea8cc61386f2b8f91bad8cbfd530ad80825c81f24e0bf8ce",
       "e66fb67b306c6595f92c5f334744ef0d5df48a64f2af187899bd2e81604a6b34",
       "f9ad2132aca501d2b5fe13fb002d7277e97fadc7dfa85c2868bb6924b337cb66"
     ],
     "persona/35-how-you-spend-a-round.md": [
       "041211a181505d95cdabc30661404a67d5de0e2c3cfa10733f60571e7892ef56",
+      "3a155db9e0019b29ef0a98d76003d87d64bf7432b73ba33058f7f1fae869f1ec",
       "9a903b0955256b989f7db4e27bbfd5755baf6cd1a566fcfdd3cbb60181376f3f",
       "b12e22ca30391a1aa7b2ff100dd136347fb6b8a4c0341a6317d18c9cd8da1dac",
       "c10109ba220374de05a6abfdf32dfaa5cad6328614c5b61040345af61fc0483d"
     ],
     "persona/README.md": [
+      "3ea426891174f766881b674aa35dea57e1f2b250c20524ef99496b77ab68d5e6",
       "7173c674346c2e038de21d51d47fc0e36a94ef355fb973325da80f34163ec35b",
       "8d6d59ab62c6df61a7f00a4a2c5e8c8c6426e09fdb2f2cf97e5e1704e4890673",
       "9974d84360074daefd7c56374d87e939dca8362243027bb31b4b2e16a0fc6764"
@@ -69,11 +78,13 @@
     ],
     "skills/brainstorming/SKILL.md": [
       "9309e1f8b9922c863de06ea9be666bd92a4b909f0176a03c58112bc633c4b61e",
+      "aaa8db1f40d03a08d9f793c72950ce2c0516921d6698a182923f1a6dfefe7ed8",
       "b80d243a045038e55969dac9fd71962a1db3f4d9c5c8005123404f0388fe5a93",
       "d13198db7e1c23ec7aa4d1c2a3a3fa0fd9c49c97fb6d1bf90b7fbd6fc0d17291"
     ],
     "skills/designing-a-screen/SKILL.md": [
       "52908dbe8e08f3e4a4e8b5964444c5fa4048bf4323ff41e542602ce120d0dbeb",
+      "f3c849c6759a2d4cd0618bcd91d87f5dc8a4e97bf221a9fca621c285b8aa9dc3",
       "f3d0a72ab445e202eaaf06ac0a9e40fdb0741a87af8a3d22c04e7daa50562ebc"
     ],
     "skills/designing-a-screen/icons/LICENSE": [
@@ -83,11 +94,13 @@
       "4ba1f3cf25bc5e37a09a21500ac98168d43a2b6ca58fd7b4e0baa2875c64a6ad"
     ],
     "skills/designing-a-screen/scripts/check_design.py": [
+      "2448a28262feeedf874e16fb87c69a2337bcb76a8b08f81a2b3f44f7365df207",
       "4d6fa076fedabf6107b6fef653ec71e802db6fc128792108393fda084dfd3070",
       "accdd6f03a7a54eb8d8f3d1672f3a5d6f0445a4116fedf338c5aa032907c9cdf"
     ],
     "skills/divide-and-conquer/SKILL.md": [
-      "a6d3351259cf179bae3e946af26f667f8065e5f186054c6c364a5114b69ce159"
+      "a6d3351259cf179bae3e946af26f667f8065e5f186054c6c364a5114b69ce159",
+      "c813c4a8c20c2230ad367874043c861616a4f573b9ed108ebcab22f62bbb523c"
     ],
     "skills/drawing-a-canvas/SKILL.md": [
       "8734fb4d8deb6263689b08f663e3631aae61b374a9aabab338bb53e3f7973b51"
@@ -98,10 +111,15 @@
     ],
     "skills/driving-a-browser/SKILL.md": [
       "3c7f16eae5b4e16e6e8cf4a0aa29f835807850c167952cc02447eceef279c80a",
-      "d48b364ea7369312aa1833e2a3886440d966af24a1eb2719b7f734c38a4cf627"
+      "d48b364ea7369312aa1833e2a3886440d966af24a1eb2719b7f734c38a4cf627",
+      "fd11f32417145f0744153f0b294680a1af6c7287c8597fc1fa55c2c48f1f89f2"
+    ],
+    "skills/driving-a-browser/references/more-tools.md": [
+      "2b5202f38de26716b452fb97f9241cd4aac12c933c135bf683f6d019c9c30b54"
     ],
     "skills/lead-dont-read/SKILL.md": [
-      "51e17437a52a9f377f443f642254277acd8a55cc749415454039de12ca67daef"
+      "51e17437a52a9f377f443f642254277acd8a55cc749415454039de12ca67daef",
+      "9155d86488a9119e66caecf4eef0f543b06180897de682971ae5d0cfdd67f6d4"
     ],
     "skills/running-a-project/SKILL.md": [
       "01e502bc6c08f1d30d006daa7e18696e1799a49b51e5c05b062cdddf0bede347",
