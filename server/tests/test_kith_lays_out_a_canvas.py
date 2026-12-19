@@ -42,6 +42,19 @@ def overlaps(a: dict, b: dict) -> bool:
     return ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
 
 
+def assert_nothing_overlaps(index: dict) -> None:
+    """No two frames intersect, and no sticky sits on a frame (titles sit above their rows)."""
+    boards = list(index["boards"].items())
+    for i, (name, one) in enumerate(boards):
+        for other_name, other in boards[i + 1 :]:
+            assert not overlaps(one, other), (name, other_name)
+    for note_id, note in index["notes"].items():
+        w, h = layout.STICKY_SIZE if note.get("kind") != "title1" else layout.TITLE_SIZE
+        box = {"x": note["x"], "y": note["y"], "w": note.get("w", w), "h": h}
+        for name, board in boards:
+            assert not overlaps(box, board), (note_id, name)
+
+
 def test_three_artboards_fill_a_row(tmp_path):
     index, _ = layout.add(
         fresh(), [desktop("a.dc.html"), desktop("b.dc.html"), desktop("c.dc.html")], tmp_path
@@ -121,10 +134,52 @@ def test_a_tall_frame_joined_to_an_earlier_row_pushes_the_rows_below_it(tmp_path
     assert index["notes"]["t2"]["y"] == before_notes["t2"]["y"] + 600
     assert index["notes"]["t1"]["y"] == 0  # the row's own title stays put
     assert index["notes"]["n3"]["y"] == c["y"]  # c's sticky travels with c
-    boards = list(index["boards"].values())
-    for i, one in enumerate(boards):
-        for other in boards[i + 1 :]:
-            assert not overlaps(one, other), (one, other)
+    assert_nothing_overlaps(index)
+
+
+def test_a_frame_nudged_by_hand_does_not_make_the_next_one_land_on_top(tmp_path):
+    index = fresh()
+    for name in ("a.dc.html", "b.dc.html", "c.dc.html"):
+        index, _ = layout.add(index, [desktop(name)], tmp_path)
+    index = layout.arrange(index, [{"file": "b.dc.html", "y": 10}])
+
+    index, _ = layout.add(index, [desktop("e.dc.html")], tmp_path)
+
+    e = index["boards"]["e.dc.html"]
+    assert e["x"] == 3040 + 1440 + 80 and e["y"] == 0
+    assert_nothing_overlaps(index)
+
+
+def test_a_frame_nudged_into_the_gap_still_blocks_the_next_one(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html"), desktop("b.dc.html")], tmp_path)
+    index = layout.arrange(index, [{"file": "a.dc.html", "y": 300}])  # now the lower-right-most
+
+    index, _ = layout.add(index, [{"file": "m.dc.html", "title": "m", "size": "mobile"}], tmp_path)
+
+    assert index["boards"]["m.dc.html"]["x"] == 1520 + 1440 + 80
+    assert_nothing_overlaps(index)
+
+
+def test_a_sticky_beside_the_last_frame_is_stepped_past(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "s", "text": "check it", "near": "a.dc.html"}])
+
+    index, _ = layout.add(index, [desktop("b.dc.html")], tmp_path)
+
+    sticky = index["notes"]["s"]
+    b = index["boards"]["b.dc.html"]
+    assert b["x"] == sticky["x"] + layout.STICKY_SIZE[0] + 80
+    assert b["y"] == 0
+    assert_nothing_overlaps(index)
+
+
+def test_a_wide_sticky_is_stepped_past_by_its_own_width(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "s", "text": "long", "near": "a.dc.html", "w": 500}])
+
+    index, _ = layout.add(index, [desktop("b.dc.html")], tmp_path)
+
+    assert index["boards"]["b.dc.html"]["x"] == index["notes"]["s"]["x"] + 500 + 80
 
 
 def test_a_title_takes_no_near(tmp_path):
@@ -170,10 +225,7 @@ def test_frames_never_overlap_after_mixed_sizes(tmp_path):
         index, [{"file": "y.dc.html", "title": "y", "size": "tablet", "row": "n1"}], tmp_path
     )
 
-    boards = list(index["boards"].values())
-    for i, one in enumerate(boards):
-        for other in boards[i + 1 :]:
-            assert not overlaps(one, other), (one, other)
+    assert_nothing_overlaps(index)
 
 
 def test_add_reports_files_not_written_yet(tmp_path):

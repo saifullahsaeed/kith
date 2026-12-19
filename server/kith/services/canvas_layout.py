@@ -44,6 +44,9 @@ SIZE_MIN, SIZE_MAX = 40, 10000
 
 FILLS = ("gray", "red", "orange", "green", "teal", "blue", "purple", "pink")
 NOTE_KINDS = ("title1",)
+#: How much room a note takes when it declares no size: the footprint a frame must clear.
+STICKY_SIZE = (240, 200)
+TITLE_SIZE = (600, 120)
 _NOTE_KEYS = ("text", "kind", "x", "y", "w", "maxW", "fill", "page", "by")
 
 
@@ -218,11 +221,68 @@ def _row_ys(index: dict, page: str | None) -> set[int]:
     return {b["y"] for b in _boards_on(index, page)} | {n["y"] + TITLE_BAND for n in _titles_on(index, page)}
 
 
-def _row_start(index: dict, page: str | None, row_y: int) -> int:
-    """Where the next frame of a row goes: 80px right of its rightmost, else under its title."""
-    on_row = [b for b in _boards_on(index, page) if b["y"] == row_y]
-    if on_row:
-        return max(b["x"] + b["w"] for b in on_row) + GAP
+def _bands(index: dict, page: str | None) -> list[tuple[int, int]]:
+    """The vertical bands rows occupy on a page, top to bottom.
+
+    A frame is in a row when its vertical range overlaps the row's, not when its y is equal: he
+    nudges a frame a few px by hand and it is still in its row. Frame spans (and a one-px mark
+    for a title's row, so an empty row exists) merge when they overlap.
+    """
+    spans = sorted(
+        [(b["y"], b["y"] + b["h"]) for b in _boards_on(index, page)]
+        + [(n["y"] + TITLE_BAND, n["y"] + TITLE_BAND + 1) for n in _titles_on(index, page)]
+    )
+    bands: list[tuple[int, int]] = []
+    for top, bottom in spans:
+        if bands and top < bands[-1][1]:
+            bands[-1] = (bands[-1][0], max(bands[-1][1], bottom))
+        else:
+            bands.append((top, bottom))
+    return bands
+
+
+def _band_row_y(index: dict, page: str | None, band: tuple[int, int]) -> int:
+    """The y new frames take in a band: its title's row, else the y most of its frames share."""
+    top, bottom = band
+    for title in _titles_on(index, page):
+        if top <= title["y"] + TITLE_BAND < bottom:
+            return title["y"] + TITLE_BAND
+    ys = [b["y"] for b in _boards_on(index, page) if top <= b["y"] < bottom]
+    return max(sorted(set(ys)), key=ys.count) if ys else top
+
+
+def _last_row_y(index: dict, page: str | None) -> int:
+    bands = _bands(index, page)
+    return _band_row_y(index, page, bands[-1]) if bands else 0
+
+
+def _band_at(index: dict, page: str | None, y: int) -> tuple[int, int]:
+    return next((b for b in _bands(index, page) if b[0] <= y < b[1]), (y, y + 1))
+
+
+def _note_box(note: dict) -> tuple[int, int, int, int]:
+    width, height = TITLE_SIZE if note.get("kind") == "title1" else STICKY_SIZE
+    return note["x"], note["y"], note.get("w", width), height
+
+
+def _next_x(index: dict, page: str | None, row_y: int, height: int) -> int:
+    """Where a frame of this height goes in the row at `row_y`: right of everything in the way.
+
+    "In the way" is any frame or note on the page whose vertical range meets the new frame's —
+    a sticky beside the last frame counts as much as the frame does. A row with nothing in it
+    starts under its title.
+    """
+    rights = [
+        b["x"] + b["w"]
+        for b in _boards_on(index, page)
+        if b["y"] < row_y + height and b["y"] + b["h"] > row_y
+    ]
+    for n in index["notes"].values():
+        x, y, w, h = _note_box(n)
+        if _page_of(index, n) == page and y < row_y + height and y + h > row_y:
+            rights.append(x + w)
+    if rights:
+        return max(rights) + GAP
     titles = [n for n in _titles_on(index, page) if n["y"] + TITLE_BAND == row_y]
     return titles[0]["x"] if titles else 0
 
@@ -292,10 +352,10 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
             row_y = note["y"] + TITLE_BAND
         else:
             page = _resolve_page(new, entry.get("page"))
-            row_y = max(_row_ys(new, page), default=0)  # the page's last row
-        x = _row_start(new, page, row_y)
+            row_y = _last_row_y(new, page)  # the page's last row
 
         width, height = size_of(entry.get("size"), text, file)
+        x = _next_x(new, page, row_y, height)
         board: dict = {
             "x": entry.get("x", x),
             "y": entry.get("y", row_y),
@@ -315,13 +375,16 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
         if "y" not in entry:
             # Taller than everything already in this row: the rows under it move down by the
             # difference so they keep their 500px and nothing overlaps.
+            top, bottom = _band_at(new, page, row_y)
             tallest = max(
-                (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] == row_y),
+                (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] < bottom and b["y"] + b["h"] > top),
                 default=row_y,
             )
             overflow = row_y + height - tallest
             if overflow > 0:
-                new = push_rows_below(new, page, row_y, overflow)
+                # Items inside the row's band (nudged frames, their stickies) stay; rows start
+                # at or after its bottom.
+                new = push_rows_below(new, page, max(tallest - 1, row_y), overflow)
         new["boards"][file] = board
         new["order"].append(file)
         if text is None:
