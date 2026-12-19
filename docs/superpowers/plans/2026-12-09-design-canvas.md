@@ -28,12 +28,19 @@ Read it before any task.
 ## Global Constraints
 
 **Git and the working tree**
-- No commits. On 2026-12-20 the tree was clean on `master` at `ab9cfe7` (Kith 0.10.1), so
-  `git status --short` and `git diff --stat` show exactly this work.
+- **Where the work happens.** All work happens in the worktree
+  `/Users/saifullahsaeed/Desktop/personal/ai-fun/kith/.worktrees/design-canvas`, on branch
+  `design-canvas` (made from `master` at `ab9cfe7`, Kith 0.10.1).
+  - Commit each task there. End every message with the line
+    `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
+  - Never commit to `master`, never push, never touch another worktree.
+  - `server/.venv` and `ui/node_modules` are symlinks into the main checkout. Don't install
+    into them except for Task 6's one `preact` addition (then run `npm install` in the worktree's
+    `ui/`, which writes through the symlink).
 - **Other writers.** Kith and other sessions edit this repo. If `git status` shows files this
   task didn't touch, leave them alone; never revert, reformat or stage them.
-- **Checkpoint** = `git status --short` plus `git diff --stat -- <this task's files>`, confirming
-  only this task's files changed.
+- **Checkpoint** = `git status --short` confirming that only this task's files changed, then a
+  commit of exactly those files.
 
 **What changed since this plan was first written (2026-12-18, `c377d9b`).** The canvas already
 lives in the chat's column:
