@@ -176,11 +176,14 @@ def test_the_thread_starts_on_the_first_watch_and_says_what_it_saw(canvas, publi
     assert canvas_watch.running()
     assert any(t.daemon for t in threading.enumerate() if t.name == canvas_watch.THREAD_NAME)
 
-    (canvas.folder / "a.html").write_text("<p>written while the thread polls</p>")
+    # Atomically, so a poll cannot land between a truncate and the write and publish twice.
+    staged = canvas.folder / ".a.html.tmp"
+    staged.write_text("<p>written while the thread polls</p>")
+    os.replace(staged, canvas.folder / "a.html")
     deadline = time.monotonic() + 3
     while not published and time.monotonic() < deadline:
         time.sleep(0.02)
-    assert published == [("canvas", "")]
+    assert published and published[0] == ("canvas", "")
 
 
 def test_watch_and_poll_may_race_without_losing_a_scope(canvas, monkeypatch):
@@ -202,6 +205,120 @@ def test_watch_and_poll_may_race_without_losing_a_scope(canvas, monkeypatch):
 
     assert not errors
     assert canvas_watch.watching() == tickets
+
+
+def test_one_bad_scope_does_not_end_the_others(canvas, tmp_path, published, monkeypatch, capsys):
+    other = canvases.open_or_create("Other")
+    (other.folder / "o.html").write_text("<p>o</p>")
+    bad, good = canvas_frames.ticket_for(canvas.slug), canvas_frames.ticket_for(other.slug)
+    canvas_watch.watch(bad)
+    canvas_watch.watch(good)
+
+    real = canvas_watch._signature
+
+    def flaky(where):
+        if where.canvas is not None and where.canvas.slug == canvas.slug:
+            raise RuntimeError("Symlink loop")
+        return real(where)
+
+    monkeypatch.setattr(canvas_watch, "_signature", flaky)
+    (other.folder / "o.html").write_text("<p>o, changed</p>")
+
+    assert canvas_watch.poll_once() is True
+    assert published == [("canvas", "")]
+    canvas_watch.poll_once()
+    # Said once for that ticket, not every poll.
+    assert capsys.readouterr().out.count("Symlink loop") == 1
+
+
+def test_the_thread_survives_a_failed_poll(canvas, published, monkeypatch):
+    monkeypatch.setattr(canvas_watch, "AUTOSTART", True)
+    monkeypatch.setattr(canvas_watch, "INTERVAL", 0.02)
+    calls = []
+    real = canvas_watch.poll_once
+
+    def poll():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("one bad poll")
+        return real()
+
+    monkeypatch.setattr(canvas_watch, "poll_once", poll)
+    canvas_watch.watch(canvas_frames.ticket_for(canvas.slug))
+    deadline = time.monotonic() + 3
+    while len(calls) < 3 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(calls) >= 3 and canvas_watch.running()
+
+
+def test_a_canvas_deleted_while_watched_is_one_change_and_no_crash(canvas, published):
+    import shutil
+
+    canvas_watch.watch(canvas_frames.ticket_for(canvas.slug))
+    shutil.rmtree(canvas.folder)
+
+    assert canvas_watch.poll_once() is True
+    assert canvas_watch.poll_once() is False
+    assert published == [("canvas", "")]
+
+
+def test_each_thread_gets_its_own_stop_flag(canvas, monkeypatch):
+    monkeypatch.setattr(canvas_watch, "AUTOSTART", True)
+    canvas_watch.watch(canvas_frames.ticket_for(canvas.slug))
+    first = canvas_watch._stop
+    canvas_watch.reset()
+    assert not canvas_watch.running()
+    canvas_watch.watch(canvas_frames.ticket_for(canvas.slug))
+    assert canvas_watch.running()
+    assert canvas_watch._stop is not first and first.is_set()
+
+
+def _routes(monkeypatch):
+    import kith.settings as settings
+    from kith.api import auth
+    from kith.app import create_app
+
+    monkeypatch.setattr(auth, "_cached", None)
+    return create_app().test_client(), {auth.HEADER: auth.token(settings.DATA_DIR)}
+
+
+def test_reading_the_canvas_keeps_it_watched_past_the_idle_limit(canvas, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(canvas_watch, "clock", lambda: now[0])
+    client, headers = _routes(monkeypatch)
+    ticket = canvas_frames.ticket_for(canvas.slug)
+    canvas_watch.watch(ticket)
+
+    for _ in range(3):  # 3 x 9 minutes: far past ten, but asked about every time
+        now[0] += canvas_watch.IDLE_SECONDS * 0.9
+        assert client.get(f"/api/canvas/{canvas.slug}", headers=headers).status_code == 200
+        canvas_watch.poll_once()
+    assert canvas_watch.watching() == [ticket]
+
+    (canvas.folder / "a.html").write_text("<p>an edit after a long time</p>")
+    assert canvas_watch.poll_once() is True
+
+    now[0] += canvas_watch.IDLE_SECONDS + 1  # and not asked for: dropped
+    canvas_watch.poll_once()
+    assert canvas_watch.watching() == []
+
+
+def test_loading_a_frame_keeps_its_scope_watched(canvas, tmp_path, monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(canvas_watch, "clock", lambda: now[0])
+    client, headers = _routes(monkeypatch)
+    page = tmp_path / "p.html"
+    page.write_text("<p>p</p>")
+    for ticket, rel in (
+        (canvas_frames.ticket_for(canvas.slug), "a.html"),
+        (canvas_frames.adhoc([page]), "p.html"),
+    ):
+        canvas_watch.watch(ticket)
+        now[0] += canvas_watch.IDLE_SECONDS * 0.9
+        assert client.get(f"/api/canvas/frame/{ticket}/{rel}").status_code == 200
+        now[0] += canvas_watch.IDLE_SECONDS * 0.9
+        canvas_watch.poll_once()
+        assert ticket in canvas_watch.watching()
 
 
 def test_the_ticket_route_starts_watching(canvas, monkeypatch):

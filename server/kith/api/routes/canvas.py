@@ -171,6 +171,8 @@ def serve_canvas_frame(ticket: str, rel: str):
     where = canvas_frames.scope(ticket)
     if where is None:
         return _not_found()
+    # A frame being loaded is a pane being looked at; a known scope costs a lock and a dict read.
+    canvas_watch.watch(ticket)
     origin = _origin()
     if origin is None:
         return _error("This request's Host cannot name a frame.", 400)
@@ -221,6 +223,9 @@ def read_canvas(slug: str):
         canvas = canvases.load(slug)
     except canvases.CanvasMissing:
         return _error(f"There is no canvas {slug!r}.", 404)
+    # The window reads this on mount and on every `canvas` change, so it is the proof that
+    # someone is still looking: without it a canvas open for ten minutes stops redrawing.
+    canvas_watch.watch(canvas_frames.ticket_for(slug))
     return jsonify(
         {
             "index": canvas.index,

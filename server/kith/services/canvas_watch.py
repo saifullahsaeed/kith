@@ -62,7 +62,7 @@ class _Watched:
 _lock = threading.Lock()
 _scopes: dict[str, _Watched] = {}
 _thread: threading.Thread | None = None
-_stop = threading.Event()
+_stop: threading.Event | None = None
 
 
 def _adhoc_signature(where: canvas_frames.Scope) -> dict[str, str]:
@@ -143,7 +143,11 @@ def poll_once() -> bool:
         current = list(_scopes.values())
     changed = False
     for one in current:
-        signature = _signature(one.where)
+        try:
+            signature = _signature(one.where)
+        except Exception as failure:  # one bad scope (a link loop, say) must not end the others' updates
+            canvas_frames._say_once(f"watch:{one.ticket}", f"cannot look at {one.ticket}: {failure}")
+            continue
         with _lock:
             if _scopes.get(one.ticket) is not one:
                 continue  # dropped or replaced while the files were being read
@@ -165,10 +169,12 @@ def _run(stop: threading.Event) -> None:
 
 def _start() -> None:
     """Start the thread if it is not running. Called with `_lock` held."""
-    global _thread
+    global _thread, _stop
     if not AUTOSTART or (_thread is not None and _thread.is_alive()):
         return
-    _stop.clear()
+    # A fresh event per thread: a thread told to stop must never be revived by the next start
+    # clearing the flag it is still looking at.
+    _stop = threading.Event()
     _thread = threading.Thread(target=_run, args=(_stop,), name=THREAD_NAME, daemon=True)
     _thread.start()
 
@@ -181,7 +187,8 @@ def reset() -> None:
     """Stop the thread and forget every scope. For tests and shutdown."""
     global _thread
     with _lock:
-        _stop.set()
+        if _stop is not None:
+            _stop.set()
         thread, _thread = _thread, None
         _scopes.clear()
     if thread is not None and thread is not threading.current_thread():
