@@ -206,29 +206,37 @@ def scope(ticket: str) -> Scope | None:
     return Scope(ticket, _project(record.get("project")), files=files, parent=parent, adhoc_id=hit.group(1))
 
 
-def _clean(rel: str) -> str | None:
-    """A relative path a frame asked for, or None if it tries anything but naming a file.
-
-    No absolute paths, no `..`, no empty or `.` segments, no backslashes, and no dot-names: a
-    canvas folder may be a git checkout, and `.git/config` is not an asset.
-    """
+def _relative(rel: str) -> str | None:
+    """A relative path that only names a file: no absolute path, `..`, `.`, empty segment,
+    backslash or NUL. Or None."""
     if not rel or "\\" in rel or "\x00" in rel or rel.startswith("/"):
         return None
     parts = rel.split("/")
-    if any(not part or part.startswith(".") for part in parts):
+    if any(part in ("", ".", "..") for part in parts):
         return None
-    return "/".join(parts)
+    return rel
+
+
+def _clean(rel: str) -> str | None:
+    """`_relative`, and no dot-names anywhere: a canvas folder may be a git checkout, and
+    `.git/config` is not an asset."""
+    clean = _relative(rel)
+    if clean is None or any(part.startswith(".") for part in clean.split("/")):
+        return None
+    return clean
 
 
 def within(where: Scope, rel: str) -> Path | None:
     """The file `rel` names inside a scope, resolved, or None if the scope does not hold it."""
-    clean = _clean(rel)
-    if clean is None:
-        return None
     if where.canvas is not None:
-        target = canvases.safe_path(where.canvas, clean)
+        clean = _clean(rel)
+        target = canvases.safe_path(where.canvas, clean) if clean is not None else None
         return target if target is not None and target.is_file() else None
-    if where.parent is None:
+    # Ad-hoc. Folders may be dotted, because designs live in `<project>/.kith/screens/` and two
+    # listed files can share a parent above it; which folders are open is decided below, by the
+    # listed files themselves.
+    clean = _relative(rel)
+    if clean is None or where.parent is None:
         return None
     # An exact listed file, named by its path under the files' common folder.
     for listed in where.files:
@@ -238,9 +246,10 @@ def within(where: Scope, rel: str) -> Path | None:
             except OSError:
                 return None
             return listed if real == listed and listed.is_file() else None
-    # An asset directly beside a listed file: not a page, not below it, not a link out of it.
+    # An asset directly beside a listed file: not a page, not below it, not a link out of it,
+    # and not a dot-file (`.env` has no suffix, but `.secret.json` would).
     asked = where.parent / clean
-    if asked.parent not in {listed.parent for listed in where.files}:
+    if asked.name.startswith(".") or asked.parent not in {listed.parent for listed in where.files}:
         return None
     try:
         real = asked.resolve(strict=True)

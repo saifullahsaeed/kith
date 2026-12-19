@@ -234,6 +234,28 @@ def test_an_adhoc_ticket_serves_only_its_files_and_their_assets(client, headers,
         assert canvas_frames.resolve(ticket, refused) is None, refused
 
 
+def test_adhoc_files_inside_a_dot_folder_are_served(client, headers, tmp_path):
+    """Designs live in `<project>/.kith/screens/`, so two listed files can share a parent above it."""
+    proj = tmp_path / "proj"
+    screens = proj / ".kith" / "screens"
+    screens.mkdir(parents=True)
+    (proj / "web").mkdir()
+    (screens / "a.html").write_text('<link rel="stylesheet" href="next.css"><p>a</p>')
+    (screens / "next.css").write_text("p { color: teal }")
+    (screens / ".env").write_text("KEY=secret")
+    (proj / "web" / "b.html").write_text("<p>b</p>")
+
+    answer = _ticket(client, headers, files=[str(screens / "a.html"), str(proj / "web" / "b.html")])
+    base = answer["base"]
+
+    assert set(answer["index"]["boards"]) == {".kith/screens/a.html", "web/b.html"}
+    assert client.get(base + ".kith/screens/a.html").status_code == 200
+    assert client.get(base + "web/b.html").status_code == 200
+    assert client.get(base + ".kith/screens/next.css").status_code == 200
+    assert client.get(base + ".kith/screens/.env").status_code == 404
+    assert client.get(base + ".kith/../web/b.html").status_code == 404
+
+
 # ------------------------------------------------------------------------------------ auth
 
 
