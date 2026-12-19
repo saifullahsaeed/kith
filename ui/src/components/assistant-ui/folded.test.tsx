@@ -30,6 +30,9 @@ describe("a long agent message", () => {
     const clamp = document.getElementById(button.getAttribute("aria-controls")!)!;
     expect(clamp.style.maxHeight).toBe(`${FOLDED_HEIGHT}px`);
     expect(clamp.style.overflow).toBe("hidden");
+    // A containing block, so the clip holds absolute children too: an `sr-only` label left to
+    // the thread viewport stretched its scroll range by the folded length.
+    expect(clamp.style.position).toBe("relative");
     // Folded, not cut: the whole report is still in the page.
     expect(screen.getByText("the report")).toBeInTheDocument();
   });

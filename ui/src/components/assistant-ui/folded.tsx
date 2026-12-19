@@ -124,6 +124,13 @@ export const Folded: FC<{
             ? {
                 maxHeight: FOLDED_HEIGHT,
                 overflow: "hidden",
+                // `overflow` clips only what this box contains *as a containing block*. Without a
+                // position, an absolute child — the `sr-only` "Copy" label on every code block in
+                // a report — is placed against the thread viewport instead, escapes the clip at
+                // its unfolded position, and stretches the thread's scroll range by the hidden
+                // length of the report. Scrolled to the end, the composer then rode up mid-window
+                // over a blank band (2,032px of it on a 2026-12-19 review chat).
+                position: "relative",
                 // Dissolves rather than cuts, so it reads as more below and not as a clipped box.
                 maskImage: "linear-gradient(to bottom, #000 calc(100% - 3rem), transparent)",
                 WebkitMaskImage: "linear-gradient(to bottom, #000 calc(100% - 3rem), transparent)",
