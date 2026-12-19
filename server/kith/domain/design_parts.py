@@ -94,19 +94,34 @@ def token_block(system: Mapping | None) -> str:
     return f"<style>{tokens}</style>"
 
 
+#: What the parser does not read as tags: comments, and the insides of script, style and template.
+#: An unclosed one runs to the end, as it does for the parser.
+_OPAQUE = re.compile(r"<!--[\s\S]*?(?:-->|$)|<(script|style|template)\b[\s\S]*?(?:</\1\s*>|$)", re.I)
+
+
+def masked(source: str) -> str:
+    """`source` with every comment, script, style and template blanked to spaces, same length.
+
+    So a `<head>` found in it is the page's head, not one in a leading comment (the bridge would
+    land inside the comment) or in a script's string (the script would be cut in two), and its
+    index is the index in `source`.
+    """
+    return _OPAQUE.sub(lambda m: " " * len(m.group(0)), source)
+
+
 def with_tokens(source: str, system: Mapping | None = None) -> str:
     """The page with `token_block` in front of it, where the checker puts it.
 
-    Right after the first `<head>`, else `<html>`, else `<!doctype html>` (each matched as
-    written, in that order), else at the very start.
+    Right after the page's first `<head>`, else `<html>`, else `<!doctype html>` (each as
+    written, in any case, in that order, and never inside a comment, script, style or template),
+    else at the very start.
     """
     style = token_block(system)
-    lowered = source.lower()
+    visible = masked(source)
     for marker in ("<head>", "<html>", "<!doctype html>"):
-        at = lowered.find(marker)
-        if at != -1:
-            cut = at + len(marker)
-            return source[:cut] + style + source[cut:]
+        hit = re.search(re.escape(marker), visible, re.I)
+        if hit:
+            return source[: hit.end()] + style + source[hit.end() :]
     return style + source
 
 

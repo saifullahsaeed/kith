@@ -55,20 +55,28 @@ SYSTEM = {
 
 
 #: Pages shaped every way the checker's placement distinguishes: a head, only `<html>`, only a
-#: doctype, a fragment, and the markers in capitals.
+#: doctype, a fragment, the markers in capitals, and a `<head>` the parser would not read as one
+#: (in a comment, a script's string, a template).
 PAGES = [
     "<!doctype html><html><head><title>A</title></head><body><p>a</p></body></html>",
     '<html lang="en"><body><p>no head</p></body></html>',
     "<!doctype html><p>only a doctype</p>",
     "<p>a fragment</p>",
     "<!DOCTYPE html><HTML><HEAD><title>B</title></HEAD><BODY></BODY></HTML>",
+    "<!-- an old <head> --><!doctype html><html><head><title>C</title></head></html>",
+    '<!doctype html><script>var h = "<head>";</script><html><head><title>D</title></head></html>',
+    "<template><head></head></template><html><head></head></html>",
 ]
 
 
 @pytest.mark.parametrize(
     "system", [SYSTEM, {"colors": {"ink": "#111111"}}, None], ids=["surface", "no-surface", "none"]
 )
-@pytest.mark.parametrize("page", PAGES, ids=["head", "html-only", "doctype-only", "fragment", "capitals"])
+@pytest.mark.parametrize(
+    "page",
+    PAGES,
+    ids=["head", "html-only", "doctype-only", "fragment", "capitals", "comment", "script-string", "template"],
+)
 def test_the_page_gets_what_the_checker_gives_it(checker, page, system):
     """The same `<style>`, page ground included, at the same place in the page.
 
@@ -77,6 +85,13 @@ def test_the_page_gets_what_the_checker_gives_it(checker, page, system):
     names a surface, and the system's variables.
     """
     assert design_parts.with_tokens(page, system) == checker._with_tokens(page, system)
+
+
+def test_a_head_the_parser_would_not_read_is_skipped():
+    page = '<!doctype html><script>var h = "<head>";</script><html><head><title>D</title></head></html>'
+    out = design_parts.with_tokens(page, None)
+    assert 'var h = "<head>";' in out
+    assert out.index("<style>") > out.index("<html><head>")
 
 
 def test_the_block_is_the_checkers_style(checker):

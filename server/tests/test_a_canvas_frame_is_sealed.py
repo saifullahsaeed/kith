@@ -230,6 +230,9 @@ def test_an_adhoc_ticket_serves_only_its_files_and_their_assets(client, headers,
     (screens / "b.html").write_text("<p>not listed</p>")
     (screens / ".env").write_text("KEY=secret")
     (screens / "sub" / "deep.css").write_text("p {}")
+    # A page listed from a project's root sits beside these; frame script must not read them.
+    (screens / "package.json").write_text('{"name": "secret"}')
+    (screens / "app.js").write_text("window.secret = 1;")
     (screens / "escape.css").symlink_to(tmp_path / "proj" / "outside.css")
     (tmp_path / "proj" / "outside.css").write_text("SECRET")
 
@@ -245,9 +248,95 @@ def test_an_adhoc_ticket_serves_only_its_files_and_their_assets(client, headers,
     assert page.get_data(as_text=True).count(BRIDGE) == 1
     style = client.get(base + "style.css")
     assert style.status_code == 200 and style.mimetype == "text/css"
-    for refused in ("b.html", ".env", "sub/deep.css", "escape.css", "../outside.css"):
+    for refused in (
+        "b.html",
+        ".env",
+        "sub/deep.css",
+        "escape.css",
+        "../outside.css",
+        "package.json",
+        "app.js",
+    ):
         assert client.get(base + refused).status_code == 404, refused
         assert canvas_frames.resolve(ticket, refused) is None, refused
+
+
+def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
+    """The paths come from the model. A listed `api.token` was once served to anything that asked."""
+    from kith.infra import api_token
+
+    data = tmp_path / "data"
+    monkeypatch.setattr(settings, "DATA_DIR", data)
+    api_token.read_or_create(data)
+    (data / "inside.html").write_text("<p>in the data folder</p>")
+    work = tmp_path / "work"
+    (work / ".hidden").mkdir(parents=True)
+    (work / "a.html").write_text("<p>a</p>")
+    (work / ".env").write_text("KEY=secret")
+    (work / "secret.txt").write_text("SECRET")
+    (work / ".hidden" / "b.html").write_text("<p>hidden</p>")
+    (work / "alias.html").symlink_to(work / "secret.txt")
+
+    for bad in (
+        data / "api.token",
+        work / ".env",
+        work / "secret.txt",
+        data / "inside.html",
+        work / "missing.html",
+        work / ".hidden" / "b.html",
+        work / "alias.html",
+        "relative/a.html",
+    ):
+        answer = client.post(
+            "/api/canvas/ticket", json={"files": [str(work / "a.html"), str(bad)]}, headers=headers
+        )
+        assert answer.status_code == 400, (bad, answer.get_json())
+        assert answer.get_json()["error"], bad
+    assert not (canvases.ROOT() / canvas_frames.ADHOC_DIR).exists() or not any(
+        (canvases.ROOT() / canvas_frames.ADHOC_DIR).iterdir()
+    ), "nothing refused was recorded"
+
+    # A page in `.kith/screens`, and a page in capitals, are pages.
+    (work / ".kith" / "screens").mkdir(parents=True)
+    (work / ".kith" / "screens" / "a.html").write_text("<p>kept</p>")
+    (work / "B.HTM").write_text("<title>Bee &amp; co</title><p>b</p>")
+    fine = _ticket(client, headers, files=[str(work / ".kith" / "screens" / "a.html"), str(work / "B.HTM")])
+    assert client.get(fine["base"] + ".kith/screens/a.html").status_code == 200
+    assert client.get(fine["base"] + "B.HTM").status_code == 200
+    assert fine["index"]["order"] == [".kith/screens/a.html", "B.HTM"]
+    board = fine["index"]["boards"]["B.HTM"]
+    assert (board["x"], board["w"], board["title"]) == (1200 + canvas_layout.GAP, 1200, "Bee & co")
+
+
+def test_an_old_record_cannot_serve_other_files(client, tmp_path):
+    """A record written before the listing rules, naming a file that is not a page, opens nothing."""
+    secret = (tmp_path / "secret.txt").resolve()
+    secret.write_text("SECRET")
+    ident = canvas_frames._adhoc_id([secret])
+    folder = canvases.ROOT() / canvas_frames.ADHOC_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{ident}.json").write_text(
+        json.dumps({"files": [str(secret)], "project": None, "created": ""})
+    )
+    ticket = f"adhoc-{ident}.{canvas_frames._mac('adhoc:' + ident)}"
+
+    assert canvas_frames.scope(ticket) is not None, "the record itself still reads"
+    assert canvas_frames.resolve(ticket, "secret.txt") is None
+    answer = client.get(f"/api/canvas/frame/{ticket}/secret.txt")
+    assert answer.status_code == 404 and b"SECRET" not in answer.data
+
+
+def test_a_canvas_folder_serves_its_own_scripts_and_data(client, headers, canvas):
+    """Kith's own folder keeps every asset kind, scripts and data included."""
+    (canvas.folder / "data.json").write_text('{"rows": 3}')
+    (canvas.folder / "app.js").write_text("window.app = 1;")
+    ticket = _ticket(client, headers, slug=canvas.slug)
+
+    data = client.get(ticket["base"] + "data.json")
+    script = client.get(ticket["base"] + "app.js")
+
+    assert data.status_code == 200 and data.mimetype == "application/json"
+    assert script.status_code == 200 and script.mimetype == "text/javascript"
 
 
 def test_adhoc_files_inside_a_dot_folder_are_served(client, headers, tmp_path):
@@ -375,6 +464,37 @@ def test_a_plain_html_frame_gets_tokens_and_parts(client, headers, tmp_path):
     assert '<k-use name="card" title="Raw">' in component
     assert "--ds-ink" not in component
     assert "html{background" not in component
+
+
+@pytest.mark.parametrize(
+    "page, kept",
+    [
+        (
+            "<!-- an old <head> here --><!doctype html><html><head><title>T</title></head><body></body></html>",
+            "<!-- an old <head> here -->",
+        ),
+        (
+            '<!doctype html><script>var h = "<head>";</script><html><head><title>T</title></head></html>',
+            '<script>var h = "<head>";</script>',
+        ),
+        (
+            "<style>/* <head> */</style><html><head><title>T</title></head></html>",
+            "<style>/* <head> */</style>",
+        ),
+    ],
+    ids=["comment", "script-string", "style"],
+)
+def test_the_bridge_goes_in_the_pages_own_head(runtime, tmp_path, page, kept):
+    """A `<head>` in a leading comment or a script's string is not the page's head: the bridge in
+    the comment would never run, and one in the string would cut the script in two."""
+    path = tmp_path / "page.html"
+    path.write_text(page)
+
+    text = canvas_frames.document(path, None).decode()
+
+    assert kept in text, "the page's own text is untouched"
+    assert f"<html><head><script>{BRIDGE}</script><style>:root{{" in text
+    assert text.count(BRIDGE) == 1
 
 
 def test_a_document_with_no_head_gets_one_after_its_doctype(runtime, tmp_path):

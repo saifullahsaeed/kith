@@ -219,13 +219,27 @@ def _with_tokens(source: str, system: dict | None = None) -> str:
         page = f"html{{background:{ground}}}" if ground else ""
         tokens = tokens + "\n:root{" + " ".join(declared) + "}\n" + page
     style = f"<style>{tokens}</style>"
-    lowered = source.lower()
+    visible = _masked(source)
     for marker in ("<head>", "<html>", "<!doctype html>"):
-        at = lowered.find(marker)
-        if at != -1:
-            cut = at + len(marker)
-            return source[:cut] + style + source[cut:]
+        hit = re.search(re.escape(marker), visible, re.I)
+        if hit:
+            return source[: hit.end()] + style + source[hit.end() :]
     return style + source
+
+
+#: What the parser does not read as tags: comments, and the insides of script, style and template.
+#: An unclosed one runs to the end, as it does for the parser. Kept identical to
+#: `kith.domain.design_parts`, which serves the same page to the canvas.
+_OPAQUE = re.compile(r"<!--[\s\S]*?(?:-->|$)|<(script|style|template)\b[\s\S]*?(?:</\1\s*>|$)", re.I)
+
+
+def _masked(source: str) -> str:
+    """`source` with every comment, script, style and template blanked to spaces, same length.
+
+    So the palette goes after the page's `<head>`, not after one in a leading comment (where it
+    would be commented out) or in a script's string (where it would cut the script in two).
+    """
+    return _OPAQUE.sub(lambda m: " " * len(m.group(0)), source)
 
 
 def _px(value) -> str:

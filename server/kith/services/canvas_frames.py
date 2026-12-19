@@ -10,9 +10,12 @@ and come from an opaque origin. So it must be unguessable and scoped:
 - *A canvas ticket* is `<slug>.<mac>`, the MAC an HMAC-SHA256 of `canvas:<slug>` under the API
   token, cut to 32 base64url characters (192 bits). It opens that canvas's folder and nothing
   else; `canvases.safe_path` decides what is inside.
-- *An ad-hoc ticket* is `adhoc-<id>.<mac>`, for files that live outside any canvas (the old
-  `show` calls). Its record, `ROOT()/.adhoc/<id>.json`, lists the files, and the ticket opens
-  exactly those plus the assets (`ASSET_SUFFIXES`) directly beside them. Its MAC signs
+- *An ad-hoc ticket* is `adhoc-<id>.<mac>`, for pages that live outside any canvas (the old
+  `show` calls). Its record, `ROOT()/.adhoc/<id>.json`, lists the pages, and the ticket opens
+  exactly those plus the assets (`ADHOC_ASSET_SUFFIXES`) directly beside them. Only existing
+  `.html` pages may be listed, never in a hidden folder but `.kith`, never in Kith's data folder:
+  the paths come from the model, and a listed `api.token` would be served to anything that
+  asks. Its MAC signs
   `adhoc:<id>`, a different message from any canvas's, so a canvas whose slug happens to read
   `adhoc-…` can never be mistaken for one.
 
@@ -35,6 +38,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -52,7 +56,8 @@ from kith.services import canvas_layout, canvases, design_system
 #: Where ad-hoc records live: inside the canvas root, dotted so `list_all` and title lookups skip it.
 ADHOC_DIR = ".adhoc"
 
-#: What an ad-hoc ticket serves beside a listed file: what a page links, never another page.
+#: What a page links. A canvas folder is Kith's own and serves any file in it; these name the
+#: assets the canvas runtime and Task 4's watcher treat as a page's.
 ASSET_SUFFIXES = frozenset(
     {
         ".css",
@@ -73,6 +78,18 @@ ASSET_SUFFIXES = frozenset(
         ".webm",
     }
 )
+
+#: What an ad-hoc ticket serves beside a listed page: styles, pictures, fonts and video. No `.json`
+#: or `.js`: a page listed from a project's root sits beside `package.json` and
+#: `credentials.json`, and frame script that can read a file can carry it out by navigating.
+ADHOC_ASSET_SUFFIXES = ASSET_SUFFIXES - {".json", ".js"}
+
+#: What an ad-hoc view may list: pages.
+PAGE_SUFFIXES = (".html", ".htm")
+
+#: The one hidden folder a listed page may sit in: where a project keeps its Kith work
+#: (`<project>/.kith/screens/`).
+OPEN_DOT_FOLDERS = frozenset({".kith"})
 
 #: The runtime file a frame asks for as `./support.js`, at any depth.
 SUPPORT = "support.js"
@@ -131,18 +148,38 @@ def _adhoc_id(paths) -> str:
     return hashlib.sha256("\n".join(listed).encode("utf-8")).hexdigest()[:16]
 
 
-def adhoc(files: list[Path], project: int | None = None) -> str:
-    """A ticket for files outside any canvas: they, and the assets beside them, and nothing else.
+def _not_a_page(path: Path) -> str | None:
+    """Why `path` (absolute, resolved) may not be listed in an ad-hoc view, or None if it may."""
+    if path.suffix.lower() not in PAGE_SUFFIXES:
+        return f"{path} is not a page: an ad-hoc view lists .html files"
+    hidden = [part for part in path.parts if part.startswith(".") and part not in OPEN_DOT_FOLDERS]
+    if hidden:
+        return f"{path} is inside {hidden[0]}, a hidden folder an ad-hoc view does not open"
+    data = Path(settings.DATA_DIR).expanduser().resolve()
+    if path == data or path.is_relative_to(data):
+        return f"{path} is in Kith's data folder, which no frame may read"
+    if not path.is_file():
+        return f"{path} is not a file that exists"
+    return None
 
-    `files` are absolute paths. The id is the first 16 hex characters of the sha256 of the sorted
-    resolved paths, so the same files always get the same ticket.
+
+def adhoc(files: list[Path], project: int | None = None) -> str:
+    """A ticket for pages outside any canvas: they, and the assets beside them, and nothing else.
+
+    `files` are absolute paths to existing `.html` pages (see `_not_a_page`); anything else is a
+    ValueError whose message says why. The id is the first 16 hex characters of the sha256 of the
+    sorted resolved paths, so the same pages always get the same ticket.
     """
     paths: list[Path] = []
     for one in files:
         path = Path(one).expanduser()
         if not path.is_absolute():
             raise ValueError(f"{one} is not an absolute path")
-        paths.append(path.resolve())
+        real = path.resolve()
+        refused = _not_a_page(real)
+        if refused:
+            raise ValueError(refused)
+        paths.append(real)
     if not paths:
         raise ValueError("an ad-hoc view needs at least one file")
     ident = _adhoc_id(paths)
@@ -246,7 +283,8 @@ def within(where: Scope, rel: str) -> Path | None:
                 real = listed.resolve(strict=True)
             except OSError:
                 return None
-            return listed if real == listed and listed.is_file() else None
+            # Checked again here, so a record written before these rules cannot serve other files.
+            return listed if real == listed and _not_a_page(listed) is None else None
     # An asset directly beside a listed file: not a page, not below it, not a link out of it,
     # and not a dot-file (`.env` has no suffix, but `.secret.json` would).
     asked = where.parent / clean
@@ -258,7 +296,7 @@ def within(where: Scope, rel: str) -> Path | None:
         return None
     if real.parent != asked.parent or real.name != asked.name:
         return None
-    if real.suffix.lower() not in ASSET_SUFFIXES or not real.is_file():
+    if real.suffix.lower() not in ADHOC_ASSET_SUFFIXES or not real.is_file():
         return None
     return real
 
@@ -269,8 +307,15 @@ def resolve(ticket: str, rel: str) -> Path | None:
     return within(where, rel) if where is not None else None
 
 
+_TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+
+
 def adhoc_index(where: Scope, title: str = "") -> dict:
-    """A canvas index for an ad-hoc view: its pages in one row, sized like any artboard."""
+    """A canvas index for an ad-hoc view: its pages in one row, 80px apart, sized like any artboard.
+
+    Laid out here rather than through `canvas_layout.add`, which takes the lower-case `.html`
+    names a canvas uses; an ad-hoc view shows whatever page was asked for, `.HTM` included.
+    """
     index: dict = {
         "v": 3,
         "title": title or "Temporary view",
@@ -283,10 +328,24 @@ def adhoc_index(where: Scope, title: str = "") -> dict:
     }
     if where.parent is None:
         return index
-    pages = [f.relative_to(where.parent).as_posix() for f in where.files]
-    pages = [rel for rel in pages if rel.endswith(".html")]
-    if pages:
-        index, _ = canvas_layout.add(index, [{"file": rel} for rel in pages], where.parent)
+    x = 0
+    for page in where.files:
+        lower = page.name.lower()
+        if not lower.endswith(PAGE_SUFFIXES):
+            continue
+        rel = page.relative_to(where.parent).as_posix()
+        try:
+            text = page.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = ""
+        # Sized by its kind, which `size_of` reads from a lower-case `.html` name.
+        width, height = canvas_layout.size_of(None, text, lower + "l" if lower.endswith(".htm") else lower)
+        found = _TITLE.search(text)
+        named = " ".join(html.unescape(found.group(1)).split()) if found else ""
+        stem = page.name[: -len(".dc.html")] if lower.endswith(".dc.html") else page.name.rsplit(".", 1)[0]
+        index["boards"][rel] = {"x": x, "y": 0, "w": width, "h": height, "title": named or stem}
+        index["order"].append(rel)
+        x += width + canvas_layout.GAP
     return index
 
 
@@ -326,10 +385,13 @@ def _into_head(text: str, snippet: str) -> str:
     A head is made after `<html>` or, failing that, after the doctype. Never before the doctype:
     anything ahead of it puts the page in quirks mode.
     """
-    head = _HEAD.search(text)
+    # Found in the masked page, so a `<head>` in a comment or a script's string is not taken
+    # for the page's; same length, so its index is the index in `text`.
+    visible = design_parts.masked(text)
+    head = _HEAD.search(visible)
     if head:
         return text[: head.end()] + snippet + text[head.end() :]
-    opened = _HTML.search(text) or _DOCTYPE.search(text)
+    opened = _HTML.search(visible) or _DOCTYPE.search(visible)
     at = opened.end() if opened else 0
     return text[:at] + "<head>" + snippet + "</head>" + text[at:]
 
