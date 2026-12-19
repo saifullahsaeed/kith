@@ -129,6 +129,7 @@ def test_a_tall_frame_joined_to_an_earlier_row_pushes_the_rows_below_it(tmp_path
 
     tall, a, c = (index["boards"][f] for f in ("tall.dc.html", "a.dc.html", "c.dc.html"))
     assert a["y"] == before["a.dc.html"]["y"] == 223 and tall["y"] == 223
+    assert tall["x"] == 1520  # right of a, not out past the row below
     assert c["y"] == tall["y"] + 1500 + 500
     assert index["notes"]["t2"]["y"] == c["y"] - 223
     assert index["notes"]["t2"]["y"] == before_notes["t2"]["y"] + 600
@@ -180,6 +181,26 @@ def test_a_wide_sticky_is_stepped_past_by_its_own_width(tmp_path):
     index, _ = layout.add(index, [desktop("b.dc.html")], tmp_path)
 
     assert index["boards"]["b.dc.html"]["x"] == index["notes"]["s"]["x"] + 500 + 80
+
+
+def test_a_tall_frame_joins_its_row_even_when_the_row_below_has_two_frames(tmp_path):
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Two"}])
+    index, _ = layout.add(index, [desktop("c.dc.html"), desktop("d.dc.html")], tmp_path)
+    index = layout.notes(index, [{"text": "about d", "near": "d.dc.html"}])
+
+    index, _ = layout.add(
+        index,
+        [{"file": "tall.dc.html", "title": "tall", "size": {"w": 500, "h": 1500}, "row": "t1"}],
+        tmp_path,
+    )
+
+    tall, c, d = (index["boards"][f] for f in ("tall.dc.html", "c.dc.html", "d.dc.html"))
+    assert (tall["x"], tall["y"]) == (1520, 223)
+    assert c["y"] == d["y"] == 223 + 1500 + 500
+    assert (c["x"], d["x"]) == (0, 1520)
+    assert_nothing_overlaps(index)
 
 
 def test_a_title_takes_no_near(tmp_path):

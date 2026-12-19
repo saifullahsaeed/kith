@@ -355,6 +355,21 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
             row_y = _last_row_y(new, page)  # the page's last row
 
         width, height = size_of(entry.get("size"), text, file)
+        if "y" not in entry:
+            # Taller than everything already in this row: the rows under it move down by the
+            # difference so they keep their 500px and nothing overlaps.
+            top, bottom = _band_at(new, page, row_y)
+            tallest = max(
+                (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] < bottom and b["y"] + b["h"] > top),
+                default=row_y,
+            )
+            overflow = row_y + height - tallest
+            if overflow > 0:
+                # Items inside the row's band (nudged frames, their stickies) stay; rows start
+                # at or after its bottom.
+                new = push_rows_below(new, page, max(tallest - 1, row_y), overflow)
+        # Measured after the push: before it, the rows below sit inside a tall frame's range and
+        # would count as "in the way", sending it to the far end of the row beneath.
         x = _next_x(new, page, row_y, height)
         board: dict = {
             "x": entry.get("x", x),
@@ -372,19 +387,6 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
         if entry.get("interactive"):
             board["is_interactive"] = True
 
-        if "y" not in entry:
-            # Taller than everything already in this row: the rows under it move down by the
-            # difference so they keep their 500px and nothing overlaps.
-            top, bottom = _band_at(new, page, row_y)
-            tallest = max(
-                (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] < bottom and b["y"] + b["h"] > top),
-                default=row_y,
-            )
-            overflow = row_y + height - tallest
-            if overflow > 0:
-                # Items inside the row's band (nudged frames, their stickies) stay; rows start
-                # at or after its bottom.
-                new = push_rows_below(new, page, max(tallest - 1, row_y), overflow)
         new["boards"][file] = board
         new["order"].append(file)
         if text is None:
