@@ -13,9 +13,9 @@ and come from an opaque origin. So it must be unguessable and scoped:
 - *An ad-hoc ticket* is `adhoc-<id>.<mac>`, for pages that live outside any canvas (the old
   `show` calls). Its record, `ROOT()/.adhoc/<id>.json`, lists the pages, and the ticket opens
   exactly those plus the assets (`ADHOC_ASSET_SUFFIXES`) directly beside them. Only existing
-  `.html` pages may be listed, never in a hidden folder but `.kith`, never in Kith's data folder:
-  the paths come from the model, and a listed `api.token` would be served to anything that
-  asks. Its MAC signs
+  `.html` pages may be listed, never in a hidden folder but `.kith` or `.worktrees`, never in
+  Kith's data folder outside the agents' worktrees: the paths come from the model, and a listed
+  `api.token` would be served to anything that asks. Its MAC signs
   `adhoc:<id>`, a different message from any canvas's, so a canvas whose slug happens to read
   `adhoc-…` can never be mistaken for one.
 
@@ -51,6 +51,7 @@ from kith import settings
 from kith.domain import design_parts
 from kith.infra import api_token
 from kith.infra.db.support import utc_now_iso
+from kith.infra.workspace import worktrees
 from kith.services import canvas_layout, canvases, design_system
 
 #: Where ad-hoc records live: inside the canvas root, dotted so `list_all` and title lookups skip it.
@@ -87,9 +88,9 @@ ADHOC_ASSET_SUFFIXES = ASSET_SUFFIXES - {".json", ".js"}
 #: What an ad-hoc view may list: pages.
 PAGE_SUFFIXES = (".html", ".htm")
 
-#: The one hidden folder a listed page may sit in: where a project keeps its Kith work
-#: (`<project>/.kith/screens/`).
-OPEN_DOT_FOLDERS = frozenset({".kith"})
+#: The hidden folders a listed page may sit in: where a project keeps its Kith work
+#: (`<project>/.kith/screens/`), and Kith's own dev checkouts (`kith/.worktrees/<name>/`).
+OPEN_DOT_FOLDERS = frozenset({".kith", ".worktrees"})
 
 #: The runtime file a frame asks for as `./support.js`, at any depth.
 SUPPORT = "support.js"
@@ -148,26 +149,45 @@ def _adhoc_id(paths) -> str:
     return hashlib.sha256("\n".join(listed).encode("utf-8")).hexdigest()[:16]
 
 
-def _in_data_folder(path: Path) -> bool:
-    """Whether `path` is Kith's data folder or inside it.
+def _same_folder(one: Path, other: Path, other_stat: os.stat_result | None) -> bool:
+    """Whether `one` is `other`: by name, else by device and inode.
 
-    Compared by name and then by identity: on a case-insensitive volume (a Mac's, by default)
-    `~/KITH-DATA/api.token` is the same file as `~/kith-data/api.token`, and `resolve()` keeps
-    the case it was given, so the names alone would not match.
+    On a case-insensitive volume (a Mac's, by default) `~/KITH-DATA` is `~/kith-data`, and
+    `resolve()` keeps the case it was given, so names alone would not match.
+    """
+    if one == other:
+        return True
+    if other_stat is None:
+        return False
+    try:
+        seen = one.stat()
+    except OSError:
+        return False
+    return (seen.st_dev, seen.st_ino) == (other_stat.st_dev, other_stat.st_ino)
+
+
+def _in_data_folder(path: Path) -> bool:
+    """Whether `path` is in the closed part of Kith's data folder.
+
+    The data folder holds the API token, the databases and config, and is closed. The one open
+    place in it is the agents' worktrees, `DATA_DIR/agents/<id>/…`, because agents design too;
+    a file loose in `agents/` itself is not in a worktree and stays closed.
     """
     data = Path(settings.DATA_DIR).expanduser().resolve()
-    if path == data or path.is_relative_to(data):
-        return True
-    try:
-        mark = data.stat()
-    except OSError:
-        return False  # no data folder, nothing in it to read
-    for folder in (path, *path.parents):
+    agents = data / worktrees.WORKTREE_DIR
+
+    def stat_of(folder: Path) -> os.stat_result | None:
         try:
-            seen = folder.stat()
+            return folder.stat()
         except OSError:
-            continue
-        if (seen.st_dev, seen.st_ino) == (mark.st_dev, mark.st_ino):
+            return None
+
+    data_stat, agents_stat = stat_of(data), stat_of(agents)
+    # Walked from the file up, so the agents folder, which is inside the data folder, is met first.
+    for depth, folder in enumerate((path, *path.parents)):
+        if _same_folder(folder, agents, agents_stat):
+            return depth < 2  # the folder itself, or a file loose in it
+        if _same_folder(folder, data, data_stat):
             return True
     return False
 

@@ -308,6 +308,47 @@ def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
     assert (board["x"], board["w"], board["title"]) == (1200 + canvas_layout.GAP, 1200, "Bee & co")
 
 
+def test_agents_worktrees_are_open_and_the_rest_of_the_data_folder_is_not(
+    client, headers, tmp_path, monkeypatch
+):
+    """Agents design too, in their worktrees under `DATA_DIR/agents/<id>/`; everything else in
+    the data folder (the token, the databases, config) stays closed. Kith's own dev checkouts
+    live under `.worktrees/`, which opens like `.kith`; any other hidden folder does not."""
+    from kith.infra import api_token
+    from kith.infra.workspace import worktrees
+
+    data = tmp_path / "data"
+    monkeypatch.setattr(settings, "DATA_DIR", data)
+    api_token.read_or_create(data)
+    agent = data / worktrees.WORKTREE_DIR / "a1b2" / "screens"
+    agent.mkdir(parents=True)
+    (agent / "a.html").write_text("<p>an agent's screen</p>")
+    (agent / "look.css").write_text("p {}")
+    (data / "x.html").write_text("<p>loose in the data folder</p>")
+    (data / worktrees.WORKTREE_DIR / "loose.html").write_text("<p>not in an agent's worktree</p>")
+    repo = tmp_path / "repo" / ".worktrees" / "b" / ".kith" / "screens"
+    repo.mkdir(parents=True)
+    (repo / "a.html").write_text("<p>a dev checkout's screen</p>")
+    ssh = tmp_path / "home" / ".ssh"
+    ssh.mkdir(parents=True)
+    (ssh / "a.html").write_text("<p>hidden</p>")
+
+    for good, rel in ((agent / "a.html", "a.html"), (repo / "a.html", "a.html")):
+        ticket = _ticket(client, headers, files=[str(good)])
+        assert client.get(ticket["base"] + rel).status_code == 200, good
+    beside = _ticket(client, headers, files=[str(agent / "a.html")])
+    assert client.get(beside["base"] + "look.css").status_code == 200
+
+    for bad in (
+        data / "api.token",
+        data / "x.html",
+        data / worktrees.WORKTREE_DIR / "loose.html",
+        ssh / "a.html",
+    ):
+        answer = client.post("/api/canvas/ticket", json={"files": [str(bad)]}, headers=headers)
+        assert answer.status_code == 400, (bad, answer.get_json())
+
+
 def test_the_data_folder_is_refused_in_any_case(client, headers, tmp_path, monkeypatch):
     """On a case-insensitive volume `DATA/x.html` is `data/x.html`; the refusal is by identity."""
     data = tmp_path / "kithdata"
@@ -322,6 +363,21 @@ def test_the_data_folder_is_refused_in_any_case(client, headers, tmp_path, monke
 
     assert answer.status_code == 400, answer.get_json()
     assert "data folder" in answer.get_json()["error"]
+
+    agent = data / "agents" / "a1" / "screens"
+    agent.mkdir(parents=True)
+    (agent / "a.html").write_text("<p>an agent's screen</p>")
+    (data / "agents" / "x.html").write_text("<p>loose</p>")
+    opened = client.post(
+        "/api/canvas/ticket",
+        json={"files": [str(other / "AGENTS" / "a1" / "screens" / "a.html")]},
+        headers=headers,
+    )
+    loose = client.post(
+        "/api/canvas/ticket", json={"files": [str(other / "AGENTS" / "x.html")]}, headers=headers
+    )
+    assert opened.status_code == 200, opened.get_json()
+    assert loose.status_code == 400, loose.get_json()
 
 
 def test_an_adhoc_index_lays_pages_out_as_a_canvas_does(tmp_path):
