@@ -23,6 +23,10 @@ import type { ChangeKind } from "@/lib/backend/events";
 export const keys = {
   /** What he last asked you to look at, if anything. */
   showing: () => ["showing"] as const,
+  /** One canvas's index and file versions. Stale on `canvas`, by prefix. */
+  canvas: (slug: string) => ["canvas", slug] as const,
+  /** Every canvas, as the list answers. */
+  canvases: () => ["canvases"] as const,
   /** The control panel's snapshot — everything `GET /api/brain` answers with. */
   brain: () => ["brain"] as const,
   /** Names and statuses only. The conversations panel groups by project and needs nothing else;
@@ -201,4 +205,7 @@ export const STALE_ON: Record<ChangeKind, Stale[]> = {
    * task list, because a task or step handed to an agent shows that agent's state beside it, and
    * the change names where the agent moved rather than whose list it sits on. */
   agents: [["agentTree"], ["conversations"], ["workingOn"]],
+  /* A canvas's files or index changed on disk. The change names no canvas, so every cached one
+   * goes stale: a pane is showing one or two, and a refetch of the index is a small read. */
+  canvas: [["canvas"], ["canvases"]],
 };

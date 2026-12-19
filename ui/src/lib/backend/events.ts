@@ -61,7 +61,10 @@ export type ChangeKind =
   | "showing"
   // An agent tree moved: one started, reported, asked, stopped or closed, or mail was delivered.
   // `conversation` is the session it happened in, which is not necessarily the tree's root.
-  | "agents";
+  | "agents"
+  // A canvas's files or index changed on disk, by whoever wrote them — see
+  // `services/canvas_watch`. Says nothing of which canvas; the window compares versions itself.
+  | "canvas";
 
 export interface Change {
   kind: ChangeKind;

@@ -465,3 +465,20 @@ def no_live_effort_catalogue(monkeypatch):
 
     monkeypatch.setattr(openai_compat, "_efforts", None)
     monkeypatch.setattr(openai_compat, "_fetch_efforts", lambda base_url: {})
+
+
+@pytest.fixture(autouse=True)
+def no_canvas_watch_thread(monkeypatch):
+    """The canvas watcher's thread never starts in a test, and nothing it watched outlives one.
+
+    `POST /api/canvas/ticket` starts watching, and tickets are issued by plenty of tests that are
+    about something else. A daemon polling the previous test's temp folders is a flake waiting
+    for a slow machine, so the thread is off unless a test turns it on, and every test ends with
+    the watcher stopped and empty.
+    """
+    from kith.services import canvas_watch
+
+    monkeypatch.setattr(canvas_watch, "AUTOSTART", False)
+    canvas_watch.reset()
+    yield
+    canvas_watch.reset()

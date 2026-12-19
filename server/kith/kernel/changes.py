@@ -70,6 +70,10 @@ KINDS = (
     # An agent tree moved: an agent started, reported, asked, stopped or closed, or mail was
     # delivered — see `services/agents`. The conversation is the session it happened in.
     "agents",
+    # A canvas's files or index changed on disk, by whoever wrote them — see
+    # `services/canvas_watch`. Says nothing of which canvas: the window is showing one or two and
+    # compares versions itself, which is cheaper than a payload that has to name a file.
+    "canvas",
 )
 
 

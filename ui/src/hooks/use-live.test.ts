@@ -305,6 +305,7 @@ describe("the map itself", () => {
       "plugin_state",
       "plugin_call",
       "agents",
+      "canvas",
     ];
     for (const kind of kinds) {
       expect(STALE_ON[kind], `no keys go stale on "${kind}"`).toBeTruthy();

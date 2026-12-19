@@ -25,7 +25,7 @@ from kith.domain import seal
 
 # Called through the module, never `from … import`: a test reloads `canvas_frames` to stand in
 # for a server restart, and a copied name would keep the old function.
-from kith.services import canvas_frames, canvas_layout, canvases
+from kith.services import canvas_frames, canvas_layout, canvas_watch, canvases
 
 FRAME_PREFIX = "/api/canvas/frame/"
 
@@ -135,6 +135,7 @@ def canvas_ticket():
         except canvases.CanvasMissing:
             return _error(f"There is no canvas {slug!r}.", 404)
         ticket = canvas_frames.ticket_for(slug)
+        canvas_watch.watch(ticket)
         return jsonify({"ticket": ticket, "base": f"{FRAME_PREFIX}{ticket}/"})
     if isinstance(files, list) and files and all(isinstance(one, str) and one for one in files):
         if len(files) > MAX_ADHOC_FILES:
@@ -148,6 +149,7 @@ def canvas_ticket():
         where = canvas_frames.scope(ticket)
         if where is None:  # pragma: no cover - just written; only a vanished record gets here
             return _error("That view could not be made.", 500)
+        canvas_watch.watch(ticket)
         try:
             index = canvas_frames.adhoc_index(where, str(payload.get("title") or ""))
         except canvas_layout.LayoutError as refused:
