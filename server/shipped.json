@@ -2,6 +2,7 @@
   "note": "Every version of a bundled file that has been released. See scripts/record_shipped.py and infra/seed.py.",
   "tags": [
     "v0.1.0",
+    "v0.10.0",
     "v0.2.0-beta",
     "v0.3.0",
     "v0.4.0",
@@ -46,6 +47,7 @@
       "d9a985073b0e14f323c8f145bdc903440cb74c392f19c0868ca6a20cb5d13d88"
     ],
     "persona/25-what-you-draw.md": [
+      "177fad763c7cd36e2f5db1aa122299a3d9cf0119ae51fd0738cb78ce07cfd8b1",
       "6a837deb567ae32e31ca6397e2d9e29070de03faa7d0c696ff3f5297b0a7f0a3",
       "9aea07c9e0d35a785f3595f49e37d099b9fbc632106307862a947732ae0ec871",
       "fcc24ef26b05a89584df60ce696b0b228e5cd5bb86780bc3e3cd6243641e84de"
@@ -77,12 +79,14 @@
       "72128197b77a4b6666b57c703c9f5dc1c5dc6b6d4ba17c111a4d84bea757c225"
     ],
     "skills/brainstorming/SKILL.md": [
+      "61797d68ad54c362b7817c5664fe53bea9f09ae3c1ec72448ead414986989a4c",
       "9309e1f8b9922c863de06ea9be666bd92a4b909f0176a03c58112bc633c4b61e",
       "aaa8db1f40d03a08d9f793c72950ce2c0516921d6698a182923f1a6dfefe7ed8",
       "b80d243a045038e55969dac9fd71962a1db3f4d9c5c8005123404f0388fe5a93",
       "d13198db7e1c23ec7aa4d1c2a3a3fa0fd9c49c97fb6d1bf90b7fbd6fc0d17291"
     ],
     "skills/designing-a-screen/SKILL.md": [
+      "0b3bf07bf7e54bf749ef6e9f9dadf3206d14876565313af54d7dcb6ab5e97cc7",
       "52908dbe8e08f3e4a4e8b5964444c5fa4048bf4323ff41e542602ce120d0dbeb",
       "f3c849c6759a2d4cd0618bcd91d87f5dc8a4e97bf221a9fca621c285b8aa9dc3",
       "f3d0a72ab445e202eaaf06ac0a9e40fdb0741a87af8a3d22c04e7daa50562ebc"
@@ -112,6 +116,7 @@
     "skills/driving-a-browser/SKILL.md": [
       "3c7f16eae5b4e16e6e8cf4a0aa29f835807850c167952cc02447eceef279c80a",
       "d48b364ea7369312aa1833e2a3886440d966af24a1eb2719b7f734c38a4cf627",
+      "e99642654ce5c3eddd455fb22511a22808f48dd82cd80a6950fcd26cb5841155",
       "fd11f32417145f0744153f0b294680a1af6c7287c8597fc1fa55c2c48f1f89f2"
     ],
     "skills/driving-a-browser/references/more-tools.md": [
@@ -119,7 +124,8 @@
     ],
     "skills/lead-dont-read/SKILL.md": [
       "51e17437a52a9f377f443f642254277acd8a55cc749415454039de12ca67daef",
-      "9155d86488a9119e66caecf4eef0f543b06180897de682971ae5d0cfdd67f6d4"
+      "9155d86488a9119e66caecf4eef0f543b06180897de682971ae5d0cfdd67f6d4",
+      "ab7bdfcf57ad8ffe9db4349fa60ce5011216c19e6ae5e53f379cb615244e0a15"
     ],
     "skills/running-a-project/SKILL.md": [
       "01e502bc6c08f1d30d006daa7e18696e1799a49b51e5c05b062cdddf0bede347",
