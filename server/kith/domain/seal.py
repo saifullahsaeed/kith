@@ -22,6 +22,9 @@ from `services/plugins/documents.py` (rank 4) as well as any route.
 
 The interface still states the `sandbox` half, in `ui/src/lib/seal.ts`;
 `tests/test_the_seal_is_stated_once.py` reads it and asserts it agrees.
+
+A canvas frame carries a wider policy, `canvas_policy`, because it loads files by URL rather than
+arriving inlined; `tests/test_a_canvas_frame_is_sealed.py` pins that one.
 """
 
 from __future__ import annotations
@@ -51,6 +54,41 @@ DIRECTIVES = (
 )
 
 POLICY = "; ".join(DIRECTIVES)
+
+
+def canvas_policy(ticket_base: str) -> str:
+    """What a canvas frame may do: the seal above, opened to its own ticket and Google Fonts.
+
+    A canvas artboard is not a single inlined document like a plugin surface. It loads files
+    beside it (stylesheets, images, fonts, our runtime as `./support.js`) and may `fetch` its own
+    `.json`, all under the ticket URL that served it. So `ticket_base` is that absolute URL,
+    `<origin>/api/canvas/frame/<ticket>/`, and it is the only place anything may come from.
+
+    **Never `'self'`.** The frame's documents come from the API's origin, so `'self'` would name
+    every route on it. A path-scoped source names only this ticket. No `'unsafe-eval'` either:
+    the runtime compiles a component by inserting an inline `<script>`, which `'unsafe-inline'`
+    allows, so nothing legitimate needs eval.
+
+    `ticket_base` lands in a header, so anything that could end a source list is refused.
+    """
+    if not ticket_base or any(ch in ticket_base for ch in " \t\r\n;,'\""):
+        raise ValueError(f"not a ticket URL: {ticket_base!r}")
+    b = ticket_base
+    return "; ".join(
+        (
+            "default-src 'none'",
+            f"script-src {b} 'unsafe-inline'",
+            f"style-src {b} 'unsafe-inline' https://fonts.googleapis.com",
+            f"font-src {b} https://fonts.gstatic.com data:",
+            f"img-src {b} data: blob:",
+            f"media-src {b} data: blob:",
+            f"connect-src {b}",
+            "frame-src 'none'",
+            "form-action 'none'",
+            "base-uri 'none'",
+        )
+    )
+
 
 #: A ceiling on one sealed document.
 #:

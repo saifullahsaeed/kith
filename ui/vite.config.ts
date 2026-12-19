@@ -31,6 +31,10 @@ export default defineConfig({
         // instance for testing, or one started with PORT= set.
         target: process.env.KITH_API_TARGET ?? "http://127.0.0.1:8611",
         changeOrigin: true,
+        // `changeOrigin` rewrites Host to the server's, so the server cannot see that the page
+        // (and a canvas frame) lives on 8610. `xfwd` passes the original in X-Forwarded-Host,
+        // which the frame route needs: its content policy names the frame's own ticket URL.
+        xfwd: true,
         // The API needs a shared secret on every call now. When the Kith server serves this
         // app itself it injects the token into the document, but here Vite serves the page
         // and cannot — so the proxy reads the same file the server wrote and adds the header

@@ -98,6 +98,27 @@ AGENT_DB_PATH = DATA_DIR / "agent.db"
 #: lets the page be handed the API token in the document.
 UI_DIST = _text("KITH_UI_DIST") or (str(SERVER_ROOT / "ui") if FROZEN else "")
 
+
+def _dc_runtime() -> Path:
+    """The canvas runtime bundle (`support.js`, `bridge.js`): the first of these that exists.
+
+    ``KITH_DC_RUNTIME``; then ``<UI_DIST>/dc``, where ``npm run build`` copies it so a packaged
+    app carries it; then the checkout's ``ui/dist-dc``, which covers ``./run dev`` (``UI_DIST``
+    is empty there). When none exists yet it is still a path, the first one named, so the frame
+    route can say where it looked and a bundle built later is found without a restart.
+    """
+    candidates = [
+        Path(p).expanduser() for p in (_text("KITH_DC_RUNTIME"), UI_DIST and str(Path(UI_DIST) / "dc")) if p
+    ]
+    candidates.append(SERVER_ROOT.parent / "ui" / "dist-dc")
+    return next((one for one in candidates if one.is_dir()), candidates[0])
+
+
+#: Where canvas frames get their runtime. Read it through this module at call time
+#: (``settings.DC_RUNTIME``), never copied into another module's global, so a test can point it
+#: at a temp folder.
+DC_RUNTIME = _dc_runtime()
+
 #: What this build calls itself. Printed by `kith --version`, and the number the release
 #: workflow keys on lives in `desktop/package.json` — `test_one_version_number` holds the two
 #: together, because a CLI that reports a version the app does not have is worse in a bug report
@@ -270,6 +291,7 @@ def describe() -> dict[str, object]:
             "skills_dir": str(skills_dir()),
             "persona_dir": PERSONA_DIR or str(DEFAULT_PERSONA_DIR),
             "ui_dist": UI_DIST or "(not served here)",
+            "dc_runtime": str(DC_RUNTIME),
             "system_override": bool(SYSTEM_PROMPT_OVERRIDE),
         },
         "frozen": FROZEN,

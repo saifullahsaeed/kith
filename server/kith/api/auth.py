@@ -34,17 +34,19 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import os
-import secrets
 from pathlib import Path
 
 from flask import jsonify, request
+
+from kith.infra import api_token
 
 HEADER = "X-Kith-Token"
 
 #: Where the secret lives. Beside the databases on purpose: the threat model for the token
 #: is exactly the threat model for them, so a reader who can reach one can reach the other
-#: and putting the token somewhere "safer" would be theatre.
-FILENAME = "api.token"
+#: and putting the token somewhere "safer" would be theatre. (The file itself is read and made
+#: in `infra/api_token.py`, because canvas tickets are signed with it from a service.)
+FILENAME = api_token.FILENAME
 
 #: Paths that answer without a token, and why each one has to.
 #:
@@ -78,6 +80,17 @@ OPEN_PATHS = frozenset({"/api/health", "/api/events"})
 #: DELETE carry the header like everything else, because a write is not a navigation.
 OPEN_GET_PREFIXES = ("/api/plugins/frame/",)
 
+#: ``/api/canvas/frame/<ticket>/…`` — everything a canvas artboard loads: its document, the files
+#: beside it, and our runtime as ``./support.js``. Gated by the ticket alone, which the route
+#: checks: an HMAC of the slug under the API token, handed out over an authenticated POST.
+#:
+#: **No same-origin check, on purpose.** The frame is ``sandbox="allow-scripts"`` with no
+#: ``allow-same-origin``, so its origin is opaque, and every subresource it asks for arrives
+#: with ``Sec-Fetch-Site: cross-site`` and, for a CORS-mode request, ``Origin: null``. The
+#: same-origin gate the plugin frame uses would refuse the frame's own stylesheet. GET only, for
+#: the reason the plugin prefix is: a write is not a navigation.
+TICKET_GET_PREFIXES = ("/api/canvas/frame/",)
+
 #: Documentation. Serving the schema of an API someone cannot call is not a leak, and
 #: locking it means /docs is a login wall on a single-user machine.
 OPEN_PREFIXES = ("/docs", "/openapi.json")
@@ -95,19 +108,8 @@ def token(data_dir: Path) -> str:
     global _cached
     if _cached:
         return _cached
-    path = Path(data_dir) / FILENAME
-    if path.is_file():
-        existing = path.read_text().strip()
-        if existing:
-            _cached = existing
-            return _cached
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fresh = secrets.token_urlsafe(32)
-    handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(handle, "w") as file:
-        file.write(fresh)
-    _cached = fresh
-    return fresh
+    _cached = api_token.read_or_create(Path(data_dir))
+    return _cached
 
 
 def _same_origin() -> bool:
@@ -127,27 +129,36 @@ def _same_origin() -> bool:
     return True
 
 
+def _cross_site() -> bool:
+    """Did a page that is not ours, or a frame with no origin at all, send this?
+
+    ``Sec-Fetch-Site: cross-site`` is set by the browser and cannot be forged by page script.
+    ``Origin: null`` is what an opaque origin sends: a sandboxed frame without
+    ``allow-same-origin``, which is exactly what every canvas artboard is.
+
+    Refused **before the token is checked**, because the token is not proof of who is asking in
+    dev: the Vite proxy adds it to every ``/api`` request on the way through, so a canvas frame's
+    own ``fetch("/api/conversations")`` would arrive carrying it. Our own page sends
+    ``same-origin``; the desktop shell's main process and the CLI send neither header.
+    """
+    site = (request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    origin = (request.headers.get("Origin") or "").strip().lower()
+    return site == "cross-site" or origin == "null"
+
+
 #: Extra names this server may be reached by, for a setup that puts it behind one — a container
 #: reached by service name, a machine on the LAN. Comma-separated; empty for the desktop app.
 ALLOWED_HOSTS_ENV = "KITH_ALLOWED_HOSTS"
 
 
-def _known_host() -> bool:
-    """Is this request addressed to this machine by a name only this machine can mean?
+def known_host_name(host: str) -> bool:
+    """Whether a ``Host``-style value (``name`` or ``name:port``) names this machine.
 
-    **The defence against DNS rebinding, and the one the token cannot provide.** The token stops
-    a cross-site page because it must travel in a custom header, and a cross-origin custom header
-    forces a preflight. A rebound page is not cross-origin: it lives at ``http://evil.example:8611``,
-    its name is repointed at 127.0.0.1, and from then on it is fetching *its own origin* — so it
-    can read ``/`` (which is served without a token, and carries the token in the page) and then
-    call the API with it, preflight-free. The only thing that differs from a real request is the
-    ``Host`` header, which names the attacker's domain.
-
-    So a request must be addressed by IP literal, ``localhost`` or a ``.localhost`` name — none of
-    which a stranger's DNS can repoint — or by a name listed in ``KITH_ALLOWED_HOSTS``. No Host at
-    all is a non-browser client, which this is not the check for.
+    The test `_known_host` applies to the request, for any other header that carries a host: a
+    frame's policy is built from ``X-Forwarded-Host`` in dev, and a name only this machine can
+    mean is the only kind it may name.
     """
-    header = (request.host or "").strip().lower()
+    header = (host or "").strip().lower()
     if not header:
         return True
     if header.startswith("["):
@@ -166,6 +177,24 @@ def _known_host() -> bool:
     return name in extra
 
 
+def _known_host() -> bool:
+    """Is this request addressed to this machine by a name only this machine can mean?
+
+    **The defence against DNS rebinding, and the one the token cannot provide.** The token stops
+    a cross-site page because it must travel in a custom header, and a cross-origin custom header
+    forces a preflight. A rebound page is not cross-origin: it lives at ``http://evil.example:8611``,
+    its name is repointed at 127.0.0.1, and from then on it is fetching *its own origin* — so it
+    can read ``/`` (which is served without a token, and carries the token in the page) and then
+    call the API with it, preflight-free. The only thing that differs from a real request is the
+    ``Host`` header, which names the attacker's domain.
+
+    So a request must be addressed by IP literal, ``localhost`` or a ``.localhost`` name — none of
+    which a stranger's DNS can repoint — or by a name listed in ``KITH_ALLOWED_HOSTS``. No Host at
+    all is a non-browser client, which this is not the check for.
+    """
+    return known_host_name(request.host or "")
+
+
 def register(app, data_dir: Path) -> str:
     """Require the token on every API call. Returns it, for the SPA to hand to the page."""
     expected = token(data_dir)
@@ -182,6 +211,10 @@ def register(app, data_dir: Path) -> str:
             return None  # the SPA and its assets; nothing to protect and no way to send one
         if request.method == "OPTIONS":
             return None  # the preflight itself, which flask-cors answers
+        if request.method in ("GET", "HEAD") and path.startswith(TICKET_GET_PREFIXES):
+            return None  # a canvas frame: the route checks the ticket, and nothing else applies
+        if _cross_site():
+            return jsonify({"error": "cross-site request"}), 403
         if path in OPEN_PATHS or (request.method == "GET" and path.startswith(OPEN_GET_PREFIXES)):
             return None if _same_origin() else (jsonify({"error": "cross-site request"}), 403)
         presented = request.headers.get(HEADER, "")

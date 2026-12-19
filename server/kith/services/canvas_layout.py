@@ -569,6 +569,20 @@ def notes(index: dict, notes: list[dict]) -> dict:
     return new
 
 
+def remove_notes(index: dict, ids: list[str]) -> dict:
+    """Take notes off the canvas. An id that is already gone is not an error.
+
+    The window's delete on a sticky or a title; idempotent because a delete re-applied after a
+    version conflict (`canvases.update` re-runs the change) may find the note already removed.
+    """
+    new = _start(index)
+    for note_id in ids or []:
+        if not isinstance(note_id, str):
+            raise LayoutError(f"A note id is a string like 'n1', not {note_id!r}.")
+        new["notes"].pop(note_id, None)
+    return new
+
+
 # ---------------------------------------------------------------------------------- tweaks
 
 

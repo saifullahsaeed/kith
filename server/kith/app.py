@@ -155,6 +155,10 @@ def _retire_superseded_plugins() -> None:
 def create_app() -> APIFlask:
     app = _build_app()
 
+    # Shell commands Kith runs inherit where the canvas runtime is, so the standalone checker
+    # renders a frame with the same `support.js` the canvas serves.
+    os.environ.setdefault("KITH_DC_RUNTIME", str(settings.DC_RUNTIME))
+
     # NOT "*". A wildcard here means every website you visit while Kith is running can read
     # his files, config and memory, and can POST as you. Being bound to loopback is no
     # protection: the browser is on loopback too. Nothing legitimate needed it — the desktop
