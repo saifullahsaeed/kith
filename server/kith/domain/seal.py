@@ -69,6 +69,13 @@ def canvas_policy(ticket_base: str) -> str:
     the runtime compiles a component by inserting an inline `<script>`, which `'unsafe-inline'`
     allows, so nothing legitimate needs eval.
 
+    **`sandbox allow-scripts` travels with the document.** The iframe's `sandbox` attribute
+    seals a frame only while it is in that iframe. Opened as a top-level page (a new tab, a
+    browser driven to the URL) it would run on the API's origin and could `window.open('/')`,
+    the page that carries the token, and script it as same-origin. The directive gives the
+    document an opaque origin wherever it is opened. It matches `FRAME_SANDBOX`, so in the iframe
+    it changes nothing.
+
     `ticket_base` lands in a header, so anything that could end a source list is refused.
     """
     if not ticket_base or any(ch in ticket_base for ch in " \t\r\n;,'\""):
@@ -86,6 +93,7 @@ def canvas_policy(ticket_base: str) -> str:
             "frame-src 'none'",
             "form-action 'none'",
             "base-uri 'none'",
+            f"sandbox {FRAME_SANDBOX}",
         )
     )
 

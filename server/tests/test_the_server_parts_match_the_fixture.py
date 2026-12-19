@@ -5,14 +5,14 @@ tokens in front of it (`kith.domain.design_parts`). The standalone checker keeps
 the same code, because it is copied into `data/skills` and run with whatever `python3` is on
 PATH, so it cannot import `kith`. Two copies drift unless something holds them together: this
 holds the server's to `ui/src/lib/design/expand.fixture.json`, byte for byte, the same fixture
-`test_a_screen_uses_parts_by_reference.py` holds the checker's to.
+`test_a_screen_uses_parts_by_reference.py` holds the checker's to. Its tokens, page ground
+included, are held to the checker's own `_with_tokens` output for the same page.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import sys
 
 import pytest
@@ -54,27 +54,41 @@ SYSTEM = {
 }
 
 
-def _declarations(css: str) -> list[str]:
-    return re.findall(r"--[\w-]+:[^;]+;", css)
+#: Pages shaped every way the checker's placement distinguishes: a head, only `<html>`, only a
+#: doctype, a fragment, and the markers in capitals.
+PAGES = [
+    "<!doctype html><html><head><title>A</title></head><body><p>a</p></body></html>",
+    '<html lang="en"><body><p>no head</p></body></html>',
+    "<!doctype html><p>only a doctype</p>",
+    "<p>a fragment</p>",
+    "<!DOCTYPE html><HTML><HEAD><title>B</title></HEAD><BODY></BODY></HTML>",
+]
 
 
-def test_the_token_block_declares_what_the_checker_declares(checker):
-    """Same custom properties, same values, same order. Only the page rules differ.
+@pytest.mark.parametrize(
+    "system", [SYSTEM, {"colors": {"ink": "#111111"}}, None], ids=["surface", "no-surface", "none"]
+)
+@pytest.mark.parametrize("page", PAGES, ids=["head", "html-only", "doctype-only", "fragment", "capitals"])
+def test_the_page_gets_what_the_checker_gives_it(checker, page, system):
+    """The same `<style>`, page ground included, at the same place in the page.
 
-    The checker also paints `html` and `body` (Kith's dark ground, the system's surface), because
-    it renders a design the way the old editor framed it. A served artboard is a real page: it
-    gets the variables and keeps its own background.
+    The canvas serves a plain page the way the checker renders it, so the screenshot Kith judges
+    a screen by is the screen on the canvas: Kith's dark ground and light text unless the system
+    names a surface, and the system's variables.
     """
-    served = design_parts.token_block(SYSTEM)
-    checked = checker._with_tokens("", SYSTEM)
+    assert design_parts.with_tokens(page, system) == checker._with_tokens(page, system)
 
-    assert served.startswith("<style>") and served.endswith("</style>")
-    assert _declarations(served) == _declarations(checked)
+
+def test_the_block_is_the_checkers_style(checker):
+    served = design_parts.token_block(SYSTEM)
+    assert served == checker._with_tokens("", SYSTEM)
     assert "--ds-ink:#111111;" in served
-    assert not re.search(r"(^|[}\s>])(html|body)\s*\{", served), served
+    assert "html{background:var(--kith-bg)} body{margin:0;color:var(--kith-text)}" in served
+    assert served.endswith("html{background:#fafafa}</style>")
 
 
 def test_no_system_is_still_kiths_palette():
     block = design_parts.token_block(None)
     assert "--kith-bg:#1a1713;" in block
+    assert "html{background:var(--kith-bg)}" in block
     assert "--ds-" not in block

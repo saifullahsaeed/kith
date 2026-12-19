@@ -12,11 +12,12 @@ renderers drawing two screens from one file), so both are held to
 `ui/src/lib/design/expand.fixture.json` byte for byte: `test_the_server_parts_match_the_fixture`
 for this one, `test_a_screen_uses_parts_by_reference` for the checker's.
 
-**The token block is variables only.** The checker also paints `html` and `body` (Kith's dark
-ground, the system's surface), because it renders a design the way the retired editor framed it.
-A served artboard is a real page: it gets the variables and keeps its own background, or a page
-with a stylesheet of its own would be drawn on Kith's ground. Its declarations are pinned to the
-checker's in the same test.
+**The tokens come with the checker's page ground.** `with_tokens` is the checker's
+`_with_tokens`, line for line: Kith's nine and the system's `--ds-*` as `:root` custom
+properties, plus the `html` background and `body` margin and colour, at the same place in the
+page. The canvas and the checker must draw the same page, or the screenshot Kith judges by is a
+different screen from the one on the canvas. `test_the_server_parts_match_the_fixture` holds the
+two to the same output.
 
 Pure: strings and dicts in, strings out. The caller resolves the system (`services.design_system`)
 and passes `System.as_dict()`, or any dict of that shape.
@@ -27,13 +28,15 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
-#: Kith's nine, which every design written before systems existed refers to. The same values as
-#: the checker's `_TOKENS`, without its page rules.
-KITH_TOKENS = """:root{
+#: The palette the retired editor defined on a design's root, and the ground it drew it on: the
+#: checker's `_TOKENS`, byte for byte. Without it every `var(--kith-…)` in an older design
+#: resolves to nothing.
+TOKENS = """:root{
   --kith-bg:#1a1713; --kith-line:#25221e; --kith-text:#eae5dd; --kith-dim:#a19a92;
   --kith-accent:#f1b65a; --kith-accent-soft:#352918; --kith-second:#5dd786;
   --kith-second-soft:#1d2e1f; --kith-muted:#26221f;
-}"""
+}
+html{background:var(--kith-bg)} body{margin:0;color:var(--kith-text)}"""
 
 
 # ── :root tokens ─────────────────────────────────────────────────────────────────────────────
@@ -62,12 +65,11 @@ def _font_stack(value) -> str:
 
 
 def token_block(system: Mapping | None) -> str:
-    """A `<style>` declaring Kith's nine and the system's `--ds-*` (colours, radii, fonts, type).
-
-    The `--ds-*` block appears only when the system has colours, as in the checker: a system
-    with none is no system.
+    """The `<style>` the checker puts in front of a design: Kith's nine and their ground, then,
+    when the system has colours, its `--ds-*` (colours, radii, fonts, type) and its surface as
+    the page's background.
     """
-    css = KITH_TOKENS
+    tokens = TOKENS
     if system and system.get("colors"):
         declared = [f"--ds-{name}:{value};" for name, value in system["colors"].items()]
         for name, value in (system.get("radius") or {}).items():
@@ -85,8 +87,27 @@ def token_block(system: Mapping | None) -> str:
                 declared.append(f"--ds-text-{role}-weight:{spec['weight']};")
             if spec.get("tracking"):
                 declared.append(f"--ds-text-{role}-tracking:{spec['tracking']};")
-        css = css + "\n:root{" + " ".join(declared) + "}"
-    return f"<style>{css}</style>"
+
+        ground = system["colors"].get("surface") or system["colors"].get("bg")
+        page = f"html{{background:{ground}}}" if ground else ""
+        tokens = tokens + "\n:root{" + " ".join(declared) + "}\n" + page
+    return f"<style>{tokens}</style>"
+
+
+def with_tokens(source: str, system: Mapping | None = None) -> str:
+    """The page with `token_block` in front of it, where the checker puts it.
+
+    Right after the first `<head>`, else `<html>`, else `<!doctype html>` (each matched as
+    written, in that order), else at the very start.
+    """
+    style = token_block(system)
+    lowered = source.lower()
+    for marker in ("<head>", "<html>", "<!doctype html>"):
+        at = lowered.find(marker)
+        if at != -1:
+            cut = at + len(marker)
+            return source[:cut] + style + source[cut:]
+    return style + source
 
 
 # ── <k-use>: parts a page references ─────────────────────────────────────────────────────────

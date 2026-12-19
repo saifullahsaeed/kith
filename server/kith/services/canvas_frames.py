@@ -22,8 +22,9 @@ reloaded still opens the same frame after. The key is read from disk at call tim
 
 **What is served.** An HTML file gets our bridge script inlined as the first child of `<head>`
 (it reports size and errors to the window). A plain `.html` page, one that is not a `<x-dc>`
-component, also gets its project's design-system tokens and its `<k-use>` parts expanded
-(`domain.design_parts`). Everything else is served as it is.
+component, also gets its project's design-system tokens (with the page ground the checker draws
+it on) and its `<k-use>` parts expanded (`domain.design_parts`), exactly as `check_design.py`
+renders it. Everything else is served as it is.
 
 **Frame reports** (`reports`) are what the window says after a frame draws: its errors, whether
 it overflowed, how tall it came to. Held in memory per canvas and file, for `canvas read`.
@@ -346,7 +347,8 @@ def document(path: Path, project: int | None) -> bytes:
     if not _COMPONENT.search(text):
         system = design_system.resolve(project)
         parts = {name: part.html for name, part in system.components.items()}
-        text = _into_head(design_parts.expand(text, parts), design_parts.token_block(system.as_dict()))
+        # Where and what the checker puts, so the canvas and the checker draw the same page.
+        text = design_parts.with_tokens(design_parts.expand(text, parts), system.as_dict())
     # Last, so it lands ahead of the tokens: the bridge is always the head's first child.
     return _into_head(text, _bridge()).encode("utf-8")
 

@@ -234,7 +234,15 @@ def _apply(index: dict, op: dict) -> dict:
     if kind == "arrange":
         return canvas_layout.arrange(index, op.get("artboards") or [])
     if kind == "notes":
-        return canvas_layout.notes(index, op.get("notes") or [])
+        # Every note the window creates or changes is his. Stamped here rather than trusted from
+        # the body, because `canvas read` tells Kith which stickies he wrote by this field.
+        notes = op.get("notes") or []
+        mine = (
+            [{**note, "by": "you"} if isinstance(note, dict) else note for note in notes]
+            if isinstance(notes, list)
+            else notes
+        )
+        return canvas_layout.notes(index, mine)
     if kind == "tweak":
         return canvas_layout.tweak(index, op.get("artboards") or [])
     ids = op.get("ids")
@@ -251,7 +259,7 @@ def _apply(index: dict, op: dict) -> dict:
         "`version` is the one the window last read. A stale one is not refused: the ops name what "
         "they change, so they are re-applied to the index as it is now, and a drag survives Kith "
         "adding artboards meanwhile. 409 with the current `{index, version}` only when the write "
-        "still conflicts after a re-read."
+        'still conflicts after a re-read. Every note a `notes` op creates or changes is stamped `by: "you"`.'
     ),
 )
 def edit_canvas(slug: str):

@@ -93,8 +93,24 @@ def test_the_policy_is_the_stated_string():
         f"img-src {base} data: blob:; "
         f"media-src {base} data: blob:; "
         f"connect-src {base}; "
-        "frame-src 'none'; form-action 'none'; base-uri 'none'"
+        "frame-src 'none'; form-action 'none'; base-uri 'none'; "
+        "sandbox allow-scripts"
     )
+
+
+def test_a_frame_opened_on_its_own_is_still_sealed(client, headers, canvas):
+    """The iframe's `sandbox` attribute only holds inside the iframe. Opened as a top-level page,
+    the document must still get an opaque origin, or it runs on the API's and can script the
+    token-carrying page it opens. So the policy carries the sandbox too, the same one the frame
+    is mounted with."""
+    ticket = _ticket(client, headers, slug=canvas.slug)
+
+    policy = client.get(ticket["base"] + "a.html").headers["Content-Security-Policy"]
+
+    directives = [one.strip() for one in policy.split(";")]
+    assert directives[-1] == f"sandbox {seal.FRAME_SANDBOX}" == "sandbox allow-scripts"
+    assert "allow-same-origin" not in policy
+    assert "allow-popups" not in policy and "allow-top-navigation" not in policy
 
 
 def test_a_frame_is_served_with_the_canvas_policy(client, headers, canvas):
@@ -349,12 +365,16 @@ def test_a_plain_html_frame_gets_tokens_and_parts(client, headers, tmp_path):
     assert "<k-use" not in plain
     head = re.search(r"<head[^>]*>", plain)
     assert plain[head.end() :].startswith(f"<script>{BRIDGE}</script>"), "the bridge stays first"
+    # Then the checker's tokens, page ground included, so the canvas draws what the checker shoots.
+    assert plain[head.end() :].startswith(f"<script>{BRIDGE}</script><style>:root{{")
+    assert "html{background:var(--kith-bg)} body{margin:0;color:var(--kith-text)}" in plain
 
     # A component artboard is the runtime's to draw: bridge only.
     component = client.get(ticket["base"] + "home.dc.html").get_data(as_text=True)
     assert BRIDGE in component
     assert '<k-use name="card" title="Raw">' in component
     assert "--ds-ink" not in component
+    assert "html{background" not in component
 
 
 def test_a_document_with_no_head_gets_one_after_its_doctype(runtime, tmp_path):
@@ -428,6 +448,33 @@ def test_patch_with_a_stale_version_retries_or_answers_409(client, headers, monk
     assert refused.status_code == 409
     assert refused.get_json()["version"] == on_disk.version
     assert refused.get_json()["index"]["boards"]["A.html"]["x"] == 5000
+
+
+def test_every_note_the_window_writes_is_his(client, headers):
+    """`canvas read` tells Kith which stickies he wrote by `by`, so the server stamps it."""
+    board = canvases.open_or_create("Whose")
+    canvases.update(
+        board.slug,
+        lambda i: canvas_layout.notes(i, [{"id": "k1", "text": "mine", "x": 0, "y": 0, "by": "kith"}]),
+    )
+
+    made = client.patch(
+        f"/api/canvas/{board.slug}",
+        json={
+            "ops": [{"op": "notes", "notes": [{"id": "n1", "text": "look", "x": 10, "y": 10, "by": "kith"}]}]
+        },
+        headers=headers,
+    )
+    moved = client.patch(
+        f"/api/canvas/{board.slug}",
+        json={"ops": [{"op": "notes", "notes": [{"id": "k1", "x": 400}]}]},
+        headers=headers,
+    )
+
+    assert made.status_code == 200 and moved.status_code == 200
+    notes = canvases.load(board.slug).index["notes"]
+    assert notes["n1"]["by"] == "you", "the body cannot say otherwise"
+    assert notes["k1"]["by"] == "you" and notes["k1"]["x"] == 400, "a note he changes becomes his"
 
 
 def test_the_window_can_drop_a_note_and_set_props(client, headers):
