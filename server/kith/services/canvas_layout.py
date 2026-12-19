@@ -209,12 +209,36 @@ def _boards_on(index: dict, page: str | None) -> list[dict]:
     return [b for b in index["boards"].values() if _page_of(index, b) == page]
 
 
-def _fresh_row(index: dict, page: str | None) -> tuple[int, int]:
-    """Where a new row starts on a page: left-aligned, 500px below the tallest frame there."""
-    boards = _boards_on(index, page)
-    if not boards:
-        return 0, 0
-    return min(b["x"] for b in boards), max(b["y"] + b["h"] for b in boards) + ROW_GAP
+def _titles_on(index: dict, page: str | None) -> list[dict]:
+    return [n for n in index["notes"].values() if n.get("kind") == "title1" and _page_of(index, n) == page]
+
+
+def _row_ys(index: dict, page: str | None) -> set[int]:
+    """The y of every row on a page: where frames sit, and where a title has opened one."""
+    return {b["y"] for b in _boards_on(index, page)} | {n["y"] + TITLE_BAND for n in _titles_on(index, page)}
+
+
+def _row_start(index: dict, page: str | None, row_y: int) -> int:
+    """Where the next frame of a row goes: 80px right of its rightmost, else under its title."""
+    on_row = [b for b in _boards_on(index, page) if b["y"] == row_y]
+    if on_row:
+        return max(b["x"] + b["w"] for b in on_row) + GAP
+    titles = [n for n in _titles_on(index, page) if n["y"] + TITLE_BAND == row_y]
+    return titles[0]["x"] if titles else 0
+
+
+def push_rows_below(index: dict, page: str | None, y: int, by: int) -> dict:
+    """Move everything on a page lower than `y` (frames and notes) down by `by`.
+
+    A frame that grows (joined to a row taller than it, or a fill frame measured at its content
+    height) would run into the row under it; this makes room, so rows keep their gap and never
+    overlap. Anything at `y` itself — the growing row, its sticky notes — stays put.
+    """
+    new = _start(index)
+    for item in [*new["boards"].values(), *new["notes"].values()]:
+        if _page_of(new, item) == page and item["y"] > y:
+            item["y"] += by
+    return new
 
 
 def _title_note(index: dict, row) -> dict:
@@ -241,8 +265,9 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
     """Put artboards on the canvas; returns the index and the files not written yet.
 
     Entries are `{file, title, size?, page?, row?, interactive?, fill?, x?, y?}`. `row` is a
-    title note's id and puts the frame at the end of that title's row; without it, the entries of
-    one call share a new row below the page's last one. `x`/`y` pin a frame and skip the rule.
+    title note's id and puts the frame at the end of that title's row; without it, the frame
+    joins the page's last row (so one `add` per frame still makes a row). A row is started by a
+    `title1` note. `x`/`y` pin a frame and skip the rule.
     A file that is not there yet is still placed (it shows as "drawing…") and is listed in the
     second value.
     """
@@ -250,8 +275,6 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
     if not isinstance(artboards, list) or not artboards:
         raise LayoutError("add needs artboards: a list of {file, title, size}.")
 
-    cursors: dict[tuple[str | None, int], int] = {}  # (page, row y) -> where the next frame goes
-    fresh: dict[str | None, tuple[int, int]] = {}  # page -> the row this call opened
     drawing: list[str] = []
 
     for entry in artboards:
@@ -265,18 +288,12 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
         row = entry.get("row")
         if row is not None:
             note = _title_note(new, row)
-            page = _resolve_page(new, entry.get("page", note.get("page")))
+            page = _resolve_page(new, entry.get("page", _page_of(new, note)))
             row_y = note["y"] + TITLE_BAND
-            on_row = [b for b in _boards_on(new, page) if b["y"] == row_y]
-            start_x = max((b["x"] + b["w"] + GAP for b in on_row), default=note["x"])
         else:
             page = _resolve_page(new, entry.get("page"))
-            if page not in fresh:
-                fresh[page] = _fresh_row(new, page)
-            start_x, row_y = fresh[page]
-            on_row = []
-        slot = (page, row_y)
-        x = cursors.get(slot, start_x)
+            row_y = max(_row_ys(new, page), default=0)  # the page's last row
+        x = _row_start(new, page, row_y)
 
         width, height = size_of(entry.get("size"), text, file)
         board: dict = {
@@ -295,8 +312,16 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
         if entry.get("interactive"):
             board["is_interactive"] = True
 
-        if "x" not in entry and "y" not in entry:
-            cursors[slot] = x + width + GAP
+        if "y" not in entry:
+            # Taller than everything already in this row: the rows under it move down by the
+            # difference so they keep their 500px and nothing overlaps.
+            tallest = max(
+                (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] == row_y),
+                default=row_y,
+            )
+            overflow = row_y + height - tallest
+            if overflow > 0:
+                new = push_rows_below(new, page, row_y, overflow)
         new["boards"][file] = board
         new["order"].append(file)
         if text is None:
@@ -395,26 +420,42 @@ def pages(index: dict, op: str, page: dict) -> dict:
 
 
 def _place_near(index: dict, note: dict, near) -> None:
+    """A sticky goes 80px right of the artboard it is about."""
     board = index["boards"].get(near) if isinstance(near, str) else None
     if board is None:
         have = ", ".join(index["boards"]) or "none yet"
         raise LayoutError(f"near {near!r} is not an artboard on this canvas (artboards: {have}).")
     if "page" in board:
         note.setdefault("page", board["page"])
-    if note.get("kind") == "title1":  # a title belongs over the whole row, not one frame
-        row = [b for b in _boards_on(index, _page_of(index, board)) if b["y"] == board["y"]]
-        note["x"] = min(b["x"] for b in row)
-        note["y"] = board["y"] - TITLE_BAND
-    else:
-        note["x"] = board["x"] + board["w"] + GAP
-        note["y"] = board["y"]
+    note["x"] = board["x"] + board["w"] + GAP
+    note["y"] = board["y"]
+
+
+def _open_row(index: dict, note: dict) -> None:
+    """Place a new title note so the next frames form a new row band below the page's last.
+
+    The row's frames will sit 500px under the lowest frame (or title) on the page, the title
+    223px above them; on an empty page the title is at 0 and its frames at 223.
+    """
+    page = _page_of(index, note)
+    if page is not None:
+        note["page"] = page
+    rows = _row_ys(index, page)
+    frames = _boards_on(index, page)
+    if not rows:
+        note["x"], note["y"] = 0, 0
+        return
+    lowest = max([*(b["y"] + b["h"] for b in frames), *rows])
+    note["x"] = min((b["x"] for b in frames), default=0)
+    note["y"] = lowest + ROW_GAP - TITLE_BAND
 
 
 def notes(index: dict, notes: list[dict]) -> dict:
     """Add or update notes: stickies, and `title1` titles over rows.
 
     `id` is optional (minted as `n<k>`); an id that exists is updated. Place a note with x/y or
-    with `near`: an artboard file (a sticky lands 80px to its right, a title 223px over its row).
+    with `near` (an artboard file; a sticky lands 80px to its right). A `title1` note with no
+    position starts a new row below the page's last: that is how rows are made.
     """
     new = _start(index)
     for entry in notes or []:
@@ -446,9 +487,16 @@ def notes(index: dict, notes: list[dict]) -> dict:
             if note["page"] is None:
                 del note["page"]
         if entry.get("near") is not None:
+            if note.get("kind") == "title1":
+                raise LayoutError(
+                    "A title starts a new row, so it takes no near: add it with no position and "
+                    "the next artboards go under it."
+                )
             _place_near(new, note, entry["near"])
         elif existing is None and not ("x" in note and "y" in note):
-            raise LayoutError("Say where the note goes: x and y, or near an artboard's file name.")
+            if note.get("kind") != "title1":
+                raise LayoutError("Say where the note goes: x and y, or near an artboard's file name.")
+            _open_row(new, note)
         for key in ("x", "y", "w", "maxW"):
             if key in note:
                 note[key] = _number(note[key], key)

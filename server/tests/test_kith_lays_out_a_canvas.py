@@ -54,28 +54,101 @@ def test_three_artboards_fill_a_row(tmp_path):
     assert boards["a.dc.html"]["w"] == 1440 and boards["a.dc.html"]["h"] == 900
 
 
-def test_a_second_row_sits_below_with_room_for_its_title(tmp_path):
+def test_one_artboard_per_call_still_makes_one_row(tmp_path):
+    index = fresh()
+    for name in ("a.dc.html", "b.dc.html", "c.dc.html"):
+        index, _ = layout.add(index, [desktop(name)], tmp_path)
+
+    boards = index["boards"]
+    assert [boards[f]["x"] for f in ("a.dc.html", "b.dc.html", "c.dc.html")] == [0, 1520, 3040]
+    assert len({b["y"] for b in boards.values()}) == 1
+
+
+def test_a_title_on_an_empty_page_sits_at_zero_with_its_row_below_it(tmp_path):
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "Flow"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+
+    assert (index["notes"]["t1"]["x"], index["notes"]["t1"]["y"]) == (0, 0)
+    assert (index["boards"]["a.dc.html"]["x"], index["boards"]["a.dc.html"]["y"]) == (0, 223)
+
+
+def test_a_title_starts_a_second_row_with_room_for_itself(tmp_path):
     index, _ = layout.add(fresh(), [desktop("a.dc.html", size="mobile"), desktop("b.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Second flow"}])
     index, _ = layout.add(index, [desktop("c.dc.html")], tmp_path)
-    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Second flow", "near": "c.dc.html"}])
+    index, _ = layout.add(index, [desktop("d.dc.html")], tmp_path)
 
     first = index["boards"]["a.dc.html"], index["boards"]["b.dc.html"]
-    second = index["boards"]["c.dc.html"]
+    c, d = index["boards"]["c.dc.html"], index["boards"]["d.dc.html"]
     tallest_bottom = max(b["y"] + b["h"] for b in first)
-    assert second["y"] == tallest_bottom + 500
-    assert index["notes"]["t2"]["y"] == second["y"] - 223
-    assert index["notes"]["t2"]["x"] == second["x"]
-    assert index["notes"]["t2"]["kind"] == "title1"
+    assert c["y"] == tallest_bottom + 500
+    assert index["notes"]["t2"]["y"] == c["y"] - 223
+    assert index["notes"]["t2"]["x"] == c["x"] == 0
+    assert d["y"] == c["y"] and d["x"] == c["x"] + c["w"] + 80
 
 
-def test_a_frame_can_join_the_row_a_title_heads(tmp_path):
-    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
-    index = layout.notes(index, [{"id": "t1", "kind": "title1", "text": "Flow", "near": "a.dc.html"}])
+def test_a_frame_can_join_the_row_a_title_heads_while_a_later_row_exists(tmp_path):
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Two"}])
+    index, _ = layout.add(index, [desktop("c.dc.html")], tmp_path)
 
     index, _ = layout.add(index, [desktop("b.dc.html", row="t1")], tmp_path)
 
     assert index["boards"]["b.dc.html"]["x"] == 1520
     assert index["boards"]["b.dc.html"]["y"] == index["boards"]["a.dc.html"]["y"]
+
+
+def test_a_tall_frame_joined_to_an_earlier_row_pushes_the_rows_below_it(tmp_path):
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Two"}])
+    index, _ = layout.add(index, [desktop("c.dc.html")], tmp_path)
+    index = layout.notes(index, [{"text": "about c", "near": "c.dc.html"}])
+    before = {k: dict(v) for k, v in index["boards"].items()}
+    before_notes = {k: dict(v) for k, v in index["notes"].items()}
+
+    index, _ = layout.add(
+        index,
+        [{"file": "tall.dc.html", "title": "tall", "size": {"w": 500, "h": 1500}, "row": "t1"}],
+        tmp_path,
+    )
+
+    tall, a, c = (index["boards"][f] for f in ("tall.dc.html", "a.dc.html", "c.dc.html"))
+    assert a["y"] == before["a.dc.html"]["y"] == 223 and tall["y"] == 223
+    assert c["y"] == tall["y"] + 1500 + 500
+    assert index["notes"]["t2"]["y"] == c["y"] - 223
+    assert index["notes"]["t2"]["y"] == before_notes["t2"]["y"] + 600
+    assert index["notes"]["t1"]["y"] == 0  # the row's own title stays put
+    assert index["notes"]["n3"]["y"] == c["y"]  # c's sticky travels with c
+    boards = list(index["boards"].values())
+    for i, one in enumerate(boards):
+        for other in boards[i + 1 :]:
+            assert not overlaps(one, other), (one, other)
+
+
+def test_a_title_takes_no_near(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+
+    with pytest.raises(layout.LayoutError, match="new row"):
+        layout.notes(index, [{"kind": "title1", "text": "x", "near": "a.dc.html"}])
+
+
+def test_push_rows_below_moves_only_what_is_lower_on_that_page(tmp_path):
+    index = layout.pages(fresh(), "add", {"id": "p1", "name": "One"})
+    index = layout.pages(index, "add", {"id": "p2", "name": "Two"})
+    index, _ = layout.add(index, [desktop("a.dc.html"), desktop("b.dc.html", page="p2")], tmp_path)
+    index = layout.notes(index, [{"id": "t", "kind": "title1", "text": "Next"}])
+    index, _ = layout.add(index, [desktop("c.dc.html")], tmp_path)
+    before = index
+
+    pushed = layout.push_rows_below(index, "p1", 0, 300)
+
+    assert pushed["boards"]["c.dc.html"]["y"] == before["boards"]["c.dc.html"]["y"] + 300
+    assert pushed["notes"]["t"]["y"] == before["notes"]["t"]["y"] + 300
+    assert pushed["boards"]["a.dc.html"]["y"] == 0  # at the line, not under it
+    assert pushed["boards"]["b.dc.html"] == before["boards"]["b.dc.html"]  # another page
+    assert before["boards"]["c.dc.html"]["y"] != pushed["boards"]["c.dc.html"]["y"]
 
 
 def test_frames_never_overlap_after_mixed_sizes(tmp_path):
@@ -88,9 +161,13 @@ def test_frames_never_overlap_after_mixed_sizes(tmp_path):
         ],
         tmp_path,
     )
+    index = layout.notes(index, [{"kind": "title1", "text": "More"}])
     index, _ = layout.add(index, [{"file": "t.dc.html", "title": "t", "size": "tablet"}], tmp_path)
     index, _ = layout.add(
         index, [{"file": "x.dc.html", "title": "x", "size": {"w": 500, "h": 300}}], tmp_path
+    )
+    index, _ = layout.add(
+        index, [{"file": "y.dc.html", "title": "y", "size": "tablet", "row": "n1"}], tmp_path
     )
 
     boards = list(index["boards"].values())
