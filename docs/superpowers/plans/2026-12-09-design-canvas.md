@@ -28,14 +28,33 @@ Read it before any task.
 ## Global Constraints
 
 **Git and the working tree**
-- No commits. The tree carries ~438 uncommitted paths from other work (the Dec 6 board
-  removal). Never revert, reformat or stage files this task does not name.
-- **Baseline first (before Task 1).** Snapshot the dirty tree without touching it:
-  `git update-ref refs/backup/pre-canvas-2026-12-09 "$(git stash create)"`.
-  Then every "checkpoint" step is
-  `git diff --stat refs/backup/pre-canvas-2026-12-09 -- <this task's files>` plus
-  `git status --short | grep '^??'` for new files. This works because `git status` alone can't
-  show a task's edits to a file that was already dirty on Dec 6.
+- No commits. On 2026-12-20 the tree was clean on `master` at `ab9cfe7` (Kith 0.10.1), so
+  `git status --short` and `git diff --stat` show exactly this work.
+- **Other writers.** Kith and other sessions edit this repo. If `git status` shows files this
+  task didn't touch, leave them alone; never revert, reformat or stage them.
+- **Checkpoint** = `git status --short` plus `git diff --stat -- <this task's files>`, confirming
+  only this task's files changed.
+
+**What changed since this plan was first written (2026-12-18, `c377d9b`).** The canvas already
+lives in the chat's column:
+- `canvas` is in `SurfaceId`/`BOUND`.
+- The body is `CanvasPanel({host})` in `ui/src/components/design/canvas-panel.tsx`. It renders
+  the old `DesignBoardPage`.
+- The per-chat store is `ui/src/lib/design/canvas-panel.ts`: `useCanvasPanel`,
+  `useCanvasHost(host)`, with hosts keyed `chat:<id>`.
+- Open with `showCanvasIn(host, board, full)` / `useShowCanvas()`; `hostForConversation(...)`
+  routes an agent's design to its root chat.
+- `useColumnWiden` (`ui/src/lib/column.ts`) is full width.
+- A separate `show` tool (`server/kith/tools/show.py`) opens pictures in chat and other files in
+  Files.
+- `design` show takes `full`, and `showing.show(..., full=)` carries it.
+
+Build on these; don't recreate them.
+
+**The motivating failure (2026-12-20).** `~/Desktop/job/sadeef/.kith/screens/talk-next/index.html`
+links `sadeef-ui.css` and `next.css` and packs boards 13–17 into one file. The canvas drew it as
+unstyled text in one frame. It is Task 14's first real-window check: it must look like
+`board-13.png`…`board-17.png` in that folder.
 
 **Running checks**
 - Server tests: run single test files in place:
@@ -629,13 +648,14 @@ requests, and the dev proxy. Run it before building any UI on top.
   - `ui/src/lib/canvas/api.ts`: `fetchCanvases`, `fetchCanvas(slug)`, `ticketFor(slug | files)`,
     `patchCanvas(slug, version, ops)`, `reportFrame(slug, report)`.
   - `ui/src/lib/canvas/store.ts`: zustand `useCanvas`. Its state is
-    `{byConversation: Record<cid, {slug, page, selected: string[], picked?: Picked, mode: "canvas"|"focus"|"play", file?: string, full: boolean, pickOn: boolean}>}`,
-    with setters.
+    `{byHost: Record<host, {page, selected: string[], picked?: Picked, mode: "canvas"|"focus"|"play", file?: string, pickOn: boolean}>}`,
+    with setters. Which canvas a host shows stays in `canvas-panel.ts`; full width stays in
+    `useColumnWiden`.
   - `ui/src/lib/canvas/geometry.ts`: fit, zoom about a point, a viewport rect, and
     `nearViewport(frames, view, margin) -> Set<file>`. Ported from `design-board.tsx`'s zoom
     math.
-  - `ui/src/components/canvas/canvas-pane.tsx`: the surface. Chrome: title, switcher, page tabs,
-    zoom %, fit, full-window, close.
+  - `ui/src/components/canvas/canvas-pane.tsx`: the body. Chrome: title, switcher, page tabs,
+    zoom %, fit, and full width (through `useColumnWiden`).
   - `ui/src/components/canvas/canvas-board.tsx`: pan/zoom; the artboards; notes; drag to move,
     which PATCHes `arrange` on release; selection (click, shift-click).
   - `ui/src/components/canvas/canvas-frame.tsx`:
@@ -648,15 +668,15 @@ requests, and the dev proxy. Run it before building any UI on top.
     stickies render with their fill. Double-clicking empty canvas adds a sticky (`by: "you"`).
   - `ui/src/components/canvas/canvas-switcher.tsx`: the canvas list, newest first; selecting one
     sets the conversation's slug.
-- Modify:
-  - `ui/src/components/shell/layout/tree.ts`: `SurfaceId` gains `"canvas"`; add it to `BOUND`.
-  - `ui/src/components/shell/layout/surfaces.ts`:
-    `canvas: { title: "Canvas", icon: Frame, minWidth: 560 }`.
-  - `ui/src/components/shell/workspace.tsx`: `surfaceBody` gets a `case "canvas"` rendering
-    `<CanvasPane conversationId=…>` inside an `ErrorBoundary`.
-  - `ui/src/components/shell/companions.tsx`: the Canvas tab attaches
-    `{surface: "canvas", conversationId}` like Browser, instead of opening the overlay. Remove
-    the `lastBoard` logic.
+- Modify (the surface, tab and column already exist, from Dec 18):
+  - `ui/src/lib/design/canvas-panel.ts`: what a host holds becomes
+    `{canvas: {slug: string} | {adhoc: {files: {file, title}[], title?: string}} | null, asked}`.
+    - Read old stored `OpenBoard` entries (`board`, `designs`) as ad-hoc, so a restored column
+      keeps its designs.
+    - `showCanvasIn` / `useShowCanvas` take the new shape. Keep their names and the `full` flag.
+  - `ui/src/components/design/canvas-panel.tsx`: `CanvasPanel` renders `<CanvasPane host=… />`
+    in place of `DesignBoardPage`. Keep the empty state.
+  - The `store.ts` below is keyed by the same `chat:<id>` host, not by conversation.
 - Test:
   - `ui/src/lib/canvas/geometry.test.ts`
   - `ui/src/components/canvas/canvas-board.test.tsx`
@@ -713,10 +733,12 @@ requests, and the dev proxy. Run it before building any UI on top.
     - on change, posts `{type: "props"}` to the frame at once and PATCHes `tweak`, debounced
       400ms.
   - `ui/src/lib/canvas/view.ts`:
-    `canvasView(cid): {canvas, page, visible, selected, picked?, notes, tweaks, errors} | null`.
+    `canvasView(host): {canvas, page, visible, selected, picked?, notes, tweaks, errors} | null`.
+    The adapter finds the host from the conversation it is sending in (`chat:<id>`).
 - Modify:
   - `ui/src/lib/backend/adapter.ts`: the chat body gains `canvasView`, sent when
-    `canvasView(conversation.get())` isn't null.
+    `canvasView("chat:" + conversation.get())` isn't null and the Canvas tab is the one showing
+    in that chat's column.
   - `server/kith/api/routes/chat.py` (`chat()` near line 1330, and `_history_for_turn` at line
     407):
     - read `payload.get("canvasView")` when it's a dict, and call
@@ -776,11 +798,14 @@ requests, and the dev proxy. Run it before building any UI on top.
 
 **Files:**
 - Modify:
-  - `ui/src/lib/design/use-showing.ts`. For `kind === "canvas"`:
-    - attach the canvas surface for `data.conversation` (use the same attach call the
-      companions tab uses);
-    - set `useCanvas` slug.
-    Old `"board"` kinds open an ad-hoc canvas.
+  - `ui/src/lib/design/use-showing.ts`. It already routes by `data.conversation` through
+    `hostForConversation` and `showCanvasIn`. Add `kind === "canvas"`:
+    - `board` is a slug: show `{slug}`;
+    - `board` is `adhoc-<id>`: show `{adhoc: …}` from `data.designs`.
+    `kind === "board"` keeps working as ad-hoc. `full` passes through.
+  - `server/kith/tools/show.py`: a `.html` / `.dc.html` passed to `show` opens as an ad-hoc
+    canvas (through Task 5's ad-hoc `open`), not in Files. Pictures and other files are
+    unchanged.
   - `ui/src/components/design/designs-in-turn.tsx`. Rename it to
     `ui/src/components/canvas/canvas-strip.tsx` and update imports.
     - It reads `canvas` tool calls (`open`, `add`) in the message parts, plus legacy
@@ -810,10 +835,13 @@ requests, and the dev proxy. Run it before building any UI on top.
 **Files:**
 - Delete:
   - **Components:** `ui/src/components/design/design-page.tsx`, `design-inspector.tsx`,
-    `design-layers.tsx`, `design-view.tsx`, `design-board.tsx`, `design-board-page.tsx`,
-    `board-overlay.tsx`.
+    `design-layers.tsx`, `design-view.tsx`, `design-board.tsx`, `design-board-page.tsx`.
   - **Libraries:** `ui/src/lib/design/parse.ts`, `edit.ts`, `render.ts`, `compose.ts`,
-    `board.ts`, `board-overlay.ts`, `export.ts`, `reference.ts`.
+    `board.ts`, `export.ts`, `reference.ts`.
+  - **Rewritten, not deleted:** `ui/src/components/design/board-overlay.tsx` and
+    `ui/src/lib/design/board-overlay.ts` are the no-chat fallback since Dec 18. Outside any
+    chat there's no column. They now hold the Task 9 shape and render `CanvasPane` over the
+    window, with Esc to close. `DesignBoardPage` and its preload go.
   - **Tests:** every test file whose subject is deleted.
   - **Keep** `ui/src/lib/design/expand.fixture.json`, even though `compose.ts` goes.
     `server/tests/test_a_screen_uses_parts_by_reference.py` and Task 3's
@@ -822,8 +850,8 @@ requests, and the dev proxy. Run it before building any UI on top.
     `grep -r "lib/design/<name>"` show is unused. Keep `system.ts` / `use-system.ts` /
     `assets.ts` / `frame.ts` / `detect.ts` only if something still imports them.
 - Modify:
-  - `ui/src/components/shell/workspace.tsx`: remove `<BoardOverlay />` and the
-    `DesignBoardPage` preload.
+  - `ui/src/components/shell/workspace.tsx`: keep `<BoardOverlay />` (now the rewritten
+    fallback); remove the `DesignBoardPage` preload.
   - `ui/src/components/shell/layout/tree.ts`: `"board"` stays in `SurfaceId` only if
     `looksLikeLayout` needs it to read stored layouts. Otherwise strip it with the existing
     retired-surface rule (`withoutSurfaces`).
