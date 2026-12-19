@@ -1,0 +1,524 @@
+"""Where things go on a canvas: the layout rules, as functions on the index.
+
+Kith names what belongs on a canvas (`add` these three screens, `remove` that one); where they
+sit is not his to measure. Left to count pixels he overlapped frames, hid titles under rows and
+guessed sizes, so placement is the server's: 80px between frames in a row, a row starts 500px
+below the tallest frame above it, a title note sits 223px over its row, and nothing overlaps.
+
+Every operation is a pure function: it takes the index dict (the shape `canvases.py` stores),
+returns a new one, and never touches the input — so a refused change leaves the canvas as it
+was, and `canvases.update(slug, change)` can re-run one on a re-read index when two writers
+collide. A mistake raises `LayoutError` with a sentence he can act on ("no page 'p9' — pages are
+p1, p2"), because the message is what the model reads next.
+
+The size presets are copied from `skills/designing-a-screen/scripts/check_design.py`, which is a
+standalone script and cannot be imported from here; if one moves, move both.
+"""
+
+from __future__ import annotations
+
+import copy
+import html
+import json
+import re
+from pathlib import Path
+
+#: Frame sizes by name, in px. Tablet is 834x1194 (the iPad Pro portrait a canvas draws), which
+#: is deliberately not check_design's 834x1112: that is a checker's viewport, this is a frame.
+PRESETS: dict[str, tuple[int, int]] = {
+    "desktop": (1440, 900),
+    "laptop": (1280, 800),
+    "tablet": (834, 1194),
+    "mobile": (390, 844),
+    "email": (720, 900),
+}
+
+#: What a file with no declared size gets: a component is a screen, a plain page is a document.
+DEFAULT_COMPONENT = (1440, 900)
+DEFAULT_PLAIN = (1200, 900)
+
+GAP = 80
+ROW_GAP = 500
+TITLE_BAND = 223
+SIZE_MIN, SIZE_MAX = 40, 10000
+
+FILLS = ("gray", "red", "orange", "green", "teal", "blue", "purple", "pink")
+NOTE_KINDS = ("title1",)
+_NOTE_KEYS = ("text", "kind", "x", "y", "w", "maxW", "fill", "page", "by")
+
+
+class LayoutError(ValueError):
+    """A layout request that cannot be honoured, worded for the model that made it."""
+
+
+# ---------------------------------------------------------------------------------- sizes
+
+
+def _number(value, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != int(value):
+        raise LayoutError(f"{what} must be a whole number, not {value!r}.")
+    return int(value)
+
+
+def _dimensions(w, h, what: str) -> tuple[int, int]:
+    try:
+        width, height = _number(w, what), _number(h, what)
+    except LayoutError:
+        raise LayoutError(f'{what} needs a whole-number w and h, e.g. {{"w": 600, "h": 800}}.') from None
+    if not (SIZE_MIN <= width <= SIZE_MAX and SIZE_MIN <= height <= SIZE_MAX):
+        raise LayoutError(f"{what} must be between {SIZE_MIN} and {SIZE_MAX}px each way.")
+    return width, height
+
+
+def _named_size(text: str) -> tuple[int, int] | None:
+    """A preset name or `WIDTHxHEIGHT`, the two ways a string can declare a size."""
+    declared = text.strip().lower()
+    if declared in PRESETS:
+        return PRESETS[declared]
+    exact = re.fullmatch(r"(\d{2,5})\s*[x\u00d7]\s*(\d{2,5})", declared)
+    if exact:
+        return int(exact.group(1)), int(exact.group(2))
+    return None
+
+
+def _preview_size(file_text: str) -> tuple[int, int] | None:
+    """`$preview` from a component's `data-props` (single-quoted JSON, entities decoded)."""
+    for hit in re.finditer(r"""data-props\s*=\s*(?:'([^']*)'|"([^"]*)")""", file_text, re.I):
+        try:
+            props = json.loads(html.unescape(hit.group(1) or hit.group(2) or ""))
+        except ValueError:
+            continue
+        preview = props.get("$preview") if isinstance(props, dict) else None
+        found = None
+        if isinstance(preview, str):
+            found = _named_size(preview)
+        elif isinstance(preview, dict):
+            found = (preview.get("w", preview.get("width")), preview.get("h", preview.get("height")))
+        elif isinstance(preview, list) and len(preview) == 2:
+            found = tuple(preview)
+        if found:
+            try:
+                return _dimensions(found[0], found[1], "$preview")
+            except LayoutError:
+                continue
+    return None
+
+
+def _frame_size(file_text: str) -> tuple[int, int] | None:
+    hit = re.search(r"""data-k-frame\s*=\s*["']([^"']{1,40})["']""", file_text, re.I)
+    return _named_size(hit.group(1)) if hit else None
+
+
+def size_of(size: str | dict | None, file_text: str | None, file: str = "") -> tuple[int, int]:
+    """How big a frame is: what was asked, else what the file declares, else a default.
+
+    Order: a preset name or `{w, h}` on the entry; the file's `$preview`; its `<body
+    data-k-frame>`; then 1440x900 for a component and 1200x900 for a plain `.html` (`file` says
+    which; without it, a component).
+    """
+    if isinstance(size, dict):
+        return _dimensions(size.get("w"), size.get("h"), "size")
+    if isinstance(size, str):
+        named = _named_size(size)
+        if named is None:
+            raise LayoutError(
+                f'Unknown size {size!r}: use one of {", ".join(PRESETS)}, or {{"w": 600, "h": 800}}.'
+            )
+        return named
+    if size is not None:
+        raise LayoutError("size must be a preset name or {w, h}.")
+    if file_text:
+        declared = _preview_size(file_text) or _frame_size(file_text)
+        if declared:
+            return declared
+    plain = file.endswith(".html") and not file.endswith(".dc.html")
+    return DEFAULT_PLAIN if plain else DEFAULT_COMPONENT
+
+
+def _title_of(file_text: str | None) -> str | None:
+    hit = re.search(r"<title[^>]*>(.*?)</title>", file_text or "", re.I | re.S)
+    title = " ".join(html.unescape(hit.group(1)).split()) if hit else ""
+    return title or None
+
+
+def _stem(file: str) -> str:
+    name = Path(file).name
+    for suffix in (".dc.html", ".html"):
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+# ---------------------------------------------------------------------------------- helpers
+
+
+def _clean_file(file, folder: Path) -> str:
+    """A file name that is a relative `.html` path inside the canvas folder, or an error."""
+    where = "Artboard files are relative .dc.html or .html paths inside the canvas folder"
+    if not isinstance(file, str) or not file.strip():
+        raise LayoutError(f"{where}; got {file!r}.")
+    path = Path(file)
+    if path.is_absolute() or ".." in path.parts or "\\" in file:
+        raise LayoutError(f"{file!r} is outside the folder. {where}.")
+    if not file.endswith(".html"):
+        raise LayoutError(f"{file!r} is not an artboard. {where}.")
+    return path.as_posix()
+
+
+def _read(folder: Path, file: str) -> str | None:
+    """A file's text, or None when it is not there (yet) or cannot be read."""
+    try:
+        path = (folder / file).resolve()
+        if not path.is_relative_to(folder.resolve()) or not path.is_file():
+            return None
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+
+def _exists(folder: Path, file: str) -> bool:
+    return _read(folder, file) is not None
+
+
+def _page_ids(index: dict) -> list[str]:
+    return [p["id"] for p in index.get("pages", [])]
+
+
+def _current_page(index: dict) -> str | None:
+    pages = _page_ids(index)
+    return pages[0] if pages else None
+
+
+def _page_of(index: dict, item: dict) -> str | None:
+    """The page something is on: its own, else the first — a page-less item predates pages."""
+    return item.get("page") or _current_page(index)
+
+
+def _resolve_page(index: dict, page) -> str | None:
+    """The page an entry means: the one named (it must exist), else the current one."""
+    pages = _page_ids(index)
+    if page is None:
+        return _current_page(index)
+    if page not in pages:
+        have = f"pages are {', '.join(pages)}" if pages else "this canvas has no pages yet"
+        raise LayoutError(f"There is no page {page!r} — {have}.")
+    return page
+
+
+def _boards_on(index: dict, page: str | None) -> list[dict]:
+    return [b for b in index["boards"].values() if _page_of(index, b) == page]
+
+
+def _fresh_row(index: dict, page: str | None) -> tuple[int, int]:
+    """Where a new row starts on a page: left-aligned, 500px below the tallest frame there."""
+    boards = _boards_on(index, page)
+    if not boards:
+        return 0, 0
+    return min(b["x"] for b in boards), max(b["y"] + b["h"] for b in boards) + ROW_GAP
+
+
+def _title_note(index: dict, row) -> dict:
+    note = index["notes"].get(row) if isinstance(row, str) else None
+    if not note or note.get("kind") != "title1":
+        titles = [i for i, n in index["notes"].items() if n.get("kind") == "title1"]
+        have = f"title notes are {', '.join(titles)}" if titles else "there are no title notes yet"
+        raise LayoutError(f"row {row!r} is not a title note — {have}.")
+    return note
+
+
+def _start(index: dict) -> dict:
+    """A copy to change, shaped the way every operation expects."""
+    new = copy.deepcopy(index)
+    for key, empty in (("pages", []), ("boards", {}), ("order", []), ("notes", {})):
+        new.setdefault(key, empty)
+    return new
+
+
+# ---------------------------------------------------------------------------------- add
+
+
+def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[str]]:
+    """Put artboards on the canvas; returns the index and the files not written yet.
+
+    Entries are `{file, title, size?, page?, row?, interactive?, fill?, x?, y?}`. `row` is a
+    title note's id and puts the frame at the end of that title's row; without it, the entries of
+    one call share a new row below the page's last one. `x`/`y` pin a frame and skip the rule.
+    A file that is not there yet is still placed (it shows as "drawing…") and is listed in the
+    second value.
+    """
+    new = _start(index)
+    if not isinstance(artboards, list) or not artboards:
+        raise LayoutError("add needs artboards: a list of {file, title, size}.")
+
+    cursors: dict[tuple[str | None, int], int] = {}  # (page, row y) -> where the next frame goes
+    fresh: dict[str | None, tuple[int, int]] = {}  # page -> the row this call opened
+    drawing: list[str] = []
+
+    for entry in artboards:
+        if not isinstance(entry, dict):
+            raise LayoutError("each artboard is an object: {file, title, size}.")
+        file = _clean_file(entry.get("file"), folder)
+        if file in new["boards"]:
+            raise LayoutError(f"{file} is already on this canvas — use arrange to move it.")
+        text = _read(folder, file)
+
+        row = entry.get("row")
+        if row is not None:
+            note = _title_note(new, row)
+            page = _resolve_page(new, entry.get("page", note.get("page")))
+            row_y = note["y"] + TITLE_BAND
+            on_row = [b for b in _boards_on(new, page) if b["y"] == row_y]
+            start_x = max((b["x"] + b["w"] + GAP for b in on_row), default=note["x"])
+        else:
+            page = _resolve_page(new, entry.get("page"))
+            if page not in fresh:
+                fresh[page] = _fresh_row(new, page)
+            start_x, row_y = fresh[page]
+            on_row = []
+        slot = (page, row_y)
+        x = cursors.get(slot, start_x)
+
+        width, height = size_of(entry.get("size"), text, file)
+        board: dict = {
+            "x": entry.get("x", x),
+            "y": entry.get("y", row_y),
+            "w": width,
+            "h": height,
+            "title": entry.get("title") or _title_of(text) or _stem(file),
+        }
+        for axis in ("x", "y"):
+            board[axis] = _number(board[axis], axis)
+        if page is not None:
+            board["page"] = page
+        if entry.get("fill"):
+            board["expand"] = "fill"
+        if entry.get("interactive"):
+            board["is_interactive"] = True
+
+        if "x" not in entry and "y" not in entry:
+            cursors[slot] = x + width + GAP
+        new["boards"][file] = board
+        new["order"].append(file)
+        if text is None:
+            drawing.append(file)
+    return new, drawing
+
+
+def arrange(index: dict, artboards: list[dict]) -> dict:
+    """Move, resize, retitle or re-page artboards already on the canvas."""
+    new = _start(index)
+    for entry in artboards or []:
+        file = entry.get("file") if isinstance(entry, dict) else None
+        board = new["boards"].get(file)
+        if board is None:
+            raise LayoutError(f"{file} is not on this canvas — add it first.")
+        for key in ("x", "y", "w", "h"):
+            if key in entry:
+                board[key] = _number(entry[key], key)
+        if "w" in entry or "h" in entry:
+            _dimensions(board["w"], board["h"], "size")
+        if entry.get("title"):
+            board["title"] = str(entry["title"])
+        if "page" in entry:
+            page = _resolve_page(new, entry["page"])
+            if page is None:
+                board.pop("page", None)
+            else:
+                board["page"] = page
+        if "interactive" in entry:
+            if entry["interactive"]:
+                board["is_interactive"] = True
+            else:
+                board.pop("is_interactive", None)
+        if "fill" in entry:
+            if entry["fill"]:
+                board["expand"] = "fill"
+            else:
+                board.pop("expand", None)
+    return new
+
+
+def remove(index: dict, files: list[str]) -> dict:
+    """Take artboards off the canvas (the files themselves are not this module's to delete)."""
+    new = _start(index)
+    for file in files or []:
+        if file not in new["boards"]:
+            raise LayoutError(f"{file} is not on this canvas, so it cannot be removed.")
+        del new["boards"][file]
+    new["order"] = [f for f in new["order"] if f in new["boards"]]
+    return new
+
+
+# ---------------------------------------------------------------------------------- pages
+
+
+def pages(index: dict, op: str, page: dict) -> dict:
+    """Add, rename or remove a page. A page that still holds artboards or notes stays."""
+    new = _start(index)
+    page = page if isinstance(page, dict) else {}
+    ids = _page_ids(new)
+    if op == "add":
+        name = str(page.get("name") or "").strip()
+        if not name:
+            raise LayoutError("A page needs a name.")
+        page_id = page.get("id")
+        if page_id is None:
+            n = len(ids) + 1
+            while f"p{n}" in ids:
+                n += 1
+            page_id = f"p{n}"
+        if page_id in ids:
+            raise LayoutError(f"There is already a page {page_id!r}.")
+        new["pages"].append({"id": page_id, "name": name})
+        return new
+    if op not in ("rename", "remove"):
+        raise LayoutError("pages op must be add, rename or remove.")
+    page_id = page.get("id")
+    if page_id not in ids:
+        have = f"pages are {', '.join(ids)}" if ids else "this canvas has no pages yet"
+        raise LayoutError(f"There is no page {page_id!r} — {have}.")
+    if op == "rename":
+        name = str(page.get("name") or "").strip()
+        if not name:
+            raise LayoutError("A page needs a name.")
+        next(p for p in new["pages"] if p["id"] == page_id)["name"] = name
+        return new
+    holding = [f for f, b in new["boards"].items() if _page_of(new, b) == page_id]
+    holding += [i for i, n in new["notes"].items() if _page_of(new, n) == page_id]
+    if holding:
+        raise LayoutError(f"Page {page_id!r} still holds {', '.join(holding)} — remove or move those first.")
+    new["pages"] = [p for p in new["pages"] if p["id"] != page_id]
+    return new
+
+
+# ---------------------------------------------------------------------------------- notes
+
+
+def _place_near(index: dict, note: dict, near) -> None:
+    board = index["boards"].get(near) if isinstance(near, str) else None
+    if board is None:
+        have = ", ".join(index["boards"]) or "none yet"
+        raise LayoutError(f"near {near!r} is not an artboard on this canvas (artboards: {have}).")
+    if "page" in board:
+        note.setdefault("page", board["page"])
+    if note.get("kind") == "title1":  # a title belongs over the whole row, not one frame
+        row = [b for b in _boards_on(index, _page_of(index, board)) if b["y"] == board["y"]]
+        note["x"] = min(b["x"] for b in row)
+        note["y"] = board["y"] - TITLE_BAND
+    else:
+        note["x"] = board["x"] + board["w"] + GAP
+        note["y"] = board["y"]
+
+
+def notes(index: dict, notes: list[dict]) -> dict:
+    """Add or update notes: stickies, and `title1` titles over rows.
+
+    `id` is optional (minted as `n<k>`); an id that exists is updated. Place a note with x/y or
+    with `near`: an artboard file (a sticky lands 80px to its right, a title 223px over its row).
+    """
+    new = _start(index)
+    for entry in notes or []:
+        if not isinstance(entry, dict):
+            raise LayoutError("each note is an object: {text, near | x, y}.")
+        note_id = entry.get("id")
+        if note_id is None:
+            k = len(new["notes"]) + 1
+            while f"n{k}" in new["notes"]:
+                k += 1
+            note_id = f"n{k}"
+        existing = new["notes"].get(note_id)
+        note = dict(existing or {})
+        for key in _NOTE_KEYS:
+            if entry.get(key) is not None:
+                note[key] = entry[key]
+
+        if note.get("kind") not in (None, *NOTE_KINDS):
+            raise LayoutError(
+                f'Unknown note kind {note["kind"]!r}: use "title1" for a row title, or leave '
+                "kind out for a sticky."
+            )
+        if note.get("fill") not in (None, *FILLS):
+            raise LayoutError(f"Unknown fill {note['fill']!r}: use one of {', '.join(FILLS)}.")
+        if existing is None and not isinstance(note.get("text"), str):
+            raise LayoutError("A note needs text.")
+        if "page" in note:
+            note["page"] = _resolve_page(new, note["page"])
+            if note["page"] is None:
+                del note["page"]
+        if entry.get("near") is not None:
+            _place_near(new, note, entry["near"])
+        elif existing is None and not ("x" in note and "y" in note):
+            raise LayoutError("Say where the note goes: x and y, or near an artboard's file name.")
+        for key in ("x", "y", "w", "maxW"):
+            if key in note:
+                note[key] = _number(note[key], key)
+        new["notes"][note_id] = note
+    return new
+
+
+# ---------------------------------------------------------------------------------- tweaks
+
+
+def tweak(index: dict, artboards: list[dict]) -> dict:
+    """Merge values into an artboard's saved `props` (what the component reads as this.props)."""
+    new = _start(index)
+    for entry in artboards or []:
+        file = entry.get("file") if isinstance(entry, dict) else None
+        board = new["boards"].get(file)
+        if board is None:
+            raise LayoutError(f"{file} is not on this canvas, so it has no props to tweak.")
+        props = entry.get("props")
+        if not isinstance(props, dict):
+            raise LayoutError(f"props for {file} must be an object of {{name: value}}.")
+        board["props"] = {**board.get("props", {}), **props}
+    return new
+
+
+# ---------------------------------------------------------------------------------- adopt
+
+
+def adopt_unlisted(index: dict, folder: Path) -> tuple[dict, list[str]]:
+    """Put files that landed in the folder without being added onto the current page.
+
+    He (or a git checkout) drops screens into the folder; they should not stay invisible until
+    somebody names them. Top level only — `ds/` holds the design system, not screens. A title
+    comes from the file's `<title>`, else its name.
+    """
+    try:
+        names = sorted(p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink())
+    except OSError:
+        return _start(index), []
+    listed = (index.get("boards") or {}).keys()
+    stray = [n for n in names if n.endswith(".html") and not n.startswith(".") and n not in listed]
+    if not stray:
+        return _start(index), []
+    new, _ = add(index, [{"file": n} for n in stray], folder)
+    return new, stray
+
+
+# ---------------------------------------------------------------------------------- summary
+
+
+def summary(index: dict, folder: Path) -> dict:
+    """The layout as Kith reads it back after every call, missing files marked."""
+    return {
+        "title": index.get("title"),
+        "pages": [dict(p) for p in index.get("pages", [])],
+        "artboards": [
+            {
+                "file": file,
+                "title": board.get("title") or _stem(file),
+                "x": board["x"],
+                "y": board["y"],
+                "w": board["w"],
+                "h": board["h"],
+                "page": _page_of(index, board),
+                "interactive": bool(board.get("is_interactive")),
+                "fill": board.get("expand") == "fill",
+                "missing": not _exists(folder, file),
+            }
+            for file in index.get("order", [])
+            if (board := index.get("boards", {}).get(file)) is not None
+        ],
+        "notes": [{"id": i, **n} for i, n in index.get("notes", {}).items()],
+    }

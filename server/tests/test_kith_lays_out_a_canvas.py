@@ -1,0 +1,349 @@
+"""Kith lays a canvas out by naming what goes on it; the placement is the server's job.
+
+The canvas index is plain data, so every layout operation is a pure function on it. These pin the
+rules a model relies on without measuring anything: frames in a row are 80px apart, the next row
+starts 500px below the tallest frame above, a title sits 223px over its row, nothing overlaps, and
+a mistake comes back as a sentence he can act on.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from kith.services import canvas_layout as layout
+
+
+def fresh(**over) -> dict:
+    index = {
+        "v": 3,
+        "title": "Portal",
+        "launch": {"view": "canvas"},
+        "pages": [],
+        "boards": {},
+        "order": [],
+        "notes": {},
+        "project": None,
+    }
+    index.update(over)
+    return index
+
+
+def desktop(name: str, **extra) -> dict:
+    return {"file": name, "title": name, "size": "desktop", **extra}
+
+
+def rect(board: dict) -> tuple[int, int, int, int]:
+    return board["x"], board["y"], board["x"] + board["w"], board["y"] + board["h"]
+
+
+def overlaps(a: dict, b: dict) -> bool:
+    ax0, ay0, ax1, ay1 = rect(a)
+    bx0, by0, bx1, by1 = rect(b)
+    return ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
+
+
+def test_three_artboards_fill_a_row(tmp_path):
+    index, _ = layout.add(
+        fresh(), [desktop("a.dc.html"), desktop("b.dc.html"), desktop("c.dc.html")], tmp_path
+    )
+
+    boards = index["boards"]
+    assert [boards[f]["x"] for f in ("a.dc.html", "b.dc.html", "c.dc.html")] == [0, 1520, 3040]
+    assert len({b["y"] for b in boards.values()}) == 1
+    assert index["order"] == ["a.dc.html", "b.dc.html", "c.dc.html"]
+    assert boards["a.dc.html"]["w"] == 1440 and boards["a.dc.html"]["h"] == 900
+
+
+def test_a_second_row_sits_below_with_room_for_its_title(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html", size="mobile"), desktop("b.dc.html")], tmp_path)
+    index, _ = layout.add(index, [desktop("c.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Second flow", "near": "c.dc.html"}])
+
+    first = index["boards"]["a.dc.html"], index["boards"]["b.dc.html"]
+    second = index["boards"]["c.dc.html"]
+    tallest_bottom = max(b["y"] + b["h"] for b in first)
+    assert second["y"] == tallest_bottom + 500
+    assert index["notes"]["t2"]["y"] == second["y"] - 223
+    assert index["notes"]["t2"]["x"] == second["x"]
+    assert index["notes"]["t2"]["kind"] == "title1"
+
+
+def test_a_frame_can_join_the_row_a_title_heads(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t1", "kind": "title1", "text": "Flow", "near": "a.dc.html"}])
+
+    index, _ = layout.add(index, [desktop("b.dc.html", row="t1")], tmp_path)
+
+    assert index["boards"]["b.dc.html"]["x"] == 1520
+    assert index["boards"]["b.dc.html"]["y"] == index["boards"]["a.dc.html"]["y"]
+
+
+def test_frames_never_overlap_after_mixed_sizes(tmp_path):
+    index, _ = layout.add(
+        fresh(),
+        [
+            {"file": "m.dc.html", "title": "m", "size": "mobile"},
+            {"file": "d.dc.html", "title": "d", "size": "desktop"},
+            {"file": "e.dc.html", "title": "e", "size": "email"},
+        ],
+        tmp_path,
+    )
+    index, _ = layout.add(index, [{"file": "t.dc.html", "title": "t", "size": "tablet"}], tmp_path)
+    index, _ = layout.add(
+        index, [{"file": "x.dc.html", "title": "x", "size": {"w": 500, "h": 300}}], tmp_path
+    )
+
+    boards = list(index["boards"].values())
+    for i, one in enumerate(boards):
+        for other in boards[i + 1 :]:
+            assert not overlaps(one, other), (one, other)
+
+
+def test_add_reports_files_not_written_yet(tmp_path):
+    (tmp_path / "here.dc.html").write_text("<x-dc></x-dc>")
+
+    index, drawing = layout.add(fresh(), [desktop("here.dc.html"), desktop("later.dc.html")], tmp_path)
+
+    assert drawing == ["later.dc.html"]
+    assert set(index["boards"]) == {"here.dc.html", "later.dc.html"}
+
+
+def test_add_carries_fill_and_interactive_through(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html", fill=True, interactive=True)], tmp_path)
+
+    assert index["boards"]["a.dc.html"]["expand"] == "fill"
+    assert index["boards"]["a.dc.html"]["is_interactive"] is True
+
+
+def test_adding_a_file_twice_says_to_arrange_it(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+
+    with pytest.raises(layout.LayoutError, match="arrange"):
+        layout.add(index, [desktop("a.dc.html")], tmp_path)
+
+
+def test_a_failed_add_leaves_the_index_alone(tmp_path):
+    original = fresh()
+
+    with pytest.raises(layout.LayoutError):
+        layout.add(original, [desktop("a.dc.html"), desktop("b.dc.html", page="nope")], tmp_path)
+
+    assert original["boards"] == {} and original["order"] == []
+
+
+def test_a_path_that_leaves_the_folder_is_refused(tmp_path):
+    for name in ("../out.dc.html", "/etc/x.html", "ds/../../x.html"):
+        with pytest.raises(layout.LayoutError, match="inside the canvas folder"):
+            layout.add(fresh(), [desktop(name)], tmp_path)
+
+
+def test_size_comes_from_preview_then_frame_attribute_then_default():
+    with_preview = (
+        "<x-dc data-props='{&quot;$preview&quot;: {&quot;w&quot;: 600, &quot;h&quot;: 700}}'>"
+        '</x-dc><body data-k-frame="mobile">'
+    )
+    with_frame = '<html><body data-k-frame="tablet"><p>x</p></body></html>'
+
+    assert layout.size_of(None, with_preview) == (600, 700)
+    assert layout.size_of(None, with_frame) == (834, 1194)
+    assert layout.size_of(None, "<x-dc></x-dc>", file="a.dc.html") == (1440, 900)
+    assert layout.size_of(None, "<p>plain</p>", file="a.html") == (1200, 900)
+    assert layout.size_of(None, None) == (1440, 900)
+    # What the entry says beats everything the file says.
+    assert layout.size_of("email", with_preview) == (720, 900)
+    assert layout.size_of({"w": 321, "h": 654}, with_preview) == (321, 654)
+
+
+def test_a_preview_can_name_a_preset():
+    text = '<x-dc data-props=\'{"$preview": "mobile"}\'></x-dc>'
+
+    assert layout.size_of(None, text) == (390, 844)
+
+
+def test_a_size_that_is_not_a_size_is_refused():
+    for bad in ("huge", {"w": 0, "h": 10}, {"w": "a", "h": 1}, {"w": 1}):
+        with pytest.raises(layout.LayoutError, match="size"):
+            layout.size_of(bad, None)
+
+
+def test_a_page_with_artboards_cannot_be_removed(tmp_path):
+    index = layout.pages(fresh(), "add", {"id": "p1", "name": "Flows"})
+    index = layout.pages(index, "add", {"id": "p2", "name": "Scratch"})
+    index, _ = layout.add(index, [desktop("a.dc.html", page="p2")], tmp_path)
+
+    with pytest.raises(layout.LayoutError, match=r"a\.dc\.html"):
+        layout.pages(index, "remove", {"id": "p2"})
+
+    index = layout.remove(index, ["a.dc.html"])
+    index = layout.pages(index, "remove", {"id": "p2"})
+    assert [p["id"] for p in index["pages"]] == ["p1"]
+
+
+def test_a_page_with_notes_cannot_be_removed():
+    index = layout.pages(fresh(), "add", {"id": "p1", "name": "Flows"})
+    index = layout.notes(index, [{"id": "n1", "text": "hi", "x": 0, "y": 0, "page": "p1"}])
+
+    with pytest.raises(layout.LayoutError, match="n1"):
+        layout.pages(index, "remove", {"id": "p1"})
+
+
+def test_pages_are_renamed_and_unknown_ones_refused():
+    index = layout.pages(fresh(), "add", {"name": "Flows"})
+    page_id = index["pages"][0]["id"]
+
+    index = layout.pages(index, "rename", {"id": page_id, "name": "Journeys"})
+
+    assert index["pages"][0]["name"] == "Journeys"
+    with pytest.raises(layout.LayoutError, match="no page"):
+        layout.pages(index, "rename", {"id": "zzz", "name": "x"})
+    with pytest.raises(layout.LayoutError, match="op"):
+        layout.pages(index, "shuffle", {"id": page_id})
+
+
+def test_artboards_go_on_the_named_page_and_default_to_the_first(tmp_path):
+    index = layout.pages(fresh(), "add", {"id": "p1", "name": "One"})
+    index = layout.pages(index, "add", {"id": "p2", "name": "Two"})
+
+    index, _ = layout.add(index, [desktop("a.dc.html"), desktop("b.dc.html", page="p2")], tmp_path)
+
+    assert index["boards"]["a.dc.html"]["page"] == "p1"
+    assert index["boards"]["b.dc.html"]["page"] == "p2"
+    # A page's rows are its own: b is not pushed down by what is on p1.
+    assert index["boards"]["b.dc.html"]["y"] == index["boards"]["a.dc.html"]["y"]
+
+
+def test_a_canvas_without_pages_keeps_boards_pageless(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+
+    assert "page" not in index["boards"]["a.dc.html"]
+    with pytest.raises(layout.LayoutError, match="no page"):
+        layout.add(index, [desktop("b.dc.html", page="p1")], tmp_path)
+
+
+def test_a_sticky_near_an_artboard_lands_beside_it(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+
+    index = layout.notes(index, [{"text": "check the empty state", "near": "a.dc.html"}])
+
+    ((note_id, note),) = index["notes"].items()
+    assert note_id == "n1"
+    board = index["boards"]["a.dc.html"]
+    assert note["x"] == board["x"] + board["w"] + 80
+    assert note["y"] == board["y"]
+    assert "kind" not in note
+
+
+def test_minted_note_ids_do_not_collide():
+    index = layout.notes(fresh(), [{"text": "a", "x": 0, "y": 0}, {"text": "b", "x": 5, "y": 5}])
+    index = layout.notes(index, [{"text": "c", "x": 9, "y": 9}])
+
+    assert sorted(index["notes"]) == ["n1", "n2", "n3"]
+
+
+def test_a_note_with_an_id_is_updated_not_duplicated():
+    index = layout.notes(fresh(), [{"id": "n1", "text": "old", "x": 0, "y": 0}])
+
+    index = layout.notes(index, [{"id": "n1", "text": "new"}])
+
+    assert index["notes"] == {"n1": {"text": "new", "x": 0, "y": 0}}
+
+
+def test_an_unknown_fill_is_refused():
+    with pytest.raises(layout.LayoutError, match=r"gray.*pink"):
+        layout.notes(fresh(), [{"text": "x", "x": 0, "y": 0, "fill": "magenta"}])
+
+    index = layout.notes(fresh(), [{"text": "x", "x": 0, "y": 0, "fill": "teal"}])
+    assert index["notes"]["n1"]["fill"] == "teal"
+
+
+def test_an_unknown_note_kind_and_an_unplaced_note_are_refused(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+    with pytest.raises(layout.LayoutError, match="title1"):
+        layout.notes(fresh(), [{"text": "x", "x": 0, "y": 0, "kind": "heading"}])
+    with pytest.raises(layout.LayoutError, match="near"):
+        layout.notes(fresh(), [{"text": "nowhere"}])
+    with pytest.raises(layout.LayoutError, match=r"a\.dc\.html"):
+        layout.notes(index, [{"text": "x", "near": "missing.dc.html"}])
+
+
+def test_tweak_merges_props(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+    index = layout.tweak(index, [{"file": "a.dc.html", "props": {"accent": "teal", "n": 1}}])
+
+    index = layout.tweak(index, [{"file": "a.dc.html", "props": {"n": 2}}])
+
+    assert index["boards"]["a.dc.html"]["props"] == {"accent": "teal", "n": 2}
+    with pytest.raises(layout.LayoutError, match=r"b\.dc\.html"):
+        layout.tweak(index, [{"file": "b.dc.html", "props": {}}])
+
+
+def test_arrange_moves_and_retitles(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
+
+    index = layout.arrange(
+        index, [{"file": "a.dc.html", "x": 10, "y": 20, "w": 800, "title": "Home", "fill": True}]
+    )
+
+    board = index["boards"]["a.dc.html"]
+    assert (board["x"], board["y"], board["w"], board["h"]) == (10, 20, 800, 900)
+    assert board["title"] == "Home" and board["expand"] == "fill"
+    with pytest.raises(layout.LayoutError, match="add"):
+        layout.arrange(index, [{"file": "ghost.dc.html", "x": 1}])
+
+
+def test_remove_keeps_order_in_step(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html"), desktop("b.dc.html")], tmp_path)
+
+    index = layout.remove(index, ["a.dc.html"])
+
+    assert list(index["boards"]) == ["b.dc.html"] and index["order"] == ["b.dc.html"]
+    with pytest.raises(layout.LayoutError, match=r"a\.dc\.html"):
+        layout.remove(index, ["a.dc.html"])
+
+
+def test_unlisted_files_are_adopted_with_their_title(tmp_path):
+    (tmp_path / "home.dc.html").write_text("<helmet><title>Home screen</title></helmet><x-dc/>")
+    (tmp_path / "plain.html").write_text("<html><body>hi</body></html>")
+    (tmp_path / "listed.dc.html").write_text("<x-dc/>")
+    (tmp_path / "notes.txt").write_text("not a screen")
+    (tmp_path / "ds").mkdir()
+    (tmp_path / "ds" / "tokens.html").write_text("<p>tokens</p>")
+    index, _ = layout.add(fresh(), [desktop("listed.dc.html")], tmp_path)
+
+    index, adopted = layout.adopt_unlisted(index, tmp_path)
+
+    assert adopted == ["home.dc.html", "plain.html"]
+    assert index["boards"]["home.dc.html"]["title"] == "Home screen"
+    assert index["boards"]["plain.html"]["title"] == "plain"
+    assert index["boards"]["plain.html"]["w"] == 1200
+    assert index["order"] == ["listed.dc.html", "home.dc.html", "plain.html"]
+    assert layout.adopt_unlisted(index, tmp_path)[1] == []
+
+
+def test_summary_marks_missing_files(tmp_path):
+    (tmp_path / "a.dc.html").write_text("<x-dc/>")
+    index = layout.pages(fresh(title="Portal"), "add", {"id": "p1", "name": "Flows"})
+    index, _ = layout.add(
+        index, [desktop("a.dc.html", fill=True, interactive=True), desktop("b.dc.html")], tmp_path
+    )
+    index = layout.notes(index, [{"id": "n1", "text": "hi", "near": "a.dc.html"}])
+
+    summary = layout.summary(index, tmp_path)
+
+    assert summary["title"] == "Portal"
+    assert summary["pages"] == [{"id": "p1", "name": "Flows"}]
+    first, second = summary["artboards"]
+    assert first == {
+        "file": "a.dc.html",
+        "title": "a.dc.html",
+        "x": 0,
+        "y": 0,
+        "w": 1440,
+        "h": 900,
+        "page": "p1",
+        "interactive": True,
+        "fill": True,
+        "missing": False,
+    }
+    assert second["file"] == "b.dc.html" and second["missing"] is True
+    assert summary["notes"][0]["id"] == "n1" and summary["notes"][0]["text"] == "hi"
