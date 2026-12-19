@@ -4,42 +4,53 @@ Everything else here speaks plain OpenAI-compatible HTTP, and OpenRouter does to
 but the parts worth having are the parts that aren't in that surface. Their SDK
 exposes them, generated from their OpenAPI spec so it tracks the API:
 
-* the catalogue carries **Artificial Analysis benchmark scores**, including an
-  ``agentic_index`` — how well a model sustains multi-step tool use. That is the whole
-  of what Kith does, and it is the one thing price does not predict. It is what makes
-  the model picker able to recommend by measured ability rather than by being cheap.
-* ``hugging_face_id`` says whether the weights are published, which is an exact answer
+* the catalogue carries **Artificial Analysis benchmark scores** — a general
+  intelligence index and a dozen narrower ones. Measured ability is the one thing price
+  does not predict, and it is what lets the model picker recommend by evidence rather
+  than by being cheap.
+* ``is_open_weight`` says whether the weights are published, which is an exact answer
   to "is this open source" rather than a guess from the name.
 * ``expiration_date`` flags models that will stop working on a date nobody chose.
-* filtering and sorting happen **server-side** — ``sort=agentic-high-to-low``,
-  ``supported_parameters=tools`` — so we are not paging 400 models to sort them here.
 * the credits endpoint gives an account balance, which is a far better thing to show
   someone than the usage figure on their key.
 
-The catalogue is public: constructing the client without a key works, which is what
-lets the picker fill while someone is still deciding. Passing an empty string does
-*not* — the SDK sends a malformed header — hence ``api_key or None`` throughout.
+The account calls go through the SDK. **The catalogue does not**, and that is a lesson
+rather than a preference. The SDK's models are generated from a spec and keep only the
+fields that spec named on the day it was built; anything newer is dropped without a
+word. So when OpenRouter stopped filling ``agentic_index`` and ``coding_index`` and
+started filling ``coding_agent_index``, ``engineering_index`` and ten more, the picker
+received nulls for the two it knew and nothing at all for the rest — and every ranking
+and recommendation on the page quietly became "Cheapest" and "Most expensive". Read as
+plain JSON, a new index is simply a new key in ``scores``.
+
+The catalogue is public: it lists without a key, which is what lets the picker fill
+while someone is still deciding. For the SDK, passing an empty string does *not* work —
+it sends a malformed header — hence ``api_key or None`` there.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, ClassVar
 
+import requests
 from openrouter import OpenRouter
 from openrouter import errors as sdk_errors
 
-from kith.domain.connection import Connection, ModelInfo, ProviderKind
-from kith.services.connections.providers.base import Provider, ProviderError
+from kith.domain.connection import Connection, ModelInfo, ProviderKind, attribution
+from kith.services.connections.providers.base import LIST_TIMEOUT, Provider, ProviderError
 
-#: Ask the API to rank by agentic ability rather than doing it here. The ordering is
-#: also the fallback ordering of the full list, so the picker's first page is useful
-#: even before anyone searches.
-_CATALOGUE_SORT = "agentic-high-to-low"
+_CATALOGUE_URL = "https://openrouter.ai/api/v1/models"
 
 #: He reads and writes text. Image and audio models would only be noise in a picker
 #: that already runs to hundreds of rows.
 _TEXT_ONLY = "text"
+
+#: Sent with every request: it is how OpenRouter attributes traffic, and the polite
+#: thing to send. Costs nothing.
+_REFERER = "https://github.com/kith"
+_TITLE = "Kith"
 
 #: Dropped from the catalogue entirely, not merely left out of the recommendations.
 #: These are the 28 ``:batch`` twins of ordinary models, and a normal chat call to one
@@ -68,20 +79,44 @@ class OpenRouterProvider(Provider):
     lists_without_key: ClassVar[bool] = True
 
     def list_models(self, connection: Connection) -> list[ModelInfo]:
-        """The catalogue, ranked by agentic ability, with the benchmark scores kept.
+        """The whole catalogue, with every score the provider publishes kept.
 
         ``supported_parameters`` is deliberately *not* filtered server-side. A model
         that cannot call tools is useless to Kith, but hiding it entirely turns
         "this one can't do what you need" into "this one doesn't exist", and someone
         looking for a model they know the name of deserves to find it and be told why.
         """
-        with self._client(connection) as client:
-            page = self._call(client.models.list, sort=_CATALOGUE_SORT, output_modalities=_TEXT_ONLY)
-        return [
-            _to_model_info(entry)
-            for entry in page.result.data
-            if not str(entry.id).endswith(_BATCH_ONLY_SUFFIX)
+        entries = [
+            entry
+            for entry in self._catalogue(connection)
+            if isinstance(entry, dict) and not str(entry.get("id", "")).endswith(_BATCH_ONLY_SUFFIX)
         ]
+        return _with_borrowed_scores([_to_model_info(entry) for entry in entries])
+
+    def _catalogue(self, connection: Connection) -> list[dict]:
+        """The catalogue as the plain JSON it is — see the module docstring for why."""
+        # Who is asking is decided in one place — see `domain.connection.attribution`.
+        headers = attribution(_CATALOGUE_URL)
+        if connection.api_key:
+            headers["Authorization"] = f"Bearer {connection.api_key}"
+        try:
+            response = requests.get(
+                _CATALOGUE_URL,
+                params={"output_modalities": _TEXT_ONLY},
+                headers=headers,
+                timeout=LIST_TIMEOUT,
+            )
+        except requests.exceptions.RequestException as exc:
+            raise ProviderError(f"Couldn't reach OpenRouter. {type(exc).__name__}: {exc}") from exc
+        if response.status_code != 200:
+            raise ProviderError(self._explain(response))
+        try:
+            listed = response.json().get("data")
+        except (ValueError, AttributeError):
+            listed = None
+        if not isinstance(listed, list):
+            raise ProviderError("OpenRouter answered, but not with a model list.")
+        return listed
 
     def verify_key(self, connection: Connection) -> str:
         """Check the credential, and report what the account can spend.
@@ -113,10 +148,8 @@ class OpenRouterProvider(Provider):
         the SDK would otherwise send ``Bearer `` and httpx rejects it locally."""
         return OpenRouter(
             api_key=connection.api_key or None,
-            # Identifies Kith in OpenRouter's app rankings, and is how they attribute
-            # traffic. Costs nothing and is the polite thing to send.
-            http_referer="https://github.com/kith",
-            x_open_router_title="Kith",
+            http_referer=_REFERER,
+            x_open_router_title=_TITLE,
         )
 
     @staticmethod
@@ -153,66 +186,66 @@ class OpenRouterProvider(Provider):
             return False
 
 
-def _to_model_info(entry: Any) -> ModelInfo:
-    """One catalogue entry, flattened to what a picker shows."""
-    pricing = entry.pricing
-    scores = _artificial_analysis(entry)
+def _to_model_info(entry: dict) -> ModelInfo:
+    """One catalogue entry, flattened to what a picker shows.
+
+    Every read is a ``.get``: these are the fields shown *around* a model, and a
+    catalogue that 500s because one optional key was renamed upstream would cost more
+    than the field is worth.
+    """
+    pricing = entry.get("pricing") or {}
+    parameters = set(entry.get("supported_parameters") or [])
+    identifier = str(entry.get("id", ""))
     return ModelInfo(
-        id=entry.id,
-        name=entry.name or entry.id,
-        prompt_per_mtok=_per_million(getattr(pricing, "prompt", None)),
-        completion_per_mtok=_per_million(getattr(pricing, "completion", None)),
+        id=identifier,
+        name=str(entry.get("name") or identifier),
+        prompt_per_mtok=_per_million(pricing.get("prompt")),
+        completion_per_mtok=_per_million(pricing.get("completion")),
         # Absent on the providers that cache automatically and charge nothing extra for
         # it, and on the ones that do not cache at all — so None means "not quoted",
         # which the picker shows as nothing rather than as free.
-        cache_read_per_mtok=_per_million(getattr(pricing, "input_cache_read", None)),
-        cache_write_per_mtok=_per_million(getattr(pricing, "input_cache_write", None)),
-        web_search_per_call=_number(getattr(pricing, "web_search", None)),
-        context=entry.context_length,
-        max_output=getattr(getattr(entry, "top_provider", None), "max_completion_tokens", None),
-        supports_tools="tools" in (entry.supported_parameters or []),
-        agentic_index=_number(scores.get("agentic_index")),
-        coding_index=_number(scores.get("coding_index")),
-        intelligence_index=_number(scores.get("intelligence_index")),
+        cache_read_per_mtok=_per_million(pricing.get("input_cache_read")),
+        cache_write_per_mtok=_per_million(pricing.get("input_cache_write")),
+        web_search_per_call=_number(pricing.get("web_search")),
+        context=entry.get("context_length"),
+        max_output=(entry.get("top_provider") or {}).get("max_completion_tokens"),
+        supports_tools="tools" in parameters,
+        scores=_scores(entry),
+        alias_of=str((entry.get("alias_target") or {}).get("slug") or ""),
         **_arena(entry),
-        # `getattr` for the descriptive fields, as for `architecture` and `top_provider`
-        # above: they are what the picker shows *around* a model rather than what it
-        # ranks by, and a catalogue that 500s because one optional key was renamed
-        # upstream would cost more than the prose is worth.
-        description=str(getattr(entry, "description", "") or "").strip(),
-        knowledge_cutoff=str(getattr(entry, "knowledge_cutoff", "") or ""),
-        released_on=_released(getattr(entry, "created", None)),
-        # Published weights. An exact answer, where guessing from the vendor name
-        # would be wrong in both directions.
-        open_weights=bool(entry.hugging_face_id),
-        retires_on=str(entry.expiration_date) if entry.expiration_date else None,
-        input_modalities=tuple(getattr(getattr(entry, "architecture", None), "input_modalities", None) or ()),
+        description=str(entry.get("description") or "").strip(),
+        knowledge_cutoff=str(entry.get("knowledge_cutoff") or ""),
+        released_on=_released(entry.get("created")),
+        # Published weights. An exact answer, where guessing from the vendor name would
+        # be wrong in both directions. The Hugging Face id is the older way of saying it.
+        open_weights=bool(entry.get("is_open_weight") or entry.get("hugging_face_id")),
+        retires_on=str(entry["expiration_date"]) if entry.get("expiration_date") else None,
+        input_modalities=tuple((entry.get("architecture") or {}).get("input_modalities") or ()),
         # `reasoning` and `reasoning_effort` both appear in the wild; either means an
         # effort control does something rather than 400 the request.
-        supports_reasoning=bool({"reasoning", "reasoning_effort"} & set(entry.supported_parameters or [])),
+        supports_reasoning=bool({"reasoning", "reasoning_effort"} & parameters),
     )
 
 
-def _artificial_analysis(entry: Any) -> dict:
-    """The benchmark block, which is absent for most of the catalogue.
+def _scores(entry: dict) -> dict[str, float]:
+    """Every Artificial Analysis index this model has, keyed without the ``_index``.
 
-    Tolerates both a model object and a plain dict: the SDK returns the former, and
-    the field is loosely typed enough that it has been observed as the latter.
+    Whatever is there, not a list of names expected to be there — the names have changed
+    once already. Unmeasured indices are left out rather than zeroed: zero would rank a
+    model last among the scored instead of as unknown, a claim the catalogue never made.
     """
-    block = getattr(entry, "benchmarks", None)
-    if block is None:
+    block = (entry.get("benchmarks") or {}).get("artificial_analysis")
+    if not isinstance(block, dict):
         return {}
-    scores = (
-        block.get("artificial_analysis")
-        if isinstance(block, dict)
-        else getattr(block, "artificial_analysis", None)
-    )
-    if scores is None:
-        return {}
-    return scores if isinstance(scores, dict) else scores.model_dump()
+    found: dict[str, float] = {}
+    for key, raw in block.items():
+        score = _number(raw)
+        if score is not None:
+            found[str(key).removesuffix("_index")] = score
+    return found
 
 
-def _arena(entry: Any) -> dict:
+def _arena(entry: dict) -> dict:
     """This model's best placing in Design Arena, and what it was best at.
 
     The block is a list of one entry per arena and category — "models/dataviz",
@@ -224,17 +257,45 @@ def _arena(entry: Any) -> dict:
     people, so they answer a question no index does — not "how does it score" but "which
     one did they prefer".
     """
-    entries = getattr(getattr(entry, "benchmarks", None), "design_arena", None) or []
-    ranked = [one for one in entries if getattr(one, "rank", None)]
+    entries = (entry.get("benchmarks") or {}).get("design_arena") or []
+    ranked = [one for one in entries if isinstance(one, dict) and one.get("rank")]
     if not ranked:
         return {}
-    best = min(ranked, key=lambda one: one.rank)
+    best = min(ranked, key=lambda one: one["rank"])
     return {
-        "arena_rank": int(best.rank),
-        "arena_category": f"{best.arena}/{best.category}",
-        "arena_elo": _number(best.elo),
-        "arena_win_rate": _number(best.win_rate),
+        "arena_rank": int(best["rank"]),
+        "arena_category": f"{best.get('arena', '')}/{best.get('category', '')}",
+        "arena_elo": _number(best.get("elo")),
+        "arena_win_rate": _number(best.get("win_rate")),
     }
+
+
+def _with_borrowed_scores(models: list[ModelInfo]) -> list[ModelInfo]:
+    """Give each alias the measurements of the model it points at.
+
+    ``~anthropic/claude-fable-latest`` is a name, not a model: nobody benchmarks it, so
+    it arrives with no scores and would sit at the bottom of every ranking while the
+    model it *is* sits at the top. Borrowed rather than left blank, and marked as an
+    alias so the picker can say whose numbers these are.
+    """
+    by_id = {model.id: model for model in models}
+    out: list[ModelInfo] = []
+    for model in models:
+        target = by_id.get(model.alias_of) if model.alias_of else None
+        if target is None or model.scores:
+            out.append(model)
+            continue
+        out.append(
+            replace(
+                model,
+                scores=target.scores,
+                arena_rank=target.arena_rank,
+                arena_category=target.arena_category,
+                arena_elo=target.arena_elo,
+                arena_win_rate=target.arena_win_rate,
+            )
+        )
+    return out
 
 
 def _released(created: object) -> str | None:

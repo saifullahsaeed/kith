@@ -39,7 +39,7 @@ import { frameAttribute, readFrame } from "@/lib/design/frame";
 import { fetchConversation } from "@/lib/backend";
 import { fetchWorkspaceFile } from "@/lib/backend/brain";
 import { taskBoard } from "@/lib/design/board";
-import { useBoardOverlay } from "@/lib/design/board-overlay";
+import { useShowCanvas } from "@/components/design/canvas-panel";
 import { useConversationId } from "@/lib/conversation";
 import { looksLikeADesign } from "@/lib/design/detect";
 import { keys } from "@/lib/query-keys";
@@ -169,7 +169,8 @@ export function DesignsInTurn() {
  *  to the prose about it. A turn that touched more than one board — only an old one could, with
  *  designs on several tasks — gets one button per board. */
 function Strip({ made }: { made: Made[] }) {
-  const show = useBoardOverlay((state) => state.show);
+  // Beside the chat, in its column — see `canvas-panel.tsx`.
+  const show = useShowCanvas();
   const fallback = useConversationProject();
   const boards = made.filter((one, at) => made.findIndex((other) => other.board === one.board) === at);
   /** Open a board with every design this turn put on it. */

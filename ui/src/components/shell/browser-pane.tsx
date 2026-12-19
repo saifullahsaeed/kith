@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ArrowLeft, ArrowRight, Crosshair, KeyRound, Monitor, Plus, RotateCw, UserRound, VenetianMask, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Crosshair, KeyRound, Monitor, Plus, RotateCw, UserRound, VenetianMask, Volume2, VolumeX, X } from "lucide-react";
 
 import { CookieRow, ViewportRow } from "@/components/shell/browser-tools";
 import { Absent } from "@/components/shell/plugin-surface";
 import { Button } from "@/components/ui/button";
 import { activeComposer } from "@/lib/active-composer";
+import { setBrowserMuted, useBrowserMuted } from "@/lib/browser-sound";
 import { sendToChat, type Picked } from "@/lib/browser-pick";
 
 /**
@@ -244,6 +245,7 @@ export function BrowserPane({
 
   const shell = (window as unknown as { kith?: Shell }).kith;
   const bridge = shell?.webView;
+  const muted = useBrowserMuted();
 
   /* Returns the answer as well as folding it into the status. The fold-out rows need both: the
    * status to draw themselves from, and the refusal sentence the shell sends back for a size it
@@ -640,6 +642,19 @@ export function BrowserPane({
         >
           <KeyRound className="size-3.5" />
         </Button>
+        {muted === null ? null : (
+          <Button
+            variant="ghost"
+            size="icon"
+            className={`size-7 ${muted ? "text-kith" : ""}`}
+            onClick={() => void setBrowserMuted(!muted)}
+            title={muted ? "Every tab is muted — click to hear them again" : "Mute every tab, in every chat"}
+            aria-label={muted ? "Unmute the browser" : "Mute the browser"}
+            aria-pressed={muted}
+          >
+            {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+          </Button>
+        )}
       </header>
 
       {/* Rows, never popovers. A menu drawn over this pane would be *underneath* the page — see

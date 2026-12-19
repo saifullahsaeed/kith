@@ -10,6 +10,7 @@ import codecs
 import contextlib
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -19,7 +20,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from kith.infra import confinement, permissions
-from kith.kernel import session_context, tool_output
+from kith.kernel import session_context, stopping, tool_output
 
 from .base import _EXEC_TIMEOUT, ExecResult, StillRunning, WorkspaceError
 from .checkpoints import _checkpoint_before_change
@@ -195,14 +196,18 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07")
 
 
 def _wait_showing(process: subprocess.Popen, log: Path, wait: int) -> int:
-    """`process.wait(timeout=wait)`, sending what it prints as it prints it.
+    """`process.wait(timeout=wait)`, sending what it prints as it prints it, and ending it if
+    its turn is stopped.
 
     Read from the log the command is already writing to, so nothing about how it runs changes:
-    the same file, the same group, the same hand-over at the deadline. With nobody watching it
-    is exactly the wait it was.
+    the same file, the same group, the same hand-over at the deadline.
+
+    Stop is read between slices because nothing else can reach a command: the turn is inside
+    this call, not between rounds. It used to run on to the deadline and then be handed to the
+    background, so a stopped turn's command outlived it.
     """
-    if not tool_output.active():
-        return process.wait(timeout=wait)
+    showing = tool_output.active()
+    chat = session_context.current()
     deadline = time.monotonic() + wait
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     sent = 0
@@ -210,9 +215,27 @@ def _wait_showing(process: subprocess.Popen, log: Path, wait: int) -> int:
         try:
             return process.wait(timeout=max(0.0, min(_SHOW_EVERY, deadline - time.monotonic())))
         except subprocess.TimeoutExpired:
-            sent = _show_new(log, sent, decoder)
+            if showing:
+                sent = _show_new(log, sent, decoder)
+            if stopping.asked(chat):
+                return _end_group(process)
             if time.monotonic() >= deadline:
                 raise
+
+
+def _end_group(process: subprocess.Popen) -> int:
+    """End a command and everything it started: its group, since it was started as a leader.
+
+    TERM first, so a build can clean up; KILL for whatever is left a moment later, because a
+    shell that exits on TERM leaves its children running in the same group.
+    """
+    with contextlib.suppress(Exception):
+        os.killpg(process.pid, signal.SIGTERM)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(timeout=2)
+    with contextlib.suppress(Exception):
+        os.killpg(process.pid, signal.SIGKILL)
+    return process.wait()
 
 
 def _show_new(log: Path, sent: int, decoder) -> int:

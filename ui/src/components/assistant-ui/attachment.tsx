@@ -10,7 +10,8 @@ import {
 } from "@assistant-ui/react";
 import { useShallow } from "zustand/shallow";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Dialog, DialogTitle, DialogContent, DialogTrigger } from "@/components/ui/dialog";
+import { Slot } from "radix-ui";
+import { useLightbox } from "@/lib/lightbox";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { isPastedFile } from "@/components/assistant-ui/composer-input/paste";
@@ -50,44 +51,21 @@ const useAttachmentSrc = () => {
   return useFileSrc(file) ?? src;
 };
 
-type AttachmentPreviewProps = {
-  src: string;
-};
-
-const AttachmentPreview: FC<AttachmentPreviewProps> = ({ src }) => {
-  const [isLoaded, setIsLoaded] = useState(false);
-  return (
-    <img
-      src={src}
-      alt="Attachment preview"
-      className={cn(
-        "block h-auto max-h-[80vh] w-auto max-w-full rounded-sm object-contain transition-opacity duration-300 motion-reduce:transition-none",
-        isLoaded
-          ? "aui-attachment-preview-image-loaded opacity-100"
-          : "aui-attachment-preview-image-loading opacity-0",
-      )}
-      onLoad={() => setIsLoaded(true)}
-    />
-  );
-};
-
+/**
+ * A picture you attached opens in the same full-screen viewer as every other picture in the
+ * thread (`lightbox.tsx`). It had a dialog of its own, capped at 768px wide.
+ */
 const AttachmentPreviewDialog: FC<PropsWithChildren> = ({ children }) => {
   const src = useAttachmentSrc();
+  const name = useAuiState((s) => s.attachment.name);
+  const show = useLightbox((state) => state.show);
 
   if (!src) return children;
 
   return (
-    <Dialog>
-      <DialogTrigger className="aui-attachment-preview-trigger cursor-zoom-in" asChild>
-        {children}
-      </DialogTrigger>
-      <DialogContent className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&>button]:hover:bg-foreground/80 [&_svg]:text-background p-2 sm:max-w-3xl [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100 [&>button]:ring-0!">
-        <DialogTitle className="aui-sr-only sr-only">Image Attachment Preview</DialogTitle>
-        <div className="aui-attachment-preview bg-background relative mx-auto flex max-h-[80dvh] w-full items-center justify-center overflow-hidden rounded-sm">
-          <AttachmentPreview src={src} />
-        </div>
-      </DialogContent>
-    </Dialog>
+    <Slot.Root className="aui-attachment-preview-trigger cursor-zoom-in" onClick={() => show({ url: src, name: name || "Picture" })}>
+      {children}
+    </Slot.Root>
   );
 };
 

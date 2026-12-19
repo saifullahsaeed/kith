@@ -16,12 +16,13 @@ import { steerFromComposer } from "@/components/assistant-ui/composer-input/stee
 import { transcribe } from "@/lib/backend/voice";
 import { useTicking } from "@/lib/use-ticking";
 import { cn } from "@/lib/utils";
-import { registerTalk } from "@/lib/voice/keys";
+import { registerTalk, subscribeTalkKey, talkKeyLabel } from "@/lib/voice/keys";
 import { openMic } from "@/lib/voice/recorder";
 import { SEND_DELAY_MS, Talk, type TalkState } from "@/lib/voice/talk";
 
 /**
- * Push to talk in the composer: hold right ⌥, or hold the mic button, speak, let go.
+ * Push to talk in the composer: hold the talk key (right ⌥ unless you chose another in
+ * Settings → Conversation), or hold the mic button, speak, let go.
  *
  * The machine is `lib/voice/talk.ts` and the key is `lib/voice/keys.ts`; this file is the two
  * things you see — the mic button in the action row and a strip at the top of the box that says
@@ -102,10 +103,16 @@ function useTalkState(talk: Talk | null): TalkState {
 const noSubscribe = () => () => {};
 const idleState = () => IDLE;
 
+/** How the talk key is written — "right ⌥" — following the choice in Settings; "" when off. */
+export function useTalkKeyLabel(): string {
+  return useSyncExternalStore(subscribeTalkKey, talkKeyLabel, () => "");
+}
+
 /** The mic in the action row. Hold it to talk; click it to start and click again to send. */
 export const TalkButton: FC = () => {
   const talk = useTalk();
   const state = useTalkState(talk);
+  const key = useTalkKeyLabel();
   if (!talk) return null;
 
   const listening = state.phase === "listening";
@@ -114,7 +121,7 @@ export const TalkButton: FC = () => {
     ? state.latched
       ? "Click to send what you said"
       : "Let go to send"
-    : "Hold to talk, or click to start — or hold right ⌥ anywhere";
+    : `Hold to talk, or click to start${key ? ` — or hold ${key} anywhere` : ""}`;
 
   return (
     <TooltipIconButton

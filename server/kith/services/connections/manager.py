@@ -44,14 +44,19 @@ SUGGESTION_CONTEXT = 65_536
 #: How many starting points to pin above the full list.
 SUGGESTION_COUNT = 3
 
-#: The agentic score a model has to clear before it is offered as good value.
+#: How close to the best a model must score to be called good *value*.
 #:
-#: Not a round number picked for looking principled. Across OpenRouter's tool-capable
-#: catalogue the agentic index runs 0 to 55 with a median near 21, and the models that
-#: measurably finish multi-step work start around here. Below it they build things
-#: enthusiastically and then cannot check their own work — which is exactly what this
-#: project watched happen, at some expense, before the score was available to consult.
-AGENTIC_FLOOR = 30.0
+#: Value is intelligence per dollar, and left alone that ratio is won by whatever is
+#: nearly free: a model scoring 20 at eight cents beats one scoring 60 at four dollars,
+#: and nobody means that by "value". So the ratio is only compared among models within
+#: a quarter of the top score — near enough the frontier that the saving is not undone
+#: by work he has to be given back.
+VALUE_SHARE = 0.75
+
+#: The same idea with the bar lowered, for when the bill matters more than the last few
+#: points: at least half the top score. Low enough to reach the genuinely cheap models,
+#: high enough to leave out the ones that are cheap because they cannot do the work.
+BUDGET_SHARE = 0.5
 
 #: Above this, a model is cheap enough that its limits show up as lost work rather
 #: than saved money. Used to warn, never to block.
@@ -229,7 +234,7 @@ class ConnectionManager:
         return KeyState.MISSING if not candidate.api_key else KeyState.REJECTED
 
     def suggest(self, kind: ProviderKind, models: list[ModelInfo]) -> list[Pick]:
-        """Three recommendations, each for a different reason.
+        """A handful of recommendations, each for a different reason.
 
         Not a ranking of one axis, because the choice isn't one: someone picking a
         model is choosing between the strongest available, the best per dollar, and one
@@ -245,14 +250,21 @@ class ConnectionManager:
             return self._local_picks(models)
 
         candidates = [m for m in models if m.is_recommendable and (m.context or 0) >= SUGGESTION_CONTEXT]
-        if any(m.agentic_index is not None for m in candidates):
+        if any(m.intelligence is not None for m in candidates):
             return self._measured_picks(candidates)
         return self._price_picks(candidates)
 
     def _measured_picks(self, models: list[ModelInfo]) -> list[Pick]:
-        """The good case: the provider publishes agentic scores, so this is evidence."""
-        scored = [m for m in models if m.agentic_index is not None]
-        by_ability = sorted(scored, key=lambda m: -(m.agentic_index or 0))
+        """The good case: the provider publishes scores, so this is evidence.
+
+        Four cards, four different questions: what is the best, what is the best I am
+        not overpaying for, what is the best when the bill matters more than the last few
+        points, and what is the best that cannot be taken away.
+        """
+        scored = [m for m in models if m.intelligence is not None]
+        by_ability = sorted(scored, key=lambda m: -(m.intelligence or 0))
+        by_value = sorted((m for m in scored if m.value is not None), key=lambda m: -(m.value or 0))
+        best = by_ability[0].intelligence or 0
         taken: set[str] = set()
         picks: list[Pick] = []
 
@@ -273,33 +285,37 @@ class ConnectionManager:
         take(
             by_ability,
             Tier.FRONTIER,
-            "The strongest",
+            "Most capable",
             lambda m: (
-                f"Top agentic score here ({_score(m)}) — the best at seeing a long "
-                "job through, and the most expensive way to run him."
+                f"The highest intelligence score here ({_score(m)}) — the one to reach "
+                f"for when the work is hard, at {_cost(m)}."
             ),
         )
 
-        # Cheapest that still clears the bar, rather than cheapest outright: below the
-        # floor the saving is undone by work he has to be given back.
-        affordable = sorted(
-            (m for m in scored if (m.agentic_index or 0) >= AGENTIC_FLOOR and m.prompt_per_mtok),
-            key=lambda m: m.prompt_per_mtok or 0,
-        )
         take(
-            affordable,
+            [m for m in by_value if (m.intelligence or 0) >= VALUE_SHARE * best],
             Tier.VALUE,
             "Best value",
             lambda m: (
-                f"The cheapest model that still scores well on agentic work "
-                f"({_score(m)}). Where most people should start."
+                f"The most intelligence per dollar among models within a quarter of the "
+                f"top score: {_score(m)} at {_cost(m)}. Where most people should start."
+            ),
+        )
+
+        take(
+            [m for m in by_value if (m.intelligence or 0) >= BUDGET_SHARE * best],
+            Tier.BUDGET,
+            "Best on a budget",
+            lambda m: (
+                f"The most intelligence per dollar among models scoring at least half the "
+                f"top: {_score(m)} at {_cost(m)}. Cheap enough to leave running."
             ),
         )
 
         take(
             [m for m in by_ability if m.open_weights],
             Tier.OPEN,
-            "Open weights",
+            "Best open weights",
             lambda m: (
                 f"The strongest model here whose weights are published "
                 f"({_score(m)}), so it can outlive whoever is serving it today."
@@ -493,10 +509,18 @@ class ConnectionManager:
 
 
 def _score(model: ModelInfo | None) -> str:
-    """An agentic index as prose. One decimal: the source publishes no more."""
-    if model is None or model.agentic_index is None:
+    """An intelligence index as prose. Whole numbers: the source publishes no more."""
+    if model is None or model.intelligence is None:
         return "unscored"
-    return f"{model.agentic_index:.1f}"
+    return f"{model.intelligence:g}"
+
+
+def _cost(model: ModelInfo) -> str:
+    """What a million tokens of his work costs on it, as prose."""
+    cost = model.turn_cost
+    if cost is None:
+        return "an unquoted price"
+    return f"about ${cost:,.2f} per million tokens of work"
 
 
 def _configured_before_onboarding(stored: dict) -> bool:

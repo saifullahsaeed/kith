@@ -5,8 +5,9 @@ only the model call replaced. What the unit tests in `test_turns_wait_their_turn
 queue, these say about a tree:
 
 * three agents started at once with one slot run one after another, and all three report;
-* a handler parked in `wait_for_agents` gives its slot to the agent it is waiting for. With one
-  slot and no parking this deadlocks until the wait times out, which is what the test would show.
+* a handler waiting on its agent ends its turn, so the agent has the slot, and the agent's report
+  starts the handler's next turn. (It used to park inside the wait and give the slot back; with
+  one slot and neither, this deadlocks.)
 """
 
 from __future__ import annotations
@@ -129,9 +130,7 @@ def test_a_handler_waiting_on_its_agent_gives_it_the_slot(db, machinery):
             agents.start(
                 conversation_id, [{"name": "worker", "task": "write the file", "workspace": "shared"}]
             )
-            started = time.monotonic()
-            waited["result"] = agents.wait_for(conversation_id, minutes=0.5)
-            waited["seconds"] = time.monotonic() - started
+            waited["result"] = agents.wait_for(conversation_id, "worker is writing it")
             return "Waiting for worker."
         if found.get("agent_name") == "worker":
             (Path(paths.base_dir()) / "done.txt").write_text("done\n")
@@ -145,5 +144,4 @@ def test_a_handler_waiting_on_its_agent_gives_it_the_slot(db, machinery):
 
     _settle(lambda: "result" in waited and agents.find_child(chat, "lead")["agent_state"] == agents.DONE)
 
-    assert "arrived" in waited["result"], f"the wait timed out instead of hearing back: {waited['result']}"
-    assert waited["seconds"] < 10
+    assert waited["result"]["ends_turn"] is True, f"the wait did not hand over: {waited['result']}"

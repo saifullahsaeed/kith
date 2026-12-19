@@ -13,7 +13,8 @@ provider is the job of ``services.connections``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 
@@ -140,18 +141,18 @@ class ModelInfo:
     cache_write_per_mtok: float | None = None
     context: int | None = None
     supports_tools: bool | None = None
-    #: Artificial Analysis' agentic index, where the provider publishes one: how well
-    #: the model sustains multi-step tool use. The single most relevant number here,
-    #: because that is the whole of what Kith does — and the one thing price does not
-    #: predict. ``None`` where it has not been measured, which is most of a catalogue.
-    agentic_index: float | None = None
-    #: How good it is at writing code, and how good it is at everything. Both published
-    #: alongside the agentic index and both worth having on screen: agentic ability is
-    #: what Kith needs, but "which model should I try today" is a coding question, and
-    #: the two orders are not the same — the model at the top of one is regularly third
-    #: or fourth on the other.
-    coding_index: float | None = None
-    intelligence_index: float | None = None
+    #: Every index the provider publishes for this model, by name: ``intelligence``,
+    #: ``coding_agent``, ``engineering``, ``legal`` and whatever is added next. A mapping
+    #: rather than a field per index, and the reason is an outage: the picker used to
+    #: read two named scores, the provider stopped filling them and started filling
+    #: others, and every ranking and recommendation on the page went blank while the
+    #: numbers that replaced them arrived and were thrown away. Empty where nothing was
+    #: measured, which is most of a catalogue — never zero.
+    scores: Mapping[str, float] = field(default_factory=dict)
+    #: The model this one is only another name for (``~vendor/x-latest`` → ``vendor/x-2``).
+    #: An alias is measured by nobody, so it borrows its target's scores — and is never
+    #: recommended, because the claim belongs to the model that earned it.
+    alias_of: str = ""
     #: Design Arena's best placing for this model — head-to-head battles judged by
     #: people, rather than an index. Kept as the single best rank it holds across every
     #: arena and category, with the category named, because "1st at data visualisation"
@@ -191,6 +192,42 @@ class ModelInfo:
         return self.name or self.id
 
     @property
+    def intelligence(self) -> float | None:
+        """General ability — the widest-measured index, and what "most capable" means here."""
+        return self.scores.get("intelligence")
+
+    @property
+    def coding(self) -> float | None:
+        """How well it sees a coding job through with tools, where that was measured."""
+        return self.scores.get("coding_agent")
+
+    @property
+    def turn_cost(self) -> float | None:
+        """Dollars per million tokens of work, for the mix Kith actually runs.
+
+        Not the input price, which is the number everyone quotes and the least true: a
+        turn bills output at four to five times input, and every request is cached, so
+        most of a warm round's prompt is billed at the read rate. So the prompt side is
+        priced at the cache-read rate where one is quoted, and the sides are blended 1:4.
+        An estimate, stated as one — but the same estimate for every model, which is all
+        a comparison needs. ``None`` when either price is unknown, or when it is free:
+        "per dollar" of nothing is not a number.
+        """
+        out = self.completion_per_mtok
+        inp = self.cache_read_per_mtok if self.cache_read_per_mtok is not None else self.prompt_per_mtok
+        if out is None or inp is None:
+            return None
+        blended = (inp + 4 * out) / 5
+        return round(blended, 4) if blended > 0 else None
+
+    @property
+    def value(self) -> float | None:
+        """Intelligence per dollar of that turn — "is it worth what it costs", as a number."""
+        if self.intelligence is None or self.turn_cost is None:
+            return None
+        return self.intelligence / self.turn_cost
+
+    @property
     def is_free(self) -> bool:
         """Genuinely free, as opposed to unpriced."""
         return self.prompt_per_mtok == 0 and self.completion_per_mtok == 0
@@ -203,11 +240,14 @@ class ModelInfo:
         ``:free`` is rate-limited hard enough to stall him mid-task, ``:batch`` answers
         in minutes to hours, a model with a withdrawal date stops working on a date
         nobody chose, and a preview can change behaviour or disappear underneath a setup
-        that was working. None of them are hidden — all stay searchable in the full list,
+        that was working. An alias is left out for a different reason: its score is
+        borrowed, and the model it points at is in the list to be recommended on its own
+        account. None of them are hidden — all stay searchable in the full list,
         because someone who wants one and knows why should be able to have it.
         """
         return (
             self.supports_tools is not False
+            and not self.alias_of
             and not self.retires_on
             and ":free" not in self.id
             and not self.id.endswith(":batch")
@@ -224,9 +264,11 @@ class ModelInfo:
             "cacheWritePerMTok": self.cache_write_per_mtok,
             "context": self.context,
             "supportsTools": self.supports_tools,
-            "agenticIndex": self.agentic_index,
-            "codingIndex": self.coding_index,
-            "intelligenceIndex": self.intelligence_index,
+            "intelligenceIndex": self.intelligence,
+            "codingIndex": self.coding,
+            "scores": dict(self.scores),
+            "turnCost": self.turn_cost,
+            "aliasOf": self.alias_of,
             "arena": (
                 {
                     "rank": self.arena_rank,
@@ -252,15 +294,17 @@ class ModelInfo:
 
 
 class Tier(StrEnum):
-    """Why a model is being recommended — the three reasons anyone actually picks one.
+    """Why a model is being recommended — the reasons anyone actually picks one.
 
     Not a ranking of one axis. Someone choosing between these is choosing between
-    *kinds* of good: the best available, the best per dollar, or one whose weights are
-    published so it cannot be taken away.
+    *kinds* of good: the best available, the best per dollar near the top, the best per
+    dollar when the bill matters more, or one whose weights are published so it cannot
+    be taken away.
     """
 
     FRONTIER = "frontier"
     VALUE = "value"
+    BUDGET = "budget"
     OPEN = "open"
 
 
@@ -269,7 +313,7 @@ class Pick:
     """A recommended model, and the evidence for recommending it.
 
     The reason is not decoration. A bare list of three slugs asks someone to trust it;
-    "highest agentic score in the catalogue (55.3)" lets them check it, and disagree.
+    "highest intelligence index in the catalogue (65)" lets them check it, and disagree.
     """
 
     tier: Tier

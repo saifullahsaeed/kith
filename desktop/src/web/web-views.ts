@@ -192,6 +192,8 @@ export interface ViewStatus {
    *  when this moves — a number here rather than the picture, because status goes out on every
    *  title change and the picture is tens of kilobytes. */
   frame: number;
+  /** Every page in the browser is silent — one switch for all of it, see `setBrowserMuted`. */
+  muted: boolean;
 }
 
 /** A picture of a tab as the pane last painted it, and where in the pane it goes — the page's own
@@ -3321,6 +3323,61 @@ function onStage<T>(one: Held, work: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// --------------------------------------------------------------------------- //
+// Sound
+// --------------------------------------------------------------------------- //
+
+/**
+ * One switch that silences the whole browser — every tab, private or not, every sign-in popup —
+ * and stays as it was set across restarts.
+ *
+ * His agents open game prototypes and video pages while you watch a film or take a call; a page
+ * that starts playing in a tab nobody is looking at is noise with no way to find its source. It is
+ * a person's setting: the `browser` tool has no act that reads or changes it, so the model cannot
+ * unmute what you muted. Kept in the main process, beside `window-state.json`, because the main
+ * process is what makes the pages and has to know before the first one is made.
+ */
+let muted_: boolean | null = null;
+
+/** Read on first use, not at import: `userData` is not settled until `main.ts` has run. */
+function muted(): boolean {
+  if (muted_ === null) muted_ = readMuted();
+  return muted_;
+}
+
+function soundFile(): string {
+  return path.join(app.getPath("userData"), "browser-sound.json");
+}
+
+function readMuted(): boolean {
+  try {
+    return (JSON.parse(fs.readFileSync(soundFile(), "utf8")) as { muted?: unknown }).muted === true;
+  } catch {
+    return false; // no file yet: sound on, as a browser is
+  }
+}
+
+export function isBrowserMuted(): boolean {
+  return muted();
+}
+
+export function setBrowserMuted(value: boolean): boolean {
+  muted_ = value;
+  try {
+    fs.writeFileSync(soundFile(), JSON.stringify({ muted: value }));
+  } catch {
+    // Unwritable profile: the switch still holds until the app quits.
+  }
+  for (const browser of browsers.values()) {
+    for (const one of browser.tabs) {
+      if (!one.contents.webContents.isDestroyed()) one.contents.webContents.setAudioMuted(value);
+      for (const popup of one.popups) if (!popup.isDestroyed()) popup.webContents.setAudioMuted(value);
+    }
+    announce(browser);
+  }
+  return value;
+}
+
 let stageQueue: Promise<unknown> = Promise.resolve();
 let stage_: BrowserWindow | null = null;
 
@@ -3343,6 +3400,13 @@ function stageWindow(): BrowserWindow {
   });
   stage_.setIgnoreMouseEvents(true);
   stage_.setOpacity(0);
+  /* On every desktop, so showing it never moves you. A macOS window belongs to the Space it was
+   * first shown on, and ordering one in on a Space you are not looking at makes the Dock switch to
+   * it ("ordered on non-visible space") — taking you to whatever app lives there. That was Kith
+   * "jumping to the last app": an agent's `look` at a tab nobody had on screen, nine times in six
+   * hours on Dec 18, always to the desktop the stage happened to be born on. Full-screen too, for a
+   * film playing full screen. `skipTransformProcessType`, or Electron hides the Dock icon to get it. */
+  stage_.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   return stage_;
 }
 
@@ -3573,6 +3637,7 @@ function makeTab(browser: Browser, partition: string): Held {
       spellcheck: true,
     },
   });
+  contents.webContents.setAudioMuted(muted());
   browser.made += 1;
   const one: Held = {
     id: `t${browser.made}`,
@@ -4138,6 +4203,7 @@ function watch(one: Held): void {
     }
   });
   contents.on("did-create-window", (popup) => {
+    popup.webContents.setAudioMuted(muted());
     one.popups.add(popup);
     popup.on("closed", () => one.popups.delete(popup));
     // A popup opening more popups is not a sign-in any more.
@@ -4185,6 +4251,7 @@ function statusOf(from: Held | Browser): ViewStatus {
     tab: one?.id ?? "",
     tabs,
     frame: one?.frame?.seq ?? 0,
+    muted: muted(),
   };
   if (!one) return blank;
   const contents = one.contents.webContents;

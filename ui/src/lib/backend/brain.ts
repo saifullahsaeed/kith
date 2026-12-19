@@ -279,6 +279,10 @@ export async function fetchShowing(): Promise<{
   note: string;
   at: string;
   conversation: string;
+  /** He asked for the whole tab rather than the chat's column. */
+  full?: boolean;
+  /** The chat at the top of that conversation's agent tree (itself, for a chat). */
+  root?: string;
 } | null> {
   const res = await fetch("/api/showing");
   if (!res.ok) return null;

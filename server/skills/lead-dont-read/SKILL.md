@@ -35,7 +35,7 @@ Decide the split a second time once something runs. On an empty folder everythin
 
 **8. Say where, and write each task so it stands alone.** Pass `folder` to `agents` start when you are not working inside the project itself — agents branch from that folder's repository. The agent cannot see your conversation. Say the goal and why, what exists (paths), the contract it must keep, what it owns and must not touch, how to check its work, what done means, and — for read-only work — the finding format above. Pass the `step` it does on your task list so its state shows there.
 
-**9. While they work, wait.** `agents` start waits for you: it returns when the first of them reports or asks you something. Handle that, then `agents` wait for the next — never `sleep` in a shell, never read their code to pass the time. Answer questions from what you know; `ask` up only what you cannot. Steer with `agents` message when a report or a question shows drift.
+**9. While they work, hand over.** `agents` start with `say` ends your turn: tell your person who is on what, and each report or question from them starts your next turn with it in front of you. Handle that, then `agents` wait hands over again until the next — never `sleep` in a shell, never read their code to pass the time. Ending the turn here is not giving up; it is how you wait. Answer questions from what you know; `ask` up only what you cannot. Steer with `agents` message when a report or a question shows drift.
 
 **10. A report is a claim.** For building: read the branch (`git log -p HEAD..<branch>`), merge it, run it. For findings: the verify step is the check. Short or wrong work goes back by rule 6.
 

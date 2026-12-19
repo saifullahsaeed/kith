@@ -76,6 +76,9 @@ def _stop(conversation_id: str) -> bool:
     # And an agent parked on a question to its handler, which is the same wait by another road.
     # After the flag, like every other release.
     agents.release(conversation_id)
+    # Stop on an agent's own chat ends what it left running too — the agent's handler stopping
+    # it does, and the person pressing Stop there means at least as much.
+    agents.end_what_it_runs(conversation_id)
     return stopped
 
 
@@ -307,7 +310,8 @@ def stop_turn(conversation_id: str):
         "Delivers text into a turn in progress, at its next round boundary. Nothing already "
         "worked out is lost — this is the alternative to Stop, which throws the run away. "
         "Returns {steering: false} when no turn is running, and the caller should send the "
-        "text as an ordinary message instead."
+        'text as an ordinary message instead. `when: "after"` holds it until the turn has '
+        "finished and sends it as a turn of its own; either can be changed while it waits."
     ),
 )
 def steer_turn(conversation_id: str):
@@ -330,6 +334,7 @@ def steer_turn(conversation_id: str):
     attached = [a for a in body.get("attachments") or [] if isinstance(a, dict)]
     if not said and not attached:
         return jsonify({"error": "nothing to say"}), 400
+    when = steering.AFTER if body.get("when") == steering.AFTER else steering.NOW
     agent = agents.is_agent(conversation_id)
     if agent:
         # The person may write to any agent in the tree, not only through its conductor.
@@ -340,21 +345,31 @@ def steer_turn(conversation_id: str):
         # Not an error. The window asks, finds nothing running, and posts it as a new message —
         # which is the same thing the person meant, one round later.
         return jsonify({"steering": False, "reason": "no turn is running"})
-    if not _steer_or_answer(conversation_id, said, attached, agent):
-        # Five already waiting. Said, so the window can put the words back rather than lose them.
-        return jsonify({"steering": False, "reason": "too many steers are already waiting"})
-    return jsonify({"steering": True, "waiting": steering.waiting(conversation_id)})
+    id = _steer_or_answer(conversation_id, said, attached, agent, when)
+    if not id:
+        # The list is full. Said, so the window can put the words back rather than lose them.
+        return jsonify({"steering": False, "reason": "too many messages are already waiting"})
+    return jsonify({"steering": True, "waiting": steering.waiting(conversation_id), "id": id, "when": when})
 
 
 @api.get("/chat/<conversation_id>/steer")
 @api.doc(
-    summary="What is waiting to reach the running turn",
-    description="Steers queued for the next round boundary, in the order they were said.",
+    summary="What is waiting in this conversation",
+    description=(
+        "`items` is everything said and not yet delivered, in the order it was said: "
+        "`{id, text, attached, when}`, where `when` is `now` (the next round boundary) or `after` "
+        "(a turn of its own once this one ends). `pending` and `attached` are the `now` ones "
+        "alone, as words and attachment names."
+    ),
 )
 def pending_steers(conversation_id: str):
     # `attached` beside `pending`, not inside it: `pending` is the words, and stays a list of them.
     return jsonify(
-        {"pending": steering.pending(conversation_id), "attached": steering.attached(conversation_id)}
+        {
+            "items": steering.items(conversation_id),
+            "pending": steering.pending(conversation_id),
+            "attached": steering.attached(conversation_id),
+        }
     )
 
 
@@ -362,7 +377,7 @@ def pending_steers(conversation_id: str):
 @api.doc(
     summary="Take back what has not been delivered",
     description=(
-        "Drops every steer still queued for this conversation. Reaches nothing a round has "
+        "Drops everything still waiting in this conversation. Reaches nothing a round has "
         "already taken — that is in the prompt, and the way to change your mind about it is to "
         "say so."
     ),
@@ -372,6 +387,49 @@ def withdraw_steers(conversation_id: str):
     if withdrawn:
         changes.publish("steer", conversation=conversation_id)
     return jsonify({"withdrawn": withdrawn})
+
+
+@api.delete("/chat/<conversation_id>/steer/<item_id>")
+@api.doc(
+    summary="Take back one waiting message",
+    description="Drops the one named, and leaves the rest where they are.",
+)
+def withdraw_steer(conversation_id: str, item_id: str):
+    withdrawn = steering.withdraw(conversation_id, item_id)
+    if withdrawn:
+        changes.publish("steer", conversation=conversation_id)
+    return jsonify({"withdrawn": withdrawn})
+
+
+@api.patch("/chat/<conversation_id>/steer/<item_id>")
+@api.doc(
+    summary="Change when a waiting message goes",
+    description=(
+        '`{when: "now"}` hands it to the running turn at its next round boundary, or — when '
+        'nothing is running — sends it as a turn of its own. `{when: "after"}` holds it until '
+        "the running turn has finished."
+    ),
+)
+def move_steer(conversation_id: str, item_id: str):
+    """⏎ and ⌘⏎, decided again after the words have left the box.
+
+    "Now" with nothing running is not a steer — there is no round coming to take it — so it is
+    sent, the same way the end of a turn sends what nobody read. That is the case after a Stop:
+    what was queued behind the turn is held rather than run on top of work he just called off,
+    and this is the button that lets it go.
+    """
+    body = request.get_json(silent=True) or {}
+    when = steering.AFTER if body.get("when") == steering.AFTER else steering.NOW
+    if when == steering.NOW and live_turns.current(conversation_id) is None:
+        said = steering.take_item(conversation_id, item_id)
+        if not (said["content"] or said["attachments"]):
+            return jsonify({"moved": False})
+        _send_unread_steer(conversation_id, said["content"], said["attachments"])
+        return jsonify({"moved": True, "sent": True})
+    moved = steering.move(conversation_id, item_id, when)
+    if moved:
+        changes.publish("steer", conversation=conversation_id)
+    return jsonify({"moved": moved})
 
 
 @api.get("/chat/<conversation_id>/attach")
@@ -464,6 +522,31 @@ def _watching(unattended: bool):
             yield
     else:
         yield
+
+
+#: One per conversation: "is a turn running here — if not, begin one" as a single step.
+_STARTING: dict[str, threading.RLock] = {}
+_STARTING_GUARD = threading.Lock()
+
+
+def _starting(conversation_id: str) -> threading.RLock:
+    """The lock every starter of a turn holds from its "nothing is running" to its `begin_turn`.
+
+    Four things start a turn in a conversation that already exists: a typed message, something
+    queued behind the last turn, mail from the agent tree, and a wake. Each asked "is one
+    running?" and then began one, and none of them asked under a lock — so two could both hear
+    "no". `live_turns.begin` replaces the record, which makes the loser a run nobody can see or
+    stop. It was a narrow window while a handler held its turn open for its agents; it is the
+    ordinary moment now that he ends his turn to wait (2026-12-18), because that is exactly when
+    a queued message goes *and* when reports come in.
+
+    Held only across things that do not themselves hand a turn to `kernel/turns`: its dispatcher
+    runs `start_from_mail` under its own lock, and wanting that one while holding this is the
+    deadlock. So `agents.post` — which may dispatch — is always called outside it. Re-entrant
+    because the dispatcher may run a starter on the thread that asked.
+    """
+    with _STARTING_GUARD:
+        return _STARTING.setdefault(conversation_id, threading.RLock())
 
 
 def begin_turn(
@@ -651,6 +734,14 @@ def begin_turn(
             # race that leaves a run nobody can watch — see `continue_conversation`.
             try:
                 unread = steering.take_message(conversation_id)
+                if not (unread["content"] or unread["attachments"]) and not (stop_switch.is_set() or failed):
+                    # Nothing said *to* this turn went unread, so the first thing queued *behind*
+                    # it goes — one, in a turn of its own, and the turn it starts sends the next.
+                    # Not after a Stop or a failure: "when you're done, also do the UI" does not
+                    # mean "when I call this off" or "when it breaks", and starting it on top of
+                    # either is Stop that did not stop. It stays in the list, where the window
+                    # shows it held and offers to send it.
+                    unread = steering.take_next(conversation_id)
                 live_turns.finish(live)  # releases every reader, now and later
                 if unread["content"] or unread["attachments"]:
                     _send_unread_steer(conversation_id, unread["content"], unread["attachments"])
@@ -752,28 +843,29 @@ def _wake(conversation_id: str, trigger: str, supervised: turns.Request | None =
     #
     # `post` asks again whether a turn is running, under the conversation's lock: one that ended
     # since the check above gets the notice in a turn of its own, the way any mail does.
-    if live_turns.current(conversation_id) is not None:
-        agents.post(conversation_id, "", agents.NOTICE, trigger)
-        return None
-
-    # `system`, not `user`. This was recorded as a message from the person, and it is not one:
-    # nobody typed "One of your reminders just fired". Three things followed from that and all
-    # three were wrong. On reload the interface rendered a scheduler's prose as something you
-    # said, with an edit pencil offering to change it. Every later turn replayed it to the model
-    # as your words, so a harness instruction became a standing request from your person. And the
-    # conversation's message count grew by one for a turn nobody started.
-    #
-    # It is still a turn boundary — `full_messages` and `timeline` both treat `system` the way
-    # they treat `user` — which is the part the old shape was really buying.
-    conversations.record(AGENT_DB_PATH, conversation_id, "system", trigger)
-    return begin_turn(
-        conversation_id,
-        # An agent's own model, not the install's: a finished task of its own can wake it.
-        _config_for(conversation_id),
-        lambda: _history_for_turn(conversation_id, {"role": "system", "content": trigger}),
-        trigger,
-        supervised=supervised,
-    )
+    with _starting(conversation_id):
+        if live_turns.current(conversation_id) is None:
+            # `system`, not `user`. This was recorded as a message from the person, and it is not one:
+            # nobody typed "One of your reminders just fired". Three things followed from that and all
+            # three were wrong. On reload the interface rendered a scheduler's prose as something you
+            # said, with an edit pencil offering to change it. Every later turn replayed it to the model
+            # as your words, so a harness instruction became a standing request from your person. And the
+            # conversation's message count grew by one for a turn nobody started.
+            #
+            # It is still a turn boundary — `full_messages` and `timeline` both treat `system` the way
+            # they treat `user` — which is the part the old shape was really buying.
+            conversations.record(AGENT_DB_PATH, conversation_id, "system", trigger)
+            return begin_turn(
+                conversation_id,
+                # An agent's own model, not the install's: a finished task of its own can wake it.
+                _config_for(conversation_id),
+                lambda: _history_for_turn(conversation_id, {"role": "system", "content": trigger}),
+                trigger,
+                supervised=supervised,
+            )
+    # Outside the lock: `post` may hand a turn to the dispatcher — see `_starting`.
+    agents.post(conversation_id, "", agents.NOTICE, trigger)
+    return None
 
 
 def _record_present(conversation_id: str, messages: list[dict]) -> None:
@@ -858,24 +950,34 @@ def _send_unread_steer(conversation_id: str, said: str, attached: list[dict] | N
     finishing turn's thread, and a background turn's slot with it, for the whole of the next turn.
     """
     try:
-        shown = _as_recorded(said, attached or [])
-        recorded, extra = agents.from_person(conversation_id, shown)
-        conversations.record(AGENT_DB_PATH, conversation_id, "user", recorded, extra=extra)
-        changes.publish("steer", conversation=conversation_id)
-        if extra is not None:
-            # Said to an agent its handler may have stopped meanwhile: this starts it again.
-            agents.reopen(conversation_id)
-            agents.person_said(conversation_id, shown)
-        # The attachments ride on the request's copy and are merged onto the recorded one, the
-        # path a typed message with a picture takes — see `_history_for_turn`.
-        latest = {"role": "user", "content": recorded, **({"attachments": attached} if attached else {})}
-        begin_turn(
-            conversation_id,
-            # An agent's own model, not the install's: the steer may have been said to an agent.
-            _config_for(conversation_id),
-            lambda: _history_for_turn(conversation_id, latest),
-            recorded,
-        )
+        with _starting(conversation_id):
+            if live_turns.current(conversation_id) is not None:
+                # A turn began here since the last one ended — an agent's report arrived in the
+                # gap. Not a second turn beside it: back on the list, and that turn reads it at
+                # its next step, which is still after the turn it was queued behind.
+                if steering.steer(conversation_id, said, attached) or steering.steer(
+                    conversation_id, said, attached, steering.AFTER
+                ):
+                    changes.publish("steer", conversation=conversation_id)
+                    return
+            shown = _as_recorded(said, attached or [])
+            recorded, extra = agents.from_person(conversation_id, shown)
+            conversations.record(AGENT_DB_PATH, conversation_id, "user", recorded, extra=extra)
+            changes.publish("steer", conversation=conversation_id)
+            if extra is not None:
+                # Said to an agent its handler may have stopped meanwhile: this starts it again.
+                agents.reopen(conversation_id)
+                agents.person_said(conversation_id, shown)
+            # The attachments ride on the request's copy and are merged onto the recorded one, the
+            # path a typed message with a picture takes — see `_history_for_turn`.
+            latest = {"role": "user", "content": recorded, **({"attachments": attached} if attached else {})}
+            begin_turn(
+                conversation_id,
+                # An agent's own model, not the install's: the steer may have been said to an agent.
+                _config_for(conversation_id),
+                lambda: _history_for_turn(conversation_id, latest),
+                recorded,
+            )
     except Exception:
         traceback.print_exc()
 
@@ -894,24 +996,25 @@ def start_from_mail(conversation_id: str, supervised: turns.Request | None = Non
     agent while it waited for a slot. Either way there is nothing to start, and the mail that is
     left waits for whatever reads it next.
     """
-    if live_turns.current(conversation_id) is not None:
-        return None
-    found = agents.row(conversation_id)
-    if found is None or (
-        found.get("parent_id") and found.get("agent_state") in (agents.STOPPED, agents.CLOSED)
-    ):
-        return None
-    mail = agents.take(conversation_id)
-    if not mail:
-        return None
-    latest = mail[-1]
-    return begin_turn(
-        conversation_id,
-        _config_for(conversation_id),
-        lambda: _history_for_turn(conversation_id, latest),
-        str(latest["content"]),
-        supervised=supervised,
-    )
+    with _starting(conversation_id):
+        if live_turns.current(conversation_id) is not None:
+            return None
+        found = agents.row(conversation_id)
+        if found is None or (
+            found.get("parent_id") and found.get("agent_state") in (agents.STOPPED, agents.CLOSED)
+        ):
+            return None
+        mail = agents.take(conversation_id)
+        if not mail:
+            return None
+        latest = mail[-1]
+        return begin_turn(
+            conversation_id,
+            _config_for(conversation_id),
+            lambda: _history_for_turn(conversation_id, latest),
+            str(latest["content"]),
+            supervised=supervised,
+        )
 
 
 def _config_for(conversation_id: str):
@@ -1372,64 +1475,69 @@ def chat(payload):
     #
     # The reply is the running turn's own stream, from its start, which is what a client that
     # thought nothing was running needs to be shown.
-    running = live_turns.current(conversation_id) if resumed else None
-    said = latest.strip() if isinstance(latest, str) else ""
-    attached = [a for a in (latest_message or {}).get("attachments") or [] if isinstance(a, dict)]
-    if (
-        running is not None
-        and (said or attached)
-        and _steer_or_answer(conversation_id, said, attached, agent)
-    ):
-        joined = live_turns.read(running)
+    # From "is one running?" to `begin_turn` in one step — see `_starting`. A new conversation has
+    # no id for anything else to start a turn in.
+    with _starting(conversation_id) if resumed else contextlib.nullcontext():
+        running = live_turns.current(conversation_id) if resumed else None
+        said = latest.strip() if isinstance(latest, str) else ""
+        attached = [a for a in (latest_message or {}).get("attachments") or [] if isinstance(a, dict)]
+        if (
+            running is not None
+            and (said or attached)
+            and _steer_or_answer(conversation_id, said, attached, agent)
+        ):
+            joined = live_turns.read(running)
 
-        def follow():
-            yield json.dumps({"type": "conversation", "id": conversation_id}) + "\n"
-            yield from live_turns.drain(running, joined)
+            def follow():
+                yield json.dumps({"type": "conversation", "id": conversation_id}) + "\n"
+                yield from live_turns.drain(running, joined)
 
-        return _ndjson(follow(), turn=running.id)
+            return _ndjson(follow(), turn=running.id)
 
-    if not conversation_id:
-        conversation_id = conversations.start(AGENT_DB_PATH, latest)["id"]
-    extra = None
-    if agent:
-        # Idle, finished or stopped: this starts it again, the way its handler's message would,
-        # and the handler is told what the person said. The agent reads it headed as theirs.
-        agents.reopen(conversation_id)
-        agents.person_said(conversation_id, said)
-        latest, extra = agents.from_person(conversation_id, said)
-        latest_message = {**(latest_message or {}), "role": "user", "content": latest}
-    else:
-        # An agent works where its handler put it; the project the window is showing is not its.
-        _bind_to_project(conversation_id, payload.get("projectId"))
-    conversations.record(AGENT_DB_PATH, conversation_id, "user", latest, extra=extra)
+        if not conversation_id:
+            conversation_id = conversations.start(AGENT_DB_PATH, latest)["id"]
+        extra = None
+        if agent:
+            # Idle, finished or stopped: this starts it again, the way its handler's message would,
+            # and the handler is told what the person said. The agent reads it headed as theirs.
+            agents.reopen(conversation_id)
+            agents.person_said(conversation_id, said)
+            latest, extra = agents.from_person(conversation_id, said)
+            latest_message = {**(latest_message or {}), "role": "user", "content": latest}
+        else:
+            # An agent works where its handler put it; the project the window is showing is not its.
+            _bind_to_project(conversation_id, payload.get("projectId"))
+        conversations.record(AGENT_DB_PATH, conversation_id, "user", latest, extra=extra)
 
-    # What this turn is being asked, resolved on the turn's own thread rather than here — see
-    # `begin_turn`. The branch is the request's business: only a chat has a client copy of the
-    # history to reconcile against the one on disk.
-    def gather():
-        # The client's own copy is prose-only by design (it strips tool calls before
-        # ever sending them), so on a resumed conversation everything in it but the
-        # message just typed is ignored and the transcript rebuilds the real thing,
-        # tool history included. What the typed message carries beyond its text — an
-        # attachment, a refused-diagram note — is merged back onto the transcript's copy of
-        # it rather than added beside it; see `_history_for_turn`.
-        if resumed:
-            return _history_for_turn(conversation_id, latest_message or {"role": "user", "content": latest})
-        return client_history
+        # What this turn is being asked, resolved on the turn's own thread rather than here — see
+        # `begin_turn`. The branch is the request's business: only a chat has a client copy of the
+        # history to reconcile against the one on disk.
+        def gather():
+            # The client's own copy is prose-only by design (it strips tool calls before
+            # ever sending them), so on a resumed conversation everything in it but the
+            # message just typed is ignored and the transcript rebuilds the real thing,
+            # tool history included. What the typed message carries beyond its text — an
+            # attachment, a refused-diagram note — is merged back onto the transcript's copy of
+            # it rather than added beside it; see `_history_for_turn`.
+            if resumed:
+                return _history_for_turn(
+                    conversation_id, latest_message or {"role": "user", "content": latest}
+                )
+            return client_history
 
-    # Where the message was typed, when a terminal typed it. Informational only — see
-    # `session_context.arriving_from`, which is deliberately not the variable that grants
-    # access to a folder. A client saying where it is must never widen what he may touch.
-    live = begin_turn(
-        conversation_id,
-        config,
-        gather,
-        latest,
-        sent_from=str(payload.get("cwd") or ""),
-        # Said by the client, because only the client knows. The window is a screen with a
-        # person in front of it; a CLI writing into a pipe is not. See `_watching`.
-        unattended=bool(payload.get("unattended")),
-    )
+        # Where the message was typed, when a terminal typed it. Informational only — see
+        # `session_context.arriving_from`, which is deliberately not the variable that grants
+        # access to a folder. A client saying where it is must never widen what he may touch.
+        live = begin_turn(
+            conversation_id,
+            config,
+            gather,
+            latest,
+            sent_from=str(payload.get("cwd") or ""),
+            # Said by the client, because only the client knows. The window is a screen with a
+            # person in front of it; a CLI writing into a pipe is not. See `_watching`.
+            unattended=bool(payload.get("unattended")),
+        )
     # Just the first reader, joined the same way and at the same moment `/attach` joins for one
     # arriving later — which is the point: there is no separate "resume" path to keep in step.
     # Outside `generate` because a generator does not run until something pulls on it, and the
@@ -1445,19 +1553,22 @@ def chat(payload):
     return _ndjson(generate(), turn=live.id)
 
 
-def _steer_or_answer(conversation_id: str, said: str, attached: list[dict], agent: bool) -> bool:
-    """Put a message for a running turn where it will be read. False if it could not be.
+def _steer_or_answer(
+    conversation_id: str, said: str, attached: list[dict], agent: bool, when: str = steering.NOW
+) -> str:
+    """Put a message for a running turn where it will be read. Its id, or "" if it could not be.
 
     An agent parked on a question to its handler reaches no round boundary until it is answered,
     so in an agent the person's words answer that question first. Otherwise they are a steer.
+    Something said for *after* the turn is never an answer: it was addressed to what comes next.
     """
-    if agent and said and agents.answer(conversation_id, said, by=agents.PERSON):
+    if when == steering.NOW and agent and said and agents.answer(conversation_id, said, by=agents.PERSON):
         agents.person_said(conversation_id, said, answered=True)
-        return True
-    if not steering.steer(conversation_id, said, attached):
-        return False
-    changes.publish("steer", conversation=conversation_id)
-    return True
+        return "answered"
+    id = steering.steer(conversation_id, said, attached, when)
+    if id:
+        changes.publish("steer", conversation=conversation_id)
+    return id
 
 
 def _bind_to_project(conversation_id: str, project_id: int | str | None) -> None:

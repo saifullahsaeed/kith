@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from kith.kernel import changes, session_context
+from kith.kernel import changes, session_context, stopping
 
 #: Most processes at once. Past a handful something has gone wrong — a loop starting servers,
 #: or work abandoned without stopping anything. Real machines have finite ports and memory.
@@ -272,9 +272,15 @@ class Processes:
         Reads nothing, so the output it prints meanwhile is all still there for the `check` that
         follows. Polled rather than `process.wait`, so the registry lock is never held while
         waiting and a `stop_process` from elsewhere is not queued behind it.
+
+        Also ends when the turn waiting is stopped. A stopped agent sat out the rest of a
+        240-second wait here, still showing as working after its handler said it had stopped it.
         """
+        chat = _current_conversation() if conversation_id is None else conversation_id
         deadline = time.monotonic() + max(0.0, seconds)
         while time.monotonic() < deadline:
+            if stopping.asked(chat):
+                return
             with self._lock:
                 self._reap()
                 found = self._find(name, conversation_id)
@@ -411,6 +417,27 @@ class Processes:
             "ranFor": _ago(found.started),
             **({"lastOutput": tail} if tail.strip() else {}),
         }
+
+    def stop_everything_of(self, conversation_id: str) -> list[str]:
+        """End every process one conversation started; the names that were still running.
+
+        For an agent being stopped or closed. Its turn ending did not end what it had started,
+        so "stopped" left a four-minute tuning run going in its folder (18 Dec 2026), and a
+        closed agent's dev server held its port for days.
+        """
+        if not conversation_id:
+            return []
+        with self._lock:
+            mine = [one for one in self._running.values() if one.conversation_id == conversation_id]
+            for one in mine:
+                self._running.pop(_key(one.conversation_id, one.name), None)
+        ended = [one.name for one in mine if one.running]
+        for one in mine:
+            with contextlib.suppress(Exception):
+                _terminate(one.process, one.pgid)
+        if mine:
+            _changed(conversation_id)
+        return ended
 
     def stop_all(self) -> None:
         """Used on shutdown. A dev server outliving the app that started it is a port nobody

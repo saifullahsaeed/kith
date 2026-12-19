@@ -152,3 +152,69 @@ describe("the window losing focus", () => {
     expect(talk.release).not.toHaveBeenCalled();
   });
 });
+
+describe("choosing the key", () => {
+  function wired(code: string) {
+    const talk = fakeTalk();
+    const keys = talkKeys(
+      () => talk as unknown as Talk,
+      () => null,
+      () => [talk] as unknown as Talk[],
+      () => code,
+    );
+    return { talk, keys };
+  }
+
+  it("the chosen key talks and right ⌥ no longer does", () => {
+    const { talk, keys } = wired("MetaRight");
+    keys.keydown(key("AltRight", { altKey: true } as Partial<KeyboardEvent>));
+    expect(talk.press).not.toHaveBeenCalled();
+    // ⌘ sets `metaKey` on its own keydown, which must not read as "part of a chord".
+    keys.keydown(key("MetaRight", { metaKey: true }));
+    expect(talk.press).toHaveBeenCalledWith("key");
+    keys.keyup(key("MetaRight"));
+    expect(talk.release).toHaveBeenCalledWith("key");
+  });
+
+  it("is still not a talk when another modifier is already down", () => {
+    const { talk, keys } = wired("ControlLeft");
+    keys.keydown(key("ControlLeft", { ctrlKey: true, shiftKey: true }));
+    keys.keydown(key("ControlLeft", { ctrlKey: true, altKey: true } as Partial<KeyboardEvent>));
+    expect(talk.press).not.toHaveBeenCalled();
+  });
+
+  it("switched off, no key talks", () => {
+    const { talk, keys } = wired("");
+    keys.keydown(key("AltRight"));
+    keys.keydown(key(""));
+    expect(talk.press).not.toHaveBeenCalled();
+  });
+
+  it("a hold ends on the key that began it, even if the setting changed meanwhile", () => {
+    let code = "AltRight";
+    const talk = fakeTalk();
+    const keys = talkKeys(
+      () => talk as unknown as Talk,
+      () => null,
+      () => [talk] as unknown as Talk[],
+      () => code,
+    );
+    keys.keydown(key("AltRight"));
+    code = "MetaRight";
+    keys.keyup(key("AltRight"));
+    expect(talk.release).toHaveBeenCalledOnce();
+  });
+
+  it("is remembered, and anything not on the list is the default", async () => {
+    const { setTalkKey, talkKey, talkKeyLabel } = await import("./keys");
+    setTalkKey("MetaRight");
+    expect(talkKey()).toBe("MetaRight");
+    expect(talkKeyLabel()).toBe("right ⌘");
+    expect(localStorage.getItem("kith.talk-key")).toBe("MetaRight");
+    setTalkKey("KeyA");
+    expect(talkKey()).toBe(TALK_KEY);
+    setTalkKey("");
+    expect(talkKeyLabel()).toBe("");
+    setTalkKey(TALK_KEY);
+  });
+});

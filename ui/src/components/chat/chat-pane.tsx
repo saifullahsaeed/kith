@@ -25,7 +25,6 @@ import { clearActiveComposer, setActiveComposer } from "@/lib/active-composer";
 import { alreadyGoing, draftFor, useDrafts } from "@/lib/drafts";
 import { forgetMissingPaths } from "@/lib/files";
 import { usePosted } from "@/lib/outbox";
-import { rescueHeld } from "@/lib/queued-send";
 import { useFocusedChat } from "@/lib/focused-chat";
 import { keys } from "@/lib/query-keys";
 import {
@@ -841,24 +840,6 @@ function KeepTheDraft({
     return () => {
       gone = true;
       stop();
-      /* A ⌘⏎ message still waiting on the turn belongs to this tab too.
-       *
-       * It is the one piece of unsent text this subscription never sees: ⌘⏎ empties the composer
-       * *before* handing the words to `holdUntilIdle`, so by the time they are waiting they are
-       * not in the box and not in the store. And what they are waiting on is a `deliver` closure
-       * over this composer's `send` — which stops working the moment this pane does. Left alone
-       * the poll ran its twenty minutes and then delivered into nothing: not sent, not shown, not
-       * held. Taken back here, it is simply a draft again, with the mark to say so. */
-      const waiting = uid ? rescueHeld(conversationId) : null;
-      if (uid && waiting && (waiting.text || waiting.files.length)) {
-        hold(uid, {
-          conversationId,
-          projectId,
-          text: waiting.text,
-          quote: undefined,
-          attachments: [...waiting.files],
-        });
-      }
     };
   }, [composer, uid, conversationId, projectId, hold, forget]);
   return null;

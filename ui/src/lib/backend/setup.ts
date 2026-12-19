@@ -36,15 +36,24 @@ export interface ModelOption {
   cacheWritePerMTok: number | null;
   context: number | null;
   supportsTools: boolean | null;
-  /** Artificial Analysis' agentic index: how well it sustains multi-step tool use.
-   *  The most relevant number here, since that is all Kith does. Null where the
-   *  provider publishes no measurement, which is most of any catalogue. */
-  agenticIndex: number | null;
-  /** How good it is at code, and at everything. Published beside the agentic index and
-   *  ordered differently from it — the model at the top of one is regularly third on
-   *  the other, which is the whole reason the picker lets you choose the axis. */
-  codingIndex: number | null;
+  /** Artificial Analysis' general intelligence index — the widest-measured score, and
+   *  what "most capable" means on this page. Null where nobody measured the model, which
+   *  is most of any catalogue. */
   intelligenceIndex: number | null;
+  /** How well it sees a coding job through with tools. Measured for far fewer models,
+   *  and ordered differently: the best at one is regularly third at the other. */
+  codingIndex: number | null;
+  /** Every index the provider publishes, by name — the two above and whatever else
+   *  there is this month (engineering, legal, finance…). A map on purpose: the names
+   *  have changed under this page before, and a field per name is how it went blank. */
+  scores: Record<string, number>;
+  /** Dollars per million tokens of *work*: cached input and output blended 1:4, which
+   *  is how a turn actually bills. Worked out by the server so the recommendations and
+   *  this list cannot disagree about it. Null when unpriced, or free. */
+  turnCost: number | null;
+  /** The model this is only another name for (`~vendor/x-latest`), whose scores it
+   *  wears. Empty for a real model. */
+  aliasOf: string;
   /** Its best placing in Design Arena — head-to-head battles judged by people rather
    *  than an index — and what it was best at. Null for most of the catalogue. */
   arena: { rank: number; category: string; elo: number | null; winRate: number | null } | null;
@@ -71,8 +80,8 @@ export interface ModelOption {
   supportsReasoning: boolean;
 }
 
-/** Why a model is being recommended. Three kinds of good, not one axis. */
-export type Tier = "frontier" | "value" | "open";
+/** Why a model is being recommended. Different kinds of good, not one axis. */
+export type Tier = "frontier" | "value" | "budget" | "open";
 
 /** A recommendation and its evidence. The reason is load-bearing: it lets someone
  *  check the suggestion instead of trusting it. */

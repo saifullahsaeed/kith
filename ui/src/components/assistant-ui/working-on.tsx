@@ -139,7 +139,10 @@ export function TaskList({ conversationId }: { conversationId: string }) {
 
   const done = tasks.filter((task) => task.status === "done").length;
   const rows = tasks.reduce((n, task) => n + 1 + (task.status === "done" ? 0 : task.steps.length), 0);
-  const open = asked ?? rows <= INLINE_ROWS;
+  /* A finished list folds to its one line. Open, it was three struck-through rows holding a
+   * fifth of the window over the reply they produced — a record nobody is reading, in the place
+   * the answer should be. "3 of 3 done" says the same thing, and one click opens it. */
+  const open = asked ?? (done < tasks.length && rows <= INLINE_ROWS);
 
   /* What he is on: the first step in progress, else the first task in progress, else the first
    * thing not done. One line, and the only line that answers the glance. */

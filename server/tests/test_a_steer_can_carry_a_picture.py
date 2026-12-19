@@ -179,7 +179,8 @@ class TestTheRoute:
 
         assert answer.get_json()["steering"] is True
         assert steering.attached("c-9") == [["shot.png"]]
-        assert client.get("/api/chat/c-9/steer").get_json() == {"pending": [""], "attached": [["shot.png"]]}
+        waiting = client.get("/api/chat/c-9/steer").get_json()
+        assert (waiting["pending"], waiting["attached"]) == ([""], [["shot.png"]])
 
     def test_nothing_at_all_is_still_refused(self, client):
         assert client.post("/api/chat/c-9/steer", json={"message": " "}).status_code == 400

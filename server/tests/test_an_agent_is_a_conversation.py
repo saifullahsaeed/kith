@@ -30,7 +30,7 @@ from kith.infra import confinement, permissions
 from kith.infra.db import repositories as repo
 from kith.infra.workspace import paths, worktrees
 from kith.kernel import live_turns, session_context, turns
-from kith.services import agents, conversations
+from kith.services import agents, conversations, steering
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -318,7 +318,7 @@ class TestWhereTheWorkIs:
         monkeypatch.setattr(agents, "base_dir", lambda: repo_dir)
         seen = {}
         monkeypatch.setattr(
-            agents, "wait_for", lambda here, minutes=20: seen.setdefault("waited", here) and {"ok": True}
+            agents, "wait_for", lambda here, say="": seen.setdefault("waited", here) and {"ok": True}
         )
         chat = _chat(db)
         with session_context.working_in(chat):
@@ -327,6 +327,24 @@ class TestWhereTheWorkIs:
             seen.clear()
             tool.start_agents(Path("x"), {"agents": [{"name": "b", "task": "t"}], "wait": False})
             assert "waited" not in seen
+
+    def test_starting_agents_hands_over_and_ends_the_turn(self, db, repo_dir, no_turns, monkeypatch):
+        """The key the loop ends a turn on is at the top of the answer, with what to tell the person."""
+        from kith.tools import agents as tool
+
+        monkeypatch.setattr(agents, "base_dir", lambda: repo_dir)
+        chat = _chat(db)
+        with session_context.working_in(chat):
+            answer = tool.agents_tool(
+                Path("x"),
+                {"action": "start", "new": [{"name": "a", "task": "t"}], "say": "a is on it."},
+            )
+            assert answer["ends_turn"] is True and answer["say"] == "a is on it."
+            assert answer["working"] == "a"
+            kept = tool.agents_tool(
+                Path("x"), {"action": "start", "new": [{"name": "b", "task": "t"}], "wait": False}
+            )
+            assert "ends_turn" not in kept
 
 
 class TestAnAgentStartedToRead:
@@ -465,6 +483,35 @@ class TestTheReport:
         assert repo.conversations.get(db, agent["id"])["agent_state"] == agents.WORKING
         assert no_turns[-1] == agent["id"]
 
+    def test_stopping_it_ends_what_it_left_running(self, db, started, no_turns, monkeypatch):
+        """18 Dec 2026: "Stopped", and its four-minute tuning run went on in its folder."""
+        chat, agent = started
+        ended: list[str] = []
+        monkeypatch.setattr(
+            agents.process_service.processes, "stop_everything_of", lambda c: ended.append(c) or []
+        )
+        agents.stop(chat, ["api"])
+        assert ended == [agent["id"]]
+
+    def test_closing_a_finished_one_ends_its_dev_server(self, db, started, no_turns, monkeypatch):
+        chat, agent = started
+        repo.conversations.set_agent(db, agent["id"], agent_state=agents.DONE)
+        ended: list[str] = []
+        monkeypatch.setattr(
+            agents.process_service.processes, "stop_everything_of", lambda c: ended.append(c) or []
+        )
+        agents.close(chat, ["api"], force=True)
+        assert agent["id"] in ended
+
+    def test_the_persons_own_chat_keeps_its_runs_through_stop(self, db, started, monkeypatch):
+        chat, _ = started
+        ended: list[str] = []
+        monkeypatch.setattr(
+            agents.process_service.processes, "stop_everything_of", lambda c: ended.append(c) or []
+        )
+        assert agents.end_what_it_runs(chat) == []
+        assert ended == []
+
 
 class TestAsking:
     def test_the_question_goes_up_and_the_answer_comes_down(self, started, no_turns):
@@ -500,45 +547,60 @@ class TestAsking:
 
 
 class TestWaiting:
-    """`wait_for_agents`: a handler's way to do nothing while its agents work — measured as the
-    missing piece on the first real run, where handlers read instead."""
+    """`agents` wait: a handler's way to do nothing while its agents work — measured as the
+    missing piece on the first real run, where handlers read instead. It ends the turn rather
+    than holding it open: the next report starts the next one."""
 
-    def test_it_returns_when_an_agent_reports(self, started, no_turns, monkeypatch):
+    def test_it_ends_the_turn_while_an_agent_is_working(self, started):
+        chat, _ = started
+        answer = agents.wait_for(chat, "api is building the endpoint; I'll merge when it reports.")
+        assert answer["ends_turn"] is True
+        assert answer["say"] == "api is building the endpoint; I'll merge when it reports."
+        assert answer["working"] == "api"
+
+    def test_mail_already_here_is_acted_on_instead(self, started, monkeypatch):
         chat, agent = started
-        # The handler's turn is running — it is the turn calling `wait_for_agents` — so the report
+        # The handler's turn is running — it is the turn calling `agents` wait — so the report
         # waits for its next step instead of starting a turn of its own.
         real = live_turns.current
         monkeypatch.setattr(live_turns, "current", lambda one: object() if one == chat else real(one))
-        later = threading.Timer(0.3, lambda: agents.post(chat, agent["id"], "report", "done"))
-        later.start()
-        began = time.monotonic()
-        answer = agents.wait_for(chat, minutes=1)
-        # The wait ends when the mail is posted, before the timer's `post` has finished
-        # delivering it; left running, that ran on into the next test's database.
-        later.join(timeout=5)
-        assert answer == {"ok": True, "arrived": "report from api — it is below."}
-        assert time.monotonic() - began < 5
+        agents.post(chat, agent["id"], "report", "done")
+        assert agents.wait_for(chat, "waiting") == {"ok": True, "arrived": "report from api — it is below."}
 
-    def test_it_returns_when_nothing_is_working_any_more(self, db, started, no_turns):
+    def test_something_the_person_said_is_acted_on_instead(self, started):
+        chat, _ = started
+        steering.steer(chat, "also do the docs")
+        try:
+            answer = agents.wait_for(chat, "waiting")
+        finally:
+            steering.forget(chat)
+        assert "ends_turn" not in answer and "Your person said something" in answer["note"]
+
+    def test_something_queued_for_afterwards_is_what_ending_the_turn_is_for(self, started):
+        """The person's ⌘⏎ goes when the turn ends. Parked, the turn never ended, so it never went."""
+        chat, _ = started
+        steering.steer(chat, "then the docs", when=steering.AFTER)
+        try:
+            assert agents.wait_for(chat, "waiting")["ends_turn"] is True
+        finally:
+            steering.forget(chat)
+
+    def test_it_does_not_end_the_turn_when_nobody_is_working(self, db, started):
+        """Nothing would start the next turn, so ending this one is a session asleep for good."""
         chat, agent = started
         repo.conversations.set_agent(db, agent["id"], agent_state=agents.DONE)
-        assert "None of your agents is working" in agents.wait_for(chat, minutes=1)["note"]
-
-    def test_stopping_the_turn_ends_the_wait(self, started, no_turns, monkeypatch):
-        chat, _ = started
-        switch = threading.Event()
-        monkeypatch.setattr(agents.stopping, "current", lambda conversation_id: switch)
-        answer: dict = {}
-        waiting = threading.Thread(target=lambda: answer.update(agents.wait_for(chat, minutes=1)))
-        waiting.start()
-        time.sleep(0.2)
-        switch.set()
-        agents.release(chat)
-        waiting.join(timeout=5)
-        assert answer == {"ok": True, "note": "Stopped."}
+        answer = agents.wait_for(chat, "waiting")
+        assert "ends_turn" not in answer and "None of your agents is working" in answer["note"]
 
     def test_there_is_nothing_to_wait_for_without_agents(self, db):
-        assert agents.wait_for(_chat(db), minutes=1)["ok"] is False
+        assert agents.wait_for(_chat(db), "waiting")["ok"] is False
+
+    def test_the_report_then_starts_the_next_turn(self, started, no_turns):
+        """Nothing is woken: with no turn running, mail opens one — the door agents always had."""
+        chat, agent = started
+        assert agents.wait_for(chat, "waiting")["ends_turn"] is True
+        assert agents.post(chat, agent["id"], "report", "done") == "started"
+        assert chat in no_turns
 
 
 class TestTheDefaultStrategy:
@@ -706,6 +768,19 @@ class TestWhatItIsTold:
         chat, _ = started
         block = agents.agents_block(chat)
         assert "[Your agents" in block and "- api: working" in block
+
+    def test_and_what_each_one_is_on(self, started):
+        """A name says who; only the task says whether something new already belongs to it."""
+        chat, _ = started
+        assert "- api: working — on: build the api" in agents.agents_block(chat)
+
+    def test_a_long_task_is_shown_by_its_opening(self, db, repo_dir, no_turns, monkeypatch):
+        monkeypatch.setattr(paths, "base_dir", lambda: repo_dir)
+        monkeypatch.setattr(agents, "base_dir", lambda: repo_dir)
+        chat = _chat(db)
+        agents.start(chat, [{"name": "long", "task": "Rebuild the importer. " + "detail " * 200}])
+        line = agents.agents_block(chat).splitlines()[1]
+        assert "on: Rebuild the importer." in line and line.count("detail") < 40 and "…" in line
 
     def test_the_strategy_rides_whole_in_the_cached_head(self, monkeypatch):
         from kith.config import default_config

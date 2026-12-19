@@ -385,6 +385,18 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
     }
     case "add_deliverable":
       return s(r.kind);
+    case "show": {
+      const pictures = Array.isArray(r.in_chat) ? r.in_chat.length : 0;
+      const beside = Array.isArray(r.beside_chat) ? r.beside_chat.length : 0;
+      const missed = Array.isArray(r.not_opened) ? r.not_opened.length : 0;
+      return [
+        pictures ? plural(pictures, "picture") : "",
+        beside ? `${plural(beside, "file")} beside the chat` : "",
+        missed ? `${plural(missed, "file")} not opened` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }
     case "show_canvas":
     case "show_board":
       return r.shown ? plural(Array.isArray(r.designs) ? r.designs.length : 0, "design") : "nothing to show";
@@ -458,7 +470,8 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
         .join(" · ");
     }
     case "wait_for_agents": {
-      // What ended the wait: what arrived, or why it stopped waiting.
+      // Handed over: who is still working. Otherwise what was already there to act on instead.
+      if (r.ends_turn === true) return typeof r.working === "string" ? short(`${r.working} working`) : "";
       if (typeof r.arrived === "string") return short(r.arrived.replace(/ — it is below\.$/, ""));
       return typeof r.note === "string" ? short(r.note) : "";
     }

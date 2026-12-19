@@ -179,3 +179,27 @@ describe("the Files tab", () => {
     ]);
   });
 });
+
+describe("the Canvas tab", () => {
+  /* It opened the board over the whole window, hiding the chat it was about. It is a panel in the
+     column now, like Files, and the expand button is the whole tab. */
+  it("is a panel in the column, not a cover over the window", () => {
+    render(
+      withCompanions(
+        { surface: "chat" },
+        <p>chat</p>,
+        [{ key: "canvas@c1", title: "Canvas", icon: FileText, body: <p>the designs</p> }],
+        () => {},
+      ),
+    );
+    expect(screen.getByRole("tab", { name: "Canvas" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("the designs")).toBeInTheDocument();
+    expect(screen.getByText("chat")).toBeInTheDocument();
+    expect(screen.getAllByRole("tab").map((one) => one.textContent)).toEqual([
+      "Activity",
+      "Browser",
+      "Canvas",
+      "Files",
+    ]);
+  });
+});

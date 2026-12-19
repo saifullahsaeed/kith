@@ -264,7 +264,7 @@ describe("a merged tool's call reads as its old twin", () => {
     expect(describeCall("process", { action: "check", name: "dev" })).toMatchObject({ verb: "checked on", subject: "dev", doing: "checking on" });
     expect(describeCall("process", { action: "start", name: "dev", command: "npm run dev" })).toMatchObject({ verb: "started", subject: "dev" });
     expect(digestOf("process", { action: "check" }, TWINS["process check"]!.result)).toBe("running · 59s · nothing new");
-    expect(describeCall("agents", { action: "wait", minutes: 10 })).toMatchObject({ verb: "waited for his agents", group: "agents" });
+    expect(describeCall("agents", { action: "wait", minutes: 10 })).toMatchObject({ verb: "left it to his agents", group: "agents" });
     expect(digestOf("agents", { action: "wait" }, TWINS["agents wait"]!.result)).toBe("api finished");
     expect(describeCall("agents", { action: "message", messages: [{ agent: "api", text: "go" }] })).toMatchObject({ verb: "messaged", subject: "api" });
     expect(describeCall("agents", { action: "stop", agents: ["all"] }).subject).toBe("every agent");

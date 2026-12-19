@@ -138,6 +138,12 @@ export function installWebViewChannel(): void {
           return await cookies.grant(String((raw as { source?: unknown }).source ?? ""), getMainWindow());
         case "status":
           return views.status(at) ?? { error: "not open" };
+        // The whole browser's sound — every conversation's tabs, not this one's. A person's
+        // switch, like the cookie import: there is no act of the `browser` tool for it.
+        case "sound":
+          return { muted: views.isBrowserMuted() };
+        case "mute":
+          return { muted: views.setBrowserMuted((raw as { muted?: unknown }).muted === true) };
         default:
           return { error: `no such verb ${verb}` };
       }

@@ -21,7 +21,7 @@ import remarkGfm from "remark-gfm";
 import { ArrowUpRight, Clock, FileCode2, GitBranch, Globe, Repeat } from "lucide-react";
 
 import { CodeBlock } from "@/components/files";
-import { useMedia } from "@/components/files/media";
+import { FilePicture } from "@/components/assistant-ui/inline-picture";
 import { useOpenFile } from "@/lib/file-panel";
 import { useOpenConversation } from "@/lib/open-conversation";
 import { useProjectRoot } from "@/lib/project-root";
@@ -380,26 +380,10 @@ export const RefusalCard: FC<{ value: Obj }> = ({ value }) => {
 
 /* ── the Browser plugin ─────────────────────────────────────────────────── */
 
-const Screenshot: FC<{ path: string; width?: unknown; height?: unknown }> = ({ path, width, height }) => {
-  const open = useOpenFile();
-  const { url, error, loading } = useMedia(path);
-  return (
-    <button
-      type="button"
-      onClick={() => void open(path)}
-      title="Open the screenshot"
-      className="border-border/60 bg-muted/20 hover:border-kith/40 max-w-full self-start overflow-hidden rounded-lg border p-1 transition-colors"
-    >
-      {loading ? (
-        <span className="block px-3 py-6 text-ui-xs text-muted-foreground/60">loading…</span>
-      ) : error || !url ? (
-        <span className="block px-3 py-6 text-ui-xs text-muted-foreground/60">can't preview it here</span>
-      ) : (
-        <img src={url} alt={`Screenshot, ${s(width)}×${s(height)}`} className="max-h-64 max-w-full rounded object-contain" />
-      )}
-    </button>
-  );
-};
+const Screenshot: FC<{ path: string; width?: unknown; height?: unknown }> = ({ path, width, height }) => (
+  // A click shows it full screen, over a live page too; the viewer offers the Files column.
+  <FilePicture path={path} name={`Screenshot, ${s(width)}×${s(height)}`} className="self-start" imgClassName="max-h-64" />
+);
 
 export const BrowserCard: FC<{ command: string; args: Args; value: Obj }> = ({ command, args, value }) => {
   const url = s(value.url);

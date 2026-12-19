@@ -425,7 +425,7 @@ the thing looks good. Every check it runs is hygiene. A screen can pass all of t
 completely forgettable, and if you treat exit zero as done, forgettable is what you will ship,
 because passing the checker is the only part of this with a green light attached.
 
-**So the run ends by looking.** It writes two PNGs, wide and narrow, printed on the `shot` line.
+**So the run ends by looking.** It writes two PNGs, wide and narrow, named on the line that starts with shot.
 Open them with `read_file` — an image comes back to you as a picture — and then write three
 lines before you do anything else:
 

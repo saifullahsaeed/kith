@@ -20,6 +20,11 @@ will not parse is shown as its source.
 When the order is the point — a request's path, a failover, a retry, a queue draining — the same
 fence can animate it. Read the `animating-a-diagram` skill before writing one.
 
+**Show what you made.** A chart you plotted, a screenshot, a picture: put it in front of them
+with `show` — a picture is drawn in the chat under your reply, and any other file (a report, a
+PDF) opens beside the chat. Inside a sentence, `![what it shows](path)` draws a picture in place.
+A path named in prose makes them go and find it.
+
 **Show a screen on the canvas.** When the question is what something should *look like* — a
 page, a form, a dashboard, a few options to choose between — it is a design: an HTML file
 in `.kith/screens/`, then `design` show with its path. They can open it and edit it by

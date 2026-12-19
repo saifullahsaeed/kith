@@ -68,6 +68,17 @@ def current(conversation_id: str) -> threading.Event | None:
         return _RUNNING.get(conversation_id)
 
 
+def asked(conversation_id: str) -> bool:
+    """Whether the turn running in this conversation has been told to stop.
+
+    For a wait nothing can wake: a shell command, a `shell` wait on a background process. Those
+    poll anyway, so they read this between slices. Without it Stop said "stopped" while an
+    agent sat out the rest of a four-minute wait and its command ran on (18 Dec 2026).
+    """
+    event = current(conversation_id) if conversation_id else None
+    return event is not None and event.is_set()
+
+
 def stop(conversation_id: str) -> bool:
     """Set the switch. False if no turn was running.
 

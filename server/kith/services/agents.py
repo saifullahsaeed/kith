@@ -20,9 +20,9 @@ Mail is persisted, so a report in flight when the process dies is delivered when
 
 A turn opened by mail is a background turn: it is submitted to `kernel/turns`, and runs when a
 slot is free. The turn machinery itself is the chat route's, which `kernel/turns` is handed at boot;
-nothing here reaches up to it. A turn waiting on its agents or its handler gives its slot back while
-it waits (`turns.parked`), or a full house of waiting handlers would hold every slot their agents
-need.
+nothing here reaches up to it. A session whose agents are working does not hold a turn open for
+them: it ends its turn (:func:`wait_for`) and the next report or question opens the next one. A
+turn parked on a question to its handler gives its slot back while it waits (`turns.parked`).
 """
 
 from __future__ import annotations
@@ -30,16 +30,16 @@ from __future__ import annotations
 import contextlib
 import re
 import threading
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from kith.engine.run import processes as process_service
 from kith.infra.db import repositories as repo
 from kith.infra.workspace import worktrees
 from kith.infra.workspace.base import WorkspaceError
 from kith.infra.workspace.paths import base_dir, root
-from kith.kernel import changes, live_turns, session_context, stopping, turns
+from kith.kernel import changes, live_turns, session_context, turns
 from kith.services import conversations, steering, touched, tuning
 from kith.services.turn import stop as turn_stop
 from kith.settings import AGENT_DB_PATH
@@ -470,7 +470,6 @@ def post(to_id: str, from_id: str, kind: str, body: str) -> str:
     """Leave mail for a session and hand it over if it can be. Returns what delivery did."""
     repo.agent_mail.post(AGENT_DB_PATH, to_id, from_id, kind, body)
     changes.publish("agents", to_id)
-    _wake(to_id)
     return deliver(to_id)
 
 
@@ -557,69 +556,53 @@ def _render(conversation_id: str, mail: dict) -> tuple[str, str, dict | None]:
 # Waiting for agents
 # --------------------------------------------------------------------------- #
 
-#: Set when mail arrives for a conversation, so a handler parked in `wait_for` wakes at once.
-_arrived: dict[str, threading.Event] = {}
-_arrived_lock = threading.Lock()
 
-#: The longest one `wait_for_agents` call holds a turn. Long enough that a handler is not
-#: woken to do nothing; short enough that a forgotten tree does not hold a thread for a day.
-WAIT_MINUTES_MAX = 60
+def wait_for(conversation_id: str, say: str = "") -> dict:
+    """`agents` wait: hand over to the agents and end this turn; their mail starts the next one.
 
-#: How often a wait looks again without being woken: an agent stopped or closed by someone else
-#: sends no mail, and the wait should notice that its agents are no longer busy.
-_RECHECK_SECONDS = 5.0
-
-
-def _event(conversation_id: str) -> threading.Event:
-    with _arrived_lock:
-        return _arrived.setdefault(conversation_id, threading.Event())
-
-
-def _wake(conversation_id: str) -> None:
-    _event(conversation_id).set()
-
-
-def wait_for(conversation_id: str, minutes: float = 20) -> dict:
-    """`wait_for_agents`: hold this turn until one of its agents reports or asks something.
-
-    Why it exists, measured on the first real run (2026-10-20): handlers told to end their turn
-    while their agents worked did not — ending a turn reads to a model as giving up — and with
+    It used to hold the turn open — parked in this call for up to an hour, woken by the first
+    report. That was built on a measurement (2026-10-20): handlers *told* to end their turn while
+    their agents worked did not, because ending a turn reads to a model as giving up, and with
     nothing else to do they read the code they had just handed out, 63 to 211 calls each. A wait
-    is something to do. It returns as soon as there is mail (which the turn then takes at its next
-    step, in the usual way), when the person says something, when none of its agents is busy any
-    more, when the turn is stopped, or after `minutes`.
+    is something to do, and that part was right.
+
+    Holding the turn was the cost. For as long as an agent worked the conversation read as
+    "working" with nothing happening in it, and — the part that hurt — nothing the person queued
+    for *after* the turn could go, because the turn never ended: a research tree held one open
+    for most of an hour on 2026-12-18.
+
+    So waiting is still a call he makes, and what the call does is end the turn. `say` is what he
+    leaves his person — who is on what — and the loop closes the turn on it, or on what he wrote
+    beside the call (see `agent_loop.ENDS_TURN`). Nothing has to be woken: a report or a question is mail, and mail for
+    a session with no turn running opens one (:func:`deliver`), which is how an agent has always
+    been resumed. The next turn opens with that mail and the `[Your agents]` block.
+
+    It only ends the turn when something is certain to start the next: an agent below is busy and
+    nothing has arrived. Mail already waiting, something the person said, or nobody left working
+    is an answer to act on now — returning those and ending anyway is a session asleep with work
+    on its desk.
     """
     if not children(conversation_id):
         return {"ok": False, "error": "You have no open agents to wait for."}
-    limit = max(0.1, min(float(minutes or 20), WAIT_MINUTES_MAX)) * 60
-    deadline = time.monotonic() + limit
-    switch = stopping.current(conversation_id)
-    arrived = _event(conversation_id)
-    # Its slot is free while it waits: the agents it is waiting for may be the ones queued for it.
-    with turns.parked():
-        while True:
-            arrived.clear()
-            mail = repo.agent_mail.waiting(AGENT_DB_PATH, conversation_id)
-            if mail:
-                return {"ok": True, "arrived": _summary(mail)}
-            if steering.waiting(conversation_id):
-                return {"ok": True, "note": "Your person said something — it is next."}
-            if switch is not None and switch.is_set():
-                return {"ok": True, "note": "Stopped."}
-            if not _busy_below(conversation_id):
-                return {
-                    "ok": True,
-                    "note": "None of your agents is working any more, and nothing new has arrived.",
-                }
-            left = deadline - time.monotonic()
-            if left <= 0:
-                still = [label(one) for one in children(conversation_id) if busy(one)]
-                return {
-                    "ok": True,
-                    "note": f"Nothing yet after {round(limit / 60)} min. Still working: {', '.join(still)}. "
-                    "Wait again, or message one if it has been quiet too long.",
-                }
-            arrived.wait(timeout=min(_RECHECK_SECONDS, left))
+    mail = repo.agent_mail.waiting(AGENT_DB_PATH, conversation_id)
+    if mail:
+        return {"ok": True, "arrived": _summary(mail)}
+    if steering.waiting(conversation_id):
+        return {"ok": True, "note": "Your person said something — it is next."}
+    if not _busy_below(conversation_id):
+        return {
+            "ok": True,
+            "note": "None of your agents is working any more, and nothing new has arrived.",
+        }
+    working = ", ".join(label(one) for one in children(conversation_id) if busy(one))
+    return {
+        "ok": True,
+        "ends_turn": True,
+        "say": str(say or "").strip(),
+        "working": working,
+        "note": f"Handed over. Still working: {working}. Your turn ended here; the next thing "
+        "below is what they sent, or what your person said.",
+    }
 
 
 def _summary(mail: list[dict]) -> str:
@@ -803,17 +786,15 @@ def _questions_text(questions: list) -> str:
 
 
 def release(conversation_id: str) -> None:
-    """Let go of a turn parked on its handler — an open question, or a wait for its agents.
+    """Let go of a turn parked on its handler — an open question.
 
-    Called when the turn is stopped: the question is let go unanswered, and the wait wakes to find
-    its stop switch set.
+    Called when the turn is stopped: the question is let go unanswered.
     """
     with _asking_lock:
         asked = _asking.get(conversation_id)
     if asked is not None:
         asked.answer = None
         asked.event.set()
-    _wake(conversation_id)
 
 
 def answer(conversation_id: str, text: str, *, by: str = "") -> bool:
@@ -890,9 +871,9 @@ def person_said(conversation_id: str, text: str, *, answered: bool = False) -> N
 
     Without it the handler's picture of its own agent goes stale: it would go on steering work the
     person has just redirected. Left as a note from the agent and **not delivered** — an idle
-    handler is not started just to read it. A handler that is running takes it at its next step (a
-    wait for its agents wakes for it); one that is idle reads it with whatever starts it next,
-    which is usually this agent's report.
+    handler is not started just to read it. A handler that is running takes it at its next step;
+    one that is idle — which is how it waits for its agents — reads it with whatever starts it
+    next, which is usually this agent's report.
     """
     found = row(conversation_id) or {}
     handler_id = str(found.get("parent_id") or "")
@@ -902,7 +883,6 @@ def person_said(conversation_id: str, text: str, *, answered: bool = False) -> N
     how = "answered my question directly" if answered else "wrote to me directly"
     repo.agent_mail.post(AGENT_DB_PATH, handler_id, conversation_id, "note", f"Your person {how}:\n\n{said}")
     changes.publish("agents", handler_id)
-    _wake(handler_id)
 
 
 def note_up(conversation_id: str, text: str) -> dict:
@@ -983,6 +963,20 @@ def _halt(conversation_id: str) -> None:
     # mailbox, held while the agent is stopped.
     turn_stop.stop(conversation_id)
     release(conversation_id)
+    end_what_it_runs(conversation_id)
+
+
+def end_what_it_runs(conversation_id: str) -> list[str]:
+    """End the commands an agent left running; the names that were still going. Nothing for a
+    conversation that is not an agent: the person's own chat keeps its dev servers through Stop.
+
+    An agent's turn stopping is not its work stopping. It had a four-minute tuning run going in
+    the background when its handler stopped it, and that ran on after "Stopped" (18 Dec 2026).
+    """
+    found = row(conversation_id)
+    if not found or not found.get("parent_id"):
+        return []
+    return process_service.processes.stop_everything_of(conversation_id)
 
 
 def close(handler_id: str, names: list[str], *, force: bool = False) -> dict:
@@ -1041,6 +1035,9 @@ def _merged_home(found: dict) -> bool:
 def _close_one(found: dict) -> None:
     conversation_id = str(found["id"])
     _halt(conversation_id)
+    # `_halt` leaves a finished agent alone, but closing is for good: a done agent's dev server
+    # outlived it by days, holding its port.
+    end_what_it_runs(conversation_id)
     repo.conversations.set_agent(AGENT_DB_PATH, conversation_id, agent_state=CLOSED)
     branch = str(found.get("agent_branch") or "")
     worktree = str(found.get("agent_worktree") or "")
@@ -1154,6 +1151,10 @@ _SAID = {
 }
 
 
+#: How much of an agent's task its handler is shown each turn: enough to say what it owns.
+_TASK_SHOWN = 180
+
+
 def agents_block(conversation_id: str) -> str:
     """The `[Your agents]` block of the present state, or "" for a session with none open."""
     if not conversation_id:
@@ -1161,11 +1162,21 @@ def agents_block(conversation_id: str) -> str:
     kids = children(conversation_id)
     if not kids:
         return ""
-    lines = ["[Your agents — `agents` message to talk to them; their reports arrive on their own]"]
+    lines = [
+        "[Your agents — what each is on. Something new that belongs to one of them goes to it with "
+        "`agents` message; start another only for work none of them has. Their reports arrive on "
+        "their own]"
+    ]
     for child in kids:
         child_id = str(child["id"])
         state = _SAID.get(state_of(child), state_of(child))
         line = f"- {child.get('agent_name')}: {state}"
+        # What it was asked to do. The name and its last words were all he had, and neither says
+        # what an agent *owns* — so a new request could not be matched to the one already on it,
+        # and after a fold the task he wrote was no longer in his own context either.
+        task = " ".join(_task_of(child_id).split())
+        if task:
+            line += f" — on: {task[:_TASK_SHOWN]}{'…' if len(task) > _TASK_SHOWN else ''}"
         if child.get("agent_branch"):
             line += f", branch `{child['agent_branch']}`"
         under = len(subtree(child_id))

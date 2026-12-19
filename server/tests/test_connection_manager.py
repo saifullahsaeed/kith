@@ -82,9 +82,10 @@ def model(
     price: float | None = 1.0,
     ctx: int = 200_000,
     tools: bool | None = True,
-    agentic: float | None = None,
+    score: float | None = None,
     open_weights: bool = False,
     retires_on: str | None = None,
+    alias_of: str = "",
 ):
     return ModelInfo(
         id=mid,
@@ -92,9 +93,10 @@ def model(
         completion_per_mtok=price,
         context=ctx,
         supports_tools=tools,
-        agentic_index=agentic,
+        scores={} if score is None else {"intelligence": score},
         open_weights=open_weights,
         retires_on=retires_on,
+        alias_of=alias_of,
     )
 
 
@@ -192,15 +194,17 @@ class TestProbe:
 
 
 class TestSuggest:
-    """Three reasons to pick a model, each with the number behind it."""
+    """A few reasons to pick a model, each with the number behind it."""
 
+    # `price` is both sides, so it is also what a turn costs — value is score / price.
     CATALOGUE: ClassVar = [
-        model("frontier/best", price=5.0, agentic=55.3),
-        model("mid/solid", price=0.50, agentic=45.0),
-        model("cheap/capable", price=0.14, agentic=31.1),
-        model("cheap/incapable", price=0.01, agentic=4.0),
-        model("open/strong", price=3.0, agentic=50.1, open_weights=True),
-        model("open/cheap", price=0.30, agentic=35.4, open_weights=True),
+        model("frontier/best", price=30.0, score=65),  #     2.2 points per dollar
+        model("near/frontier", price=8.0, score=57),  #      7.1
+        model("near/bargain", price=4.0, score=51),  #      12.8 — within a quarter of 65
+        model("mid/cheap", price=0.20, score=40),  #       200   — half the top score, not near it
+        model("cheap/weak", price=0.01, score=12),  #     1200   — the ratio's winner, and no bargain
+        model("open/strong", price=6.0, score=47, open_weights=True),
+        model("open/cheap", price=0.30, score=30, open_weights=True),
     ]
 
     def picks(self, config_db, catalogue=None):
@@ -208,16 +212,17 @@ class TestSuggest:
             ProviderKind.OPENROUTER, catalogue if catalogue is not None else self.CATALOGUE
         )
 
-    def test_three_tiers_for_three_different_reasons(self, config_db):
+    def test_each_tier_is_a_different_reason(self, config_db):
         chosen = tiers(self.picks(config_db))
-        assert chosen["frontier"] == "frontier/best"  # highest agentic score
-        assert chosen["value"] == "cheap/capable"  # cheapest clearing the floor
+        assert chosen["frontier"] == "frontier/best"  # highest score
+        assert chosen["value"] == "near/bargain"  # most per dollar near the top
+        assert chosen["budget"] == "mid/cheap"  # most per dollar at half the top score or better
         assert chosen["open"] == "open/strong"  # best with published weights
 
-    def test_the_value_pick_ignores_cheaper_but_incapable_models(self, config_db):
-        # The whole point of the floor: $0.01 with an agentic score of 4 is not a
-        # bargain, it's work you get handed back.
-        assert tiers(self.picks(config_db))["value"] != "cheap/incapable"
+    def test_value_is_not_won_by_whatever_is_nearly_free(self, config_db):
+        # The whole point of the bar: a score of 12 for a cent is the best ratio in the
+        # catalogue and it is not a bargain, it's work you get handed back.
+        assert "cheap/weak" not in ids(self.picks(config_db))
 
     def test_every_pick_carries_its_evidence(self, config_db):
         for pick in self.picks(config_db):
@@ -228,9 +233,9 @@ class TestSuggest:
     def test_one_model_is_never_recommended_twice(self, config_db):
         # A catalogue where the strongest model also has published weights.
         catalogue = [
-            model("open/best", price=5.0, agentic=55.0, open_weights=True),
-            model("open/second", price=1.0, agentic=40.0, open_weights=True),
-            model("cheap/ok", price=0.10, agentic=31.0),
+            model("open/best", price=5.0, score=55.0, open_weights=True),
+            model("open/second", price=1.0, score=40.0, open_weights=True),
+            model("cheap/ok", price=0.10, score=31.0),
         ]
         picks = self.picks(config_db, catalogue)
         assert len(ids(picks)) == len(set(ids(picks)))
@@ -240,15 +245,42 @@ class TestSuggest:
 
     def test_unrecommendable_variants_are_never_picked(self, config_db):
         catalogue = [
-            model("some/model:free", price=0.0, agentic=50.0),
-            model("some/model:batch", price=0.1, agentic=50.0),
-            model("some/model-preview", price=0.1, agentic=50.0),
-            model("going/away", price=0.1, agentic=50.0, retires_on="2026-09-01"),
-            model("no/tools", price=0.1, agentic=50.0, tools=False),
-            model("tiny/context", price=0.1, agentic=50.0, ctx=8_000),
-            model("good/model", price=0.2, agentic=33.0),
+            model("some/model:free", price=0.0, score=50.0),
+            model("some/model:batch", price=0.1, score=50.0),
+            model("some/model-preview", price=0.1, score=50.0),
+            model("going/away", price=0.1, score=50.0, retires_on="2026-09-01"),
+            model("no/tools", price=0.1, score=50.0, tools=False),
+            model("tiny/context", price=0.1, score=50.0, ctx=8_000),
+            # An alias wears its target's score; the target is what gets recommended.
+            model("~good/latest", price=0.2, score=33.0, alias_of="good/model"),
+            model("good/model", price=0.2, score=33.0),
         ]
         assert ids(self.picks(config_db, catalogue)) == ["good/model"]
+
+    def test_a_score_nobody_reads_does_not_count_as_measured(self, config_db):
+        # The regression this was rewritten for: the provider kept publishing scores
+        # under names the picker did not read, and the page fell back to price.
+        catalogue = [
+            ModelInfo(
+                id="a/one",
+                prompt_per_mtok=1.0,
+                completion_per_mtok=1.0,
+                context=200_000,
+                supports_tools=True,
+                scores={"intelligence": 50.0, "legal": 40.0},
+            ),
+            ModelInfo(
+                id="a/two",
+                prompt_per_mtok=9.0,
+                completion_per_mtok=9.0,
+                context=200_000,
+                supports_tools=True,
+                scores={"legal": 60.0},
+            ),
+        ]
+        picks = self.picks(config_db, catalogue)
+        assert tiers(picks)["frontier"] == "a/one"
+        assert all("no benchmark" not in pick.reason for pick in picks)
 
     def test_without_published_scores_it_says_so_instead_of_guessing(self, config_db):
         # A generic OpenAI-compatible endpoint reports ids and prices, nothing else.

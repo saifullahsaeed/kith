@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { DesignView } from "@/components/design/design-view";
 import { fetchWorkspaceFile } from "@/lib/backend/brain";
-import { useBoardOverlay } from "@/lib/design/board-overlay";
+import { useShowCanvas } from "@/components/design/canvas-panel";
 import { taskBoard } from "@/lib/design/board";
 import { useConversationProject } from "@/components/design/designs-in-turn";
 import { looksLikeADesign } from "@/lib/design/detect";
@@ -42,7 +42,7 @@ import { legacyCall } from "@/lib/tool-legacy";
 import { useProjectRoot } from "@/lib/project-root";
 import { Button } from "@/components/ui/button";
 import { CodeBlock } from "@/components/files";
-import { useMedia } from "@/components/files/media";
+import { FilePicture } from "@/components/assistant-ui/inline-picture";
 import { copyText } from "@/lib/files";
 import { useOpenFile } from "@/lib/file-panel";
 import { cn } from "@/lib/utils";
@@ -270,14 +270,14 @@ function looksLikeDesign(value: Record<string, unknown>): boolean {
  * chat showed a paragraph about four filenames; the work and the place to look at the work were
  * in different rooms.
  *
- * So the result renders the screen itself, small and live, and the board opens over the pane from
- * here. Live rather than a screenshot for the same reason the board's frames are: it is the thing
+ * So the result renders the screen itself, small and live, and the board opens beside the chat
+ * from here. Live rather than a screenshot for the same reason the board's frames are: it is the thing
  * that will be built, it follows the theme, and it costs one more render of markup that is
  * already parsed.
  */
 function Design({ value }: { value: Record<string, unknown> }) {
   const path = String(value.content);
-  const show = useBoardOverlay((state) => state.show);
+  const show = useShowCanvas();
   // The deliverable's own project when it carried one, else the conversation's — a board needs an
   // anchor before it writes its arrangement, or the file lands at the workspace root.
   const fallback = useConversationProject();
@@ -762,39 +762,14 @@ function looksLikePicture(value: Record<string, unknown>): boolean {
 
 const Picture: FC<{ value: Record<string, unknown>; compact?: boolean }> = ({ value, compact }) => {
   const path = String(value.path);
-  const open = useOpenFile();
-  const { url, error, loading } = useMedia(path);
   const name = path.split("/").pop() || path;
   const size = typeof value.bytes === "number" ? formatBytes(value.bytes) : "";
 
   return (
     <div className="flex flex-col gap-1.5">
-      <button
-        type="button"
-        onClick={() => open(path)}
-        title={`Open ${name}`}
-        className="border-border/60 bg-muted/20 hover:border-kith/40 max-w-full self-start overflow-hidden rounded-lg border p-1 transition-colors"
-      >
-        {loading ? (
-          <span className="text-muted-foreground/60 block px-3 py-6 text-ui-xs">loading…</span>
-        ) : error || !url ? (
-          // The read succeeded — he saw it — so this is about *our* second fetch, not about
-          // the tool. Saying "failed" would blame the wrong thing.
-          <span className="text-muted-foreground/60 block px-3 py-6 text-ui-xs">
-            can't preview it here
-          </span>
-        ) : (
-          <img
-            src={url}
-            alt={name}
-            className={cn(
-              "max-w-full rounded object-contain",
-              // Smaller in a set, because the point of a set is seeing them together.
-              compact ? "max-h-40" : "max-h-64",
-            )}
-          />
-        )}
-      </button>
+      {/* A click shows it full screen; the viewer offers the Files column from there. Smaller in a
+          set, because the point of a set is seeing them together. */}
+      <FilePicture path={path} name={name} className="self-start" imgClassName={compact ? "max-h-40" : "max-h-64"} />
       <span className="text-muted-foreground/70 font-mono text-ui-xs">
         {name}
         {size ? ` · ${size}` : ""}

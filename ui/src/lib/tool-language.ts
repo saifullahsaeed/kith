@@ -123,6 +123,8 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   check_item: { verb: "ticked off a step", group: "tasks" },
   add_deliverable: { verb: "handed over", of: "title", group: "tasks" },
   show_canvas: { verb: "opened the canvas", group: "tasks" },
+  // Put files in front of you: pictures in the chat, anything else in the Files panel.
+  show: { verb: "showed you", of: "files", group: "files" },
   // The name `show_canvas` replaced, kept so older transcripts still render.
   show_board: { verb: "opened the canvas", group: "tasks" },
   create_project: { verb: "started the project", of: "name", group: "projects" },
@@ -207,7 +209,7 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   message_agents: { verb: "messaged", group: "agents" },
   stop_agents: { verb: "stopped", of: "agents", group: "agents" },
   close_agents: { verb: "closed", of: "agents", group: "agents" },
-  wait_for_agents: { verb: "waited for his agents", group: "agents" },
+  wait_for_agents: { verb: "left it to his agents", group: "agents" },
   agents: { verb: "worked with his agents", group: "agents" },
 };
 
@@ -314,7 +316,7 @@ const PRESENT: Record<string, string> = {
   typed: "typing", pressed: "pressing", scrolled: "scrolling", resized: "resizing",
   "re-read": "re-reading", "re-shelved": "re-shelving", went: "going", reloaded: "reloading",
   switched: "switching", closed: "closing", waited: "waiting", is: "", "set up": "setting up",
-  messaged: "messaging",
+  messaged: "messaging", left: "leaving",
 };
 
 function presentOf(verb: string): string {
@@ -325,7 +327,7 @@ function presentOf(verb: string): string {
 }
 
 /** The arguments that are paths, whose values read better relative to the project. */
-const PATH_ARGS = new Set(["path", "paths", "folder", "directory"]);
+const PATH_ARGS = new Set(["path", "paths", "files", "folder", "directory"]);
 
 /** A path as a person reads it: relative inside the project, `~` for home. */
 export function shortPath(path: string, root?: string | null): string {

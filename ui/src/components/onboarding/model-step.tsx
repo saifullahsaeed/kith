@@ -1,15 +1,19 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
-  Gauge,
   PackageOpen,
+  Scale,
   Search,
   Sparkles,
   Trophy,
   Wallet,
+  X,
 } from "lucide-react";
 
+import { Dropdown } from "@/components/ui/dropdown";
 import {
   formatContext,
   formatPrice,
@@ -18,62 +22,134 @@ import {
   type Tier,
 } from "@/lib/backend";
 import {
-  applyFilters,
+  AGE_STEPS,
+  AS_LISTED,
   capabilitiesOf,
-  FILTERS,
-  RANKINGS,
+  CONTEXT_STEPS,
+  isNew,
+  narrow,
+  narrowedBy,
+  NO_NARROWING,
+  ORDERS,
+  otherNamesIn,
+  PRICE_STEPS,
   rank,
+  REQUIREMENTS,
+  SCORE_STEPS,
+  scoresOf,
   turnCost,
   value,
+  vendorsIn,
+  type Narrowing,
+  type Order,
+  type Vendor,
 } from "@/lib/models";
 import { cn } from "@/lib/utils";
 
-/** A catalogue can run to hundreds of entries. Rendering them all costs a visible
- *  frame drop on the first keystroke, and nobody scrolls past forty. */
-const MAX_ROWS = 40;
+/** A catalogue can run to hundreds of entries. Rendering them all costs a visible frame
+ *  drop on the first keystroke — so a page at a time, and a button for the next one,
+ *  rather than a wall that says "narrow the search" to someone who came to browse. */
+const PAGE = 40;
 
 const TIER_ICONS: Record<Tier, typeof Sparkles> = {
-  frontier: Gauge,
-  value: Wallet,
+  frontier: Sparkles,
+  value: Scale,
+  budget: Wallet,
   open: PackageOpen,
+};
+
+/** Column widths, shared by the heading and every row so the two cannot drift apart.
+ *  Narrower containers drop the columns that matter least first — the onboarding card is
+ *  a third the width of the settings page and shows the same table. */
+const COLUMNS: Record<string, string> = {
+  intelligence: "w-10",
+  coding: "hidden w-10 @2xl:block",
+  value: "hidden w-12 @3xl:block",
+  context: "hidden w-14 @xl:block",
+  price: "w-32",
+  released: "hidden w-16 @3xl:block",
 };
 
 /**
  * Choosing a model out of a list that might be three long or four hundred.
  *
- * The three cards on top are not a price ladder, which is what they used to be. They
- * are three different reasons to pick a model — the strongest, the best per dollar,
- * and the strongest with published weights — and each carries the number it was chosen
- * on, so the recommendation can be checked rather than taken on faith.
+ * Three layers, each answering a different question, in the order someone asks them.
  *
- * Underneath is a leaderboard, and it exists because the list underneath the cards was
- * a flat catalogue with one number on it. Everything needed to answer "what should I try
- * today" is already in OpenRouter's catalogue and most of it was being thrown away on
- * arrival: a coding index and a general intelligence index beside the agentic one, Design
- * Arena's head-to-head ranks, release dates, knowledge cutoffs, max output, cache and
- * search pricing, and the provider's own description. So it is all kept now (see
- * `providers/openrouter.py`), the axis is a control rather than a decision made for you
- * (`lib/models.ts`), and the row opens to the rest — which is the part that means nobody
- * has to go and read a model page somewhere else to decide.
+ * **The cards** answer "just tell me". They are not a price ladder: each is a different
+ * reason to pick a model — the most capable, the best per dollar near the top, the best
+ * per dollar when the bill matters more, the strongest with published weights — and each
+ * carries the numbers it was chosen on, so the recommendation can be checked rather than
+ * taken on faith.
+ *
+ * **The bar** answers "show me the ones like this": words, who made it, how much it
+ * holds, what it costs, how new it is, how well it scored, and what it must be able to
+ * do. They all combine.
+ *
+ * **The table** answers "which of those is best", by whichever column you click, and each
+ * row opens to everything else the provider says about the model — which is the part
+ * that means nobody has to go and read a model page somewhere else to decide.
+ *
+ * Where a provider publishes no scores at all the score columns and the score filter are
+ * simply absent; price, context and age still sort and filter, because those it does say.
  */
 export function ModelStep({
   models,
   suggested,
   selected,
+  current = "",
+  flow = false,
   onSelect,
 }: {
   models: ModelOption[];
   suggested: ModelPick[];
   selected: string;
+  /** The model in use right now, where there is one — marked in the list so "what am I
+   *  on" does not have to be remembered while reading four hundred rows. */
+  current?: string;
+  /** Let the list run down the page instead of scrolling inside a box of its own. Right
+   *  where the page is the scroller, as in Settings — a scrolling list inside a scrolling
+   *  page is two wheels fighting over one finger. The wizard keeps the box: its buttons
+   *  live under the list and must stay reachable. */
+  flow?: boolean;
   onSelect: (id: string) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [ranking, setRanking] = useState(RANKINGS[0]);
-  /* Requirements, not an axis — see `FILTERS`. Held as a set because they AND together: each one
-   * you add is another thing the model must do, which is the whole reason they are worth having
-   * beside a ranking rather than folded into it. */
-  const [required, setRequired] = useState<Set<string>>(() => new Set());
+  // Only where the provider publishes measurements. On a plain OpenAI-compatible
+  // endpoint there is nothing to rank by, and columns of dashes are worse than none.
+  const measured = useMemo(() => models.some((one) => one.intelligenceIndex !== null), [models]);
+  const others = useMemo(() => otherNamesIn(models), [models]);
+  const vendors = useMemo(() => vendorsIn(models), [models]);
+
+  /* Other names start hidden: on a ranked list an alias and its `:tee` twin sit beside the
+   * original on every score, so the top ten is four models shown two or three times. One
+   * click brings them back, and a search that finds only hidden ones says so. */
+  const [by, setBy] = useState<Narrowing>(() => ({ ...NO_NARROWING, baseOnly: true }));
+  const [orderKey, setOrderKey] = useState("");
+  const [turned, setTurned] = useState(false);
   const [opened, setOpened] = useState("");
+  const [shown, setShown] = useState(PAGE);
+
+  const columns = useMemo(() => ORDERS.filter((one) => measured || !one.measured), [measured]);
+  const order: Order =
+    columns.find((one) => one.key === orderKey) ?? (measured ? columns[0] : AS_LISTED);
+
+  /** Any change to what is listed goes back to the first page of it. */
+  const change = (next: Partial<Narrowing>) => {
+    setBy((was) => ({ ...was, ...next }));
+    setShown(PAGE);
+  };
+  const sortBy = (key: string) => {
+    if (key === order.key) setTurned((was) => !was);
+    else {
+      setOrderKey(key);
+      setTurned(false);
+    }
+    setShown(PAGE);
+  };
+  const toggleMust = (key: string) => {
+    const next = new Set(by.must);
+    if (!next.delete(key)) next.add(key);
+    change({ must: next });
+  };
 
   const picks = useMemo(
     () =>
@@ -83,37 +159,23 @@ export function ModelStep({
     [suggested, models],
   );
 
-  const filtered = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    // Requirements first, then the words, then the order. Filtering before searching means the
-    // "N more" count below is a count of things you could actually use.
-    const capable = applyFilters(models, required);
-    const pool = needle
-      ? capable.filter(
-          (entry) =>
-            entry.id.toLowerCase().includes(needle) || entry.name.toLowerCase().includes(needle),
-        )
-      : capable;
-    const ordered = rank(pool, ranking);
-    return { rows: ordered.slice(0, MAX_ROWS), total: ordered.length, capable: capable.length };
-  }, [query, models, ranking, required]);
+  const listed = useMemo(() => {
+    const kept = narrow(models, by);
+    // What the same words and conditions would find among the hidden names — so an empty
+    // list can say "three under another name" instead of "nothing".
+    const hidden = by.baseOnly ? narrow(models, { ...by, baseOnly: false }).length - kept.length : 0;
+    return { rows: rank(kept, order, turned), hidden };
+  }, [models, by, order, turned]);
 
-  const toggle = (key: string) =>
-    setRequired((was) => {
-      const next = new Set(was);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
-
-  // Only where the provider publishes measurements. On a plain OpenAI-compatible
-  // endpoint there is nothing to rank by, and a leaderboard of dashes is worse than the
-  // list it replaced.
-  const measured = useMemo(() => models.some((one) => one.codingIndex !== null), [models]);
+  const active = narrowedBy(by);
+  const rows = listed.rows.slice(0, shown);
+  const left = listed.rows.length - rows.length;
+  const highFirst = (order.first === "high") !== turned;
 
   return (
-    <div className="space-y-4">
-      {picks.length > 0 && !query ? (
-        <div className="grid gap-2 sm:grid-cols-3">
+    <div className="@container space-y-4">
+      {picks.length > 0 ? (
+        <div className="grid grid-cols-1 gap-2 @lg:grid-cols-2 @5xl:grid-cols-4">
           {picks.map(({ pick, model }) => (
             <PickCard
               key={pick.modelId}
@@ -127,139 +189,428 @@ export function ModelStep({
       ) : null}
 
       <div>
-        <div className="relative">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-          <input
-            className="focus-visible:border-ring focus-visible:ring-ring/40 w-full rounded-md border bg-transparent py-2 pr-3 pl-9 text-sm shadow-xs outline-none transition-colors focus-visible:ring-2"
-            placeholder={`Search all ${models.length} models…`}
-            value={query}
-            spellCheck={false}
-            onChange={(event) => setQuery(event.target.value)}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-52 flex-1">
+            <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+            <input
+              className="focus-visible:border-ring focus-visible:ring-ring/40 w-full rounded-md border bg-transparent py-1.5 pr-8 pl-9 text-sm shadow-xs outline-none transition-colors focus-visible:ring-2"
+              placeholder={`Search all ${models.length} models…`}
+              value={by.query}
+              spellCheck={false}
+              onChange={(event) => change({ query: event.target.value })}
+            />
+            {by.query ? (
+              <button
+                type="button"
+                aria-label="Clear the search"
+                onClick={() => change({ query: "" })}
+                className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2 -translate-y-1/2 p-1"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+
+          {vendors.length > 1 ? (
+            <VendorMenu
+              vendors={vendors}
+              chosen={by.vendors}
+              onChange={(next) => change({ vendors: next })}
+            />
+          ) : null}
+          <Ladder
+            label="Context window"
+            steps={CONTEXT_STEPS}
+            value={by.context}
+            onChange={(context) => change({ context })}
           />
+          <Ladder
+            label="Price"
+            steps={PRICE_STEPS}
+            value={by.price}
+            onChange={(price) => change({ price })}
+          />
+          <Ladder
+            label="Released"
+            steps={AGE_STEPS}
+            value={by.age}
+            onChange={(age) => change({ age })}
+          />
+          {measured ? (
+            <Ladder
+              label="Intelligence score"
+              steps={SCORE_STEPS}
+              value={by.score}
+              onChange={(score) => change({ score })}
+            />
+          ) : null}
         </div>
 
-        {measured ? (
-          <>
-            {/* The axis, as a control. Which of these you want is the actual question —
-                "best" means a different model depending on the answer, and picking one
-                on your behalf is what made this a list rather than a leaderboard. */}
-            <div className="mt-2.5 flex flex-wrap items-center gap-1">
-              <span className="text-muted-foreground/60 me-1 text-ui-xs">Rank by</span>
-              {RANKINGS.map((option) => (
-                <button
-                  key={option.key}
-                  type="button"
-                  onClick={() => setRanking(option)}
-                  className={cn(
-                    "rounded-md px-2 py-1 text-ui-xs transition-colors",
-                    option.key === ranking.key
-                      ? "bg-kith-soft text-kith font-medium"
-                      : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
-                  )}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <p className="text-muted-foreground/70 mt-1.5 text-ui-xs leading-relaxed">
-              {ranking.hint}
-            </p>
-          </>
-        ) : null}
-
-        {/* Requirements, which chain. Separate row and separate shape from Rank by on purpose:
-            one of those is a choice between axes and only one can be true, these are conditions
-            and any number can. Making them look alike is how a person learns the wrong thing
-            about which are exclusive. */}
+        {/* Requirements, which chain. A separate row and a separate shape from the column
+            headings on purpose: one of those is a choice between axes and only one can be
+            true, these are conditions and any number can. */}
         <div className="mt-2.5 flex flex-wrap items-center gap-1">
-          <span className="text-muted-foreground/60 me-1 text-ui-xs">Must</span>
-          {FILTERS.map((one) => {
-            const on = required.has(one.key);
-            return (
-              <button
-                key={one.key}
-                type="button"
-                title={one.hint}
-                aria-pressed={on}
-                onClick={() => toggle(one.key)}
-                className={cn(
-                  "rounded-md border px-2 py-1 text-ui-xs transition-colors",
-                  on
-                    ? "border-kith/40 bg-kith-soft text-kith font-medium"
-                    : "text-muted-foreground hover:text-foreground hover:bg-accent/60 border-transparent",
-                )}
+          <span className="text-muted-foreground/60 me-1 text-ui-xs">Must have</span>
+          {REQUIREMENTS.map((one) => (
+            <Chip
+              key={one.key}
+              on={by.must.has(one.key)}
+              title={one.hint}
+              onClick={() => toggleMust(one.key)}
+            >
+              {one.label}
+            </Chip>
+          ))}
+          {others.size > 0 ? (
+            // One unit, so a narrow row wraps the rule with its chip, not away from it.
+            <span className="flex items-center">
+              <span className="bg-border mx-1.5 h-3.5 w-px" />
+              <Chip
+                on={!by.baseOnly}
+                title="Also list other names for a model already here: the “-latest” aliases, and the :free and :tee twins. They score the same as the original, so they are left out of a ranking unless you ask."
+                onClick={() => change({ baseOnly: !by.baseOnly })}
               >
-                {one.label}
-              </button>
-            );
-          })}
-          {required.size > 0 ? (
+                Aliases and twins
+              </Chip>
+            </span>
+          ) : null}
+        </div>
+
+        <div className="text-muted-foreground mt-3 flex items-baseline gap-2 text-ui-xs">
+          <span>
+            <span className="text-foreground font-medium tabular-nums">{listed.rows.length}</span>
+            {listed.rows.length === models.length ? " models" : ` of ${models.length} models`}
+            {order.key !== AS_LISTED.key ? (
+              <span className="text-muted-foreground/70">
+                {" · "}
+                {orderWords(order, highFirst)}
+              </span>
+            ) : null}
+            {/* Said every time, not only when the list comes up empty: "Free" with the
+                twins hidden leaves out most of what is free, and a count that quietly
+                falls short of the total with nothing to clear reads as a bug. */}
+            {listed.hidden > 0 ? (
+              <>
+                <span className="text-muted-foreground/70"> · </span>
+                <button
+                  type="button"
+                  onClick={() => change({ baseOnly: false })}
+                  title="The “-latest” aliases and the :free and :tee twins of a model already listed. They score the same as the original, so a ranking leaves them out unless you ask."
+                  className="hover:text-foreground underline decoration-dotted underline-offset-2"
+                >
+                  {listed.hidden} more under another name
+                </button>
+              </>
+            ) : null}
+          </span>
+          <span className="flex-1" />
+          {active > 0 || by.query ? (
             <button
               type="button"
-              onClick={() => setRequired(new Set())}
-              className="text-muted-foreground/60 hover:text-foreground ms-1 text-ui-xs underline underline-offset-2"
+              onClick={() => change({ ...NO_NARROWING, baseOnly: by.baseOnly })}
+              className="hover:text-foreground underline underline-offset-2"
             >
-              clear
+              {active > 0 ? `Clear ${active === 1 ? "the filter" : `${active} filters`}` : "Clear"}
             </button>
           ) : null}
         </div>
-        {required.size > 0 ? (
-          <p className="text-muted-foreground/70 mt-1.5 text-ui-xs">
-            {filtered.capable} of {models.length} models do all of that.
-          </p>
-        ) : null}
 
-        <div className="mt-2 overflow-hidden rounded-md border">
-          {measured ? (
-            <div className="text-muted-foreground/50 bg-muted/40 flex items-center gap-3 border-b px-3 py-1.5 text-ui-2xs font-medium tracking-wide uppercase">
+        {/* `clip`, not `hidden`: both round the corners, but `hidden` makes this box a
+            scroll container, and then the heading sticks to it instead of to the page. */}
+        <div className="mt-1.5 overflow-clip rounded-md border">
+          <div className={flow ? undefined : "max-h-[32rem] overflow-y-auto"}>
+            {/* Stuck to the top of whatever is scrolling: forty rows down, which column is
+                which is exactly the thing you have forgotten. */}
+            <div className="text-muted-foreground/60 bg-muted sticky top-0 z-10 flex items-center gap-3 border-b px-3 py-1.5 text-ui-2xs font-medium tracking-wide uppercase">
               <span className="w-6 shrink-0" />
               <span className="min-w-0 flex-1">Model</span>
-              <span className="w-10 shrink-0 text-right">code</span>
-              <span className="w-10 shrink-0 text-right">agent</span>
-              <span className="hidden w-14 shrink-0 text-right sm:inline">
-                {ranking.column.label}
-              </span>
-              <span className="w-32 shrink-0 text-right">in / out</span>
+              {columns.map((column) => (
+                <button
+                  key={column.key}
+                  type="button"
+                  title={column.hint}
+                  aria-sort={
+                    column.key !== order.key ? "none" : highFirst ? "descending" : "ascending"
+                  }
+                  onClick={() => sortBy(column.key)}
+                  className={cn(
+                    "hover:text-foreground shrink-0 tracking-wide uppercase transition-colors",
+                    COLUMNS[column.key],
+                    column.key === order.key && "text-kith",
+                  )}
+                >
+                  <span className="flex items-center justify-end gap-0.5">
+                    {column.label}
+                    {column.key !== order.key ? null : highFirst ? (
+                      <ArrowDown className="size-3 shrink-0" />
+                    ) : (
+                      <ArrowUp className="size-3 shrink-0" />
+                    )}
+                  </span>
+                </button>
+              ))}
               <span className="w-4 shrink-0" />
             </div>
-          ) : null}
 
-          <div className="max-h-[32rem] overflow-y-auto">
-            {filtered.rows.length === 0 ? (
-              <p className="text-muted-foreground p-4 text-center text-sm">
-                {required.size > 0 && query
-                  ? `Nothing matching “${query}” does all of that.`
-                  : required.size > 0
-                    ? "No model does all of that."
-                    : `Nothing matches “${query}”.`}
-              </p>
+            {rows.length === 0 ? (
+              <div className="text-muted-foreground space-y-1 p-6 text-center text-sm">
+                <p>
+                  {by.query && active > 0
+                    ? `Nothing matching “${by.query}” fits those filters.`
+                    : by.query
+                      ? `Nothing matches “${by.query}”.`
+                      : "No model fits all of that."}
+                </p>
+                {listed.hidden > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => change({ baseOnly: false })}
+                    className="text-kith text-ui-xs underline underline-offset-2"
+                  >
+                    {listed.hidden === 1
+                      ? "One does under another name — show it"
+                      : `${listed.hidden} do under another name — show them`}
+                  </button>
+                ) : null}
+              </div>
             ) : (
-              filtered.rows.map((option, index) => (
+              rows.map((option, index) => (
                 <Row
                   key={option.id}
                   option={option}
-                  place={query ? null : index + 1}
-                  column={ranking.column}
-                  measured={measured}
+                  place={index + 1}
+                  columns={columns}
                   active={option.id === selected}
+                  current={option.id === current}
                   open={opened === option.id}
                   onToggle={() => setOpened((was) => (was === option.id ? "" : option.id))}
                   onSelect={() => onSelect(option.id)}
                 />
               ))
             )}
-            {filtered.total > filtered.rows.length ? (
-              <p className="text-muted-foreground/70 border-t px-3 py-2 text-center text-xs">
-                {filtered.total - filtered.rows.length} more — narrow the search to see them
-              </p>
+            {left > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShown((was) => was + PAGE)}
+                className="text-muted-foreground hover:text-foreground hover:bg-accent/60 w-full border-t px-3 py-2 text-center text-xs transition-colors"
+              >
+                Show {Math.min(PAGE, left)} more
+                <span className="text-muted-foreground/60"> · {left} left</span>
+              </button>
             ) : null}
           </div>
         </div>
-        <p className="text-muted-foreground/70 mt-2 text-ui-xs">
-          Scores are Artificial Analysis and Design Arena, carried in OpenRouter's catalogue. Prices
-          are per million tokens, from the provider.
+        <p className="text-muted-foreground/70 mt-2 text-ui-xs leading-relaxed">
+          {order.hint ? `${order.hint} ` : ""}
+          {measured
+            ? "Scores are Artificial Analysis and Design Arena, carried in OpenRouter's catalogue. "
+            : ""}
+          Prices are per million tokens, from the provider.
         </p>
       </div>
+    </div>
+  );
+}
+
+/** "by intelligence, highest first" — the order in words, beside the count. */
+function orderWords(order: Order, highFirst: boolean): string {
+  const names: Record<string, [string, string, string]> = {
+    intelligence: ["by intelligence", "highest first", "lowest first"],
+    coding: ["by coding score", "highest first", "lowest first"],
+    value: ["by intelligence per dollar", "best first", "worst first"],
+    context: ["by context window", "largest first", "smallest first"],
+    price: ["by cost of a turn", "dearest first", "cheapest first"],
+    released: ["by release date", "newest first", "oldest first"],
+  };
+  const [what, high, low] = names[order.key] ?? [order.label, "", ""];
+  return `${what}, ${highFirst ? high : low}`;
+}
+
+function Chip({
+  on,
+  title,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  title: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-pressed={on}
+      onClick={onClick}
+      className={cn(
+        "rounded-md border px-2 py-1 text-ui-xs transition-colors",
+        on
+          ? "border-kith/40 bg-kith-soft text-kith font-medium"
+          : "text-muted-foreground hover:text-foreground hover:bg-accent/60 border-transparent",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** One of the pick-one filters. The first step is always "any", and anything else lights
+ *  the control up — four dropdowns in a row otherwise give no sign of which are doing
+ *  something. */
+function Ladder({
+  label,
+  steps,
+  value: chosen,
+  onChange,
+}: {
+  label: string;
+  steps: { key: string; label: string }[];
+  value: string;
+  onChange: (key: string) => void;
+}) {
+  return (
+    <Dropdown
+      ariaLabel={label}
+      value={chosen}
+      options={steps.map((step) => ({ value: step.key, label: step.label }))}
+      onChange={onChange}
+      align="end"
+      className={cn(
+        "w-[9.25rem] shrink-0 [&>button]:py-1.5",
+        chosen !== steps[0].key &&
+          "[&>button]:border-kith/50 [&>button]:bg-kith-soft [&>button]:text-kith [&>button]:font-medium",
+      )}
+    />
+  );
+}
+
+/**
+ * Who made it — tick as many as you like.
+ *
+ * Its own menu rather than the shared dropdown because that one picks a single thing and
+ * closes, and "Anthropic or Google" is the commonest question asked of this filter. Forty
+ * makers is also past what a menu can be scanned for, so it searches.
+ */
+function VendorMenu({
+  vendors,
+  chosen,
+  onChange,
+}: {
+  vendors: Vendor[];
+  chosen: ReadonlySet<string>;
+  onChange: (next: Set<string>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [find, setFind] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const needle = find.trim().toLowerCase();
+  const offered = needle
+    ? vendors.filter((one) => one.label.toLowerCase().includes(needle))
+    : vendors;
+  const label =
+    chosen.size === 0
+      ? "All labs"
+      : chosen.size === 1
+        ? (vendors.find((one) => chosen.has(one.key))?.label ?? "1 lab")
+        : `${chosen.size} labs`;
+
+  const toggle = (key: string) => {
+    const next = new Set(chosen);
+    if (!next.delete(key)) next.add(key);
+    onChange(next);
+  };
+
+  return (
+    <div ref={ref} className="relative w-[9.25rem] shrink-0">
+      <button
+        type="button"
+        aria-label="Who made it"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+        className={cn(
+          "hover:border-ring focus-visible:border-ring flex w-full items-center justify-between gap-1 rounded-md border bg-transparent px-2 py-1.5 text-sm outline-none transition-colors",
+          chosen.size > 0 && "border-kith/50 bg-kith-soft text-kith font-medium",
+        )}
+      >
+        <span className="truncate">{label}</span>
+        <ChevronDown
+          className={cn("size-3 shrink-0 opacity-60 transition-transform", open && "rotate-180")}
+        />
+      </button>
+      {open ? (
+        <div className="bg-popover absolute right-0 z-50 mt-1 w-64 rounded-lg border p-1 shadow-xl">
+          {vendors.length > 8 ? (
+            <input
+              autoFocus
+              value={find}
+              spellCheck={false}
+              placeholder="Find a lab…"
+              onChange={(event) => setFind(event.target.value)}
+              className="placeholder:text-muted-foreground/60 mb-1 w-full border-b bg-transparent px-2 py-1.5 text-sm outline-none"
+            />
+          ) : null}
+          <div role="listbox" aria-multiselectable className="max-h-72 overflow-auto">
+            {offered.length === 0 ? (
+              <p className="text-muted-foreground px-2 py-3 text-center text-xs">
+                No lab by that name.
+              </p>
+            ) : (
+              offered.map((one) => {
+                const on = chosen.has(one.key);
+                return (
+                  <button
+                    key={one.key}
+                    type="button"
+                    role="option"
+                    aria-selected={on}
+                    onClick={() => toggle(one.key)}
+                    className="hover:bg-accent flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm"
+                  >
+                    <span
+                      className={cn(
+                        "flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border",
+                        on && "border-kith bg-kith text-background",
+                      )}
+                    >
+                      {on ? <Check className="size-3" strokeWidth={3} /> : null}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{one.label}</span>
+                    <span className="text-muted-foreground/60 font-mono text-ui-xs tabular-nums">
+                      {one.count}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+          {chosen.size > 0 ? (
+            <button
+              type="button"
+              onClick={() => onChange(new Set())}
+              className="text-muted-foreground hover:text-foreground mt-1 w-full border-t px-2 pt-1.5 pb-1 text-left text-xs"
+            >
+              All labs
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -296,14 +647,14 @@ function PickCard({
       <Prices model={model} />
 
       <span className="mt-2 flex flex-wrap gap-1">
-        {model.agenticIndex !== null ? (
-          <Badge title="Artificial Analysis agentic index — sustained multi-step tool use">
-            agentic {model.agenticIndex.toFixed(1)}
+        {model.intelligenceIndex !== null ? (
+          <Badge title="Artificial Analysis intelligence index — general ability">
+            intel {model.intelligenceIndex.toFixed(0)}
           </Badge>
         ) : null}
         {model.codingIndex !== null ? (
-          <Badge title="Artificial Analysis coding index">
-            coding {model.codingIndex.toFixed(1)}
+          <Badge title="Artificial Analysis coding-agent index — seeing a programming job through with tools">
+            code {model.codingIndex.toFixed(0)}
           </Badge>
         ) : null}
         <Badge>{formatContext(model.context)} ctx</Badge>
@@ -393,20 +744,19 @@ function Badge({ children, title }: { children: React.ReactNode; title?: string 
 function Row({
   option,
   place,
-  column,
-  measured,
+  columns,
   active,
+  current,
   open,
   onToggle,
   onSelect,
 }: {
   option: ModelOption;
-  /** Its position on the current ranking, or null while searching — a "#3" beside a
-   *  search hit would be a rank among the matches, which is a number about your query. */
-  place: number | null;
-  column: { label: string; of: (model: ModelOption) => string };
-  measured: boolean;
+  /** Its position in the list as it is filtered and ordered now. */
+  place: number;
+  columns: Order[];
   active: boolean;
+  current: boolean;
   open: boolean;
   onToggle: () => void;
   onSelect: () => void;
@@ -414,28 +764,42 @@ function Row({
   return (
     <div className={cn("border-b last:border-b-0", active && "bg-kith-soft/50")}>
       <div className="hover:bg-accent/60 flex items-center gap-3 px-3 text-sm transition-colors">
-        {/* Two targets in one row: the name picks the model, the chevron opens it. The
-            row used to be one button, which meant reading about a model and choosing it
-            were the same click. */}
+        {/* Two targets in one row: everything but the chevron picks the model, the chevron
+            opens it. Reading about a model and choosing it are not the same click. */}
         <button
           type="button"
           onClick={onSelect}
+          aria-pressed={active}
           className="flex min-w-0 flex-1 items-center gap-3 py-2 text-left"
         >
           <span className="text-muted-foreground/40 w-6 shrink-0 text-right font-mono text-ui-xs tabular-nums">
-            {place ?? ""}
+            {active ? <Check className="text-kith ms-auto size-3.5" /> : place}
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate" title={option.id}>
-              {option.name || option.id}
+            <span className="flex items-center gap-1.5">
+              <span className="truncate" title={option.id}>
+                {option.name || option.id}
+              </span>
+              {current ? <Tag tone="kith">in use</Tag> : null}
+              {isNew(option) ? <Tag tone="new">new</Tag> : null}
             </span>
             <span className="text-muted-foreground/50 flex items-center gap-1.5 text-ui-2xs">
               <span className="truncate font-mono">{option.id}</span>
-              {/* What it can be given and what it can do, on the row rather than one model at a
-                  time behind the chevron. The catalogue has carried all of this since before the
-                  picker was written; comparing two models on it meant opening both. */}
+              {option.aliasOf ? (
+                <span
+                  className="shrink-0"
+                  title={`Another name for ${option.aliasOf}, which is where its scores come from. It follows whatever is newest, so what answers can change without you choosing it.`}
+                >
+                  → {shortName(option.aliasOf)}
+                </span>
+              ) : null}
+              {/* What it can be given and what it can do, on the row rather than one model at
+                  a time behind the chevron: comparing two on it should not mean opening both. */}
               {option.supportsTools === false ? (
-                <span className="text-destructive shrink-0" title="Cannot call tools — Kith is a loop around tool calls, so this model cannot do the job">
+                <span
+                  className="text-destructive shrink-0"
+                  title="Cannot call tools — Kith is a loop around tool calls, so this model cannot do the job"
+                >
                   no tools
                 </span>
               ) : null}
@@ -444,49 +808,64 @@ function Row({
                 .map((can) => (
                   <span
                     key={can}
-                    className="border-border/50 text-muted-foreground/60 shrink-0 rounded border px-1 leading-[1.3]"
+                    className="border-border/50 text-muted-foreground/60 hidden shrink-0 rounded border px-1 leading-[1.3] @lg:inline"
                     title={CAN_MEANS[can]}
                   >
                     {can}
                   </span>
                 ))}
               {option.context ? (
-                <span className="shrink-0 tabular-nums" title="Context window">
+                <span className="shrink-0 tabular-nums @xl:hidden" title="Context window">
                   {formatContext(option.context)} ctx
                 </span>
               ) : null}
               {option.retiresOn ? (
-                <span className="shrink-0 text-orange-400" title="The provider intends to withdraw it on this date">
+                <span
+                  className="shrink-0 text-orange-400"
+                  title="The provider intends to withdraw it on this date"
+                >
                   retires {option.retiresOn}
                 </span>
               ) : null}
             </span>
           </span>
-        </button>
 
-        {measured ? (
-          <>
-            <Score value={option.codingIndex} title="Coding index" />
-            <Score value={option.agenticIndex} title="Agentic index" />
-            <span className="text-muted-foreground hidden w-14 shrink-0 text-right font-mono text-xs tabular-nums sm:inline">
-              {column.of(option)}
-            </span>
-          </>
-        ) : null}
-        <span
-          className="text-muted-foreground w-32 shrink-0 text-right font-mono text-xs whitespace-nowrap"
-          title={priceTitle(option)}
-        >
-          {formatPrice(option.promptPerMTok)}
-          <span className="text-muted-foreground/50"> / </span>
-          {formatPrice(option.completionPerMTok)}
-        </span>
+          {columns.map((column) =>
+            column.key === "price" ? (
+              <span
+                key={column.key}
+                className={cn(
+                  "text-muted-foreground shrink-0 text-right font-mono text-xs whitespace-nowrap",
+                  COLUMNS.price,
+                )}
+                title={priceTitle(option)}
+              >
+                {formatPrice(option.promptPerMTok)}
+                <span className="text-muted-foreground/50"> / </span>
+                {formatPrice(option.completionPerMTok)}
+              </span>
+            ) : (
+              <span
+                key={column.key}
+                className={cn(
+                  "shrink-0 text-right font-mono text-xs tabular-nums",
+                  COLUMNS[column.key],
+                  column.score(option) === null
+                    ? "text-muted-foreground/30"
+                    : "text-muted-foreground",
+                )}
+              >
+                {column.of(option)}
+              </span>
+            ),
+          )}
+        </button>
         <button
           type="button"
           onClick={onToggle}
           aria-label={open ? "Hide the details" : "Show the details"}
           aria-expanded={open}
-          className="text-muted-foreground/40 hover:text-foreground -me-1 shrink-0 p-1 transition-colors"
+          className="text-muted-foreground/40 hover:text-foreground -me-1 w-4 shrink-0 py-1 transition-colors"
         >
           <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
         </button>
@@ -497,22 +876,21 @@ function Row({
   );
 }
 
-function Score({ value: score, title }: { value: number | null; title: string }) {
+function Tag({ tone, children }: { tone: "kith" | "new"; children: React.ReactNode }) {
   return (
     <span
-      title={title}
       className={cn(
-        "w-10 shrink-0 text-right font-mono text-xs tabular-nums",
-        score === null ? "text-muted-foreground/30" : "text-muted-foreground",
+        "shrink-0 rounded px-1 text-ui-2xs leading-[1.5] font-medium",
+        tone === "kith" ? "bg-kith-soft text-kith" : "bg-emerald-500/15 text-emerald-500",
       )}
     >
-      {score === null ? "—" : score.toFixed(1)}
+      {children}
     </span>
   );
 }
 
-/** Everything else the provider says about it — the part that was being fetched and
- *  dropped, and the reason this panel can answer a question without a browser. */
+/** Everything else the provider says about it — the reason this panel can answer a
+ *  question without a browser. */
 function Detail({
   option,
   active,
@@ -523,25 +901,28 @@ function Detail({
   onSelect: () => void;
 }) {
   const cost = turnCost(option);
-  const points = value(option);
+  const worth = value(option);
+  const scores = scoresOf(option);
   const facts: [string, string][] = [
     ["Context", formatContext(option.context)],
     ["Max reply", option.maxOutput ? formatContext(option.maxOutput) : "—"],
     ["Knows up to", option.knowledgeCutoff || "—"],
     ["Released", option.releasedOn ?? "—"],
-    // The blended figure the value ranking is built on, shown wherever that ranking
-    // could have sent someone — a score you cannot see the arithmetic of is a claim.
+    // The blended figure the value column is built on, shown wherever that column could
+    // have sent someone — a score you cannot see the arithmetic of is a claim.
     ["A turn costs", cost === null ? "—" : `${formatPrice(cost)}/Mtok`],
-    ["Coding per $", points === null ? "—" : points.toFixed(1)],
+    ["Intel per $", worth === null ? "—" : worth < 10 ? worth.toFixed(1) : worth.toFixed(0)],
   ];
 
   return (
-    <div className="bg-muted/25 space-y-2.5 border-t px-3 py-2.5">
+    <div className="bg-muted/25 space-y-2.5 border-t px-3 py-2.5 ps-12">
       {option.description ? (
-        <p className="text-muted-foreground text-ui-xs leading-relaxed">{option.description}</p>
+        <p className="text-muted-foreground max-w-[90ch] text-ui-xs leading-relaxed">
+          {option.description}
+        </p>
       ) : null}
 
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+      <dl className="grid max-w-3xl grid-cols-2 gap-x-6 gap-y-1 @2xl:grid-cols-3">
         {facts.map(([label, fact]) => (
           <div key={label} className="flex items-baseline justify-between gap-2">
             <dt className="text-muted-foreground/60 text-ui-2xs">{label}</dt>
@@ -549,6 +930,22 @@ function Detail({
           </div>
         ))}
       </dl>
+
+      {scores.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1">
+          {scores.map((one) => (
+            <Badge key={one.key} title={`Artificial Analysis ${one.label.toLowerCase()} index`}>
+              <span className="text-muted-foreground/70 font-sans">{one.label} </span>
+              {one.score.toFixed(0)}
+            </Badge>
+          ))}
+          {option.aliasOf ? (
+            <span className="text-muted-foreground/60 text-ui-2xs">
+              measured on {option.aliasOf}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {option.arena ? (
         <p className="text-muted-foreground flex items-center gap-1.5 text-ui-xs">
@@ -590,7 +987,7 @@ function Detail({
 }
 
 /** "google/gemini-3.5-flash-lite" → "gemini-3.5-flash-lite": the vendor prefix is
- *  the least useful part when three cards sit side by side. */
+ *  the least useful part when the cards sit side by side. */
 function shortName(id: string): string {
   const slash = id.indexOf("/");
   return slash === -1 ? id : id.slice(slash + 1);

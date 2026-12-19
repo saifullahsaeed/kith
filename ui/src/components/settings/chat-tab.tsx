@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Bell, Check, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,9 @@ import {
   type NotifyState,
   type ServerConfig,
 } from "@/lib/backend";
+import { NO_TALK_KEY, setTalkKey, subscribeTalkKey, TALK_KEYS, talkKey } from "@/lib/voice/keys";
+import { setBrowserMuted, useBrowserMuted } from "@/lib/browser-sound";
+import { cn } from "@/lib/utils";
 
 
 /**
@@ -129,6 +132,20 @@ export function ChatTab({
 
       <section>
         <div className="mb-3">
+          <h2 className="text-sm font-semibold">Push to talk</h2>
+          <p className="text-muted-foreground text-xs">
+            Hold the key anywhere in the window, speak, and let go: the words land in the chat in
+            front and send a moment later. Esc cancels. Pressing another key with it is an ordinary
+            shortcut, not a recording.
+          </p>
+        </div>
+        <TalkKey />
+      </section>
+
+      <BrowserSound />
+
+      <section>
+        <div className="mb-3">
           <h2 className="text-sm font-semibold">When he may interrupt you</h2>
           <p className="text-muted-foreground text-xs">
             Every message is kept whatever you pick — this decides which of them light the badge and
@@ -160,6 +177,77 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <span className="text-muted-foreground text-xs">{label}</span>
       {children}
     </label>
+  );
+}
+
+/**
+ * Which key talks.
+ *
+ * Kept in this window rather than on the server, and saved as it is picked rather than with the
+ * button below: it is about this keyboard, not about him, and a key you have to press Save to
+ * try is a key you cannot try.
+ */
+function TalkKey() {
+  const chosen = useSyncExternalStore(subscribeTalkKey, talkKey, () => NO_TALK_KEY);
+  const options = [...TALK_KEYS.map((one) => ({ value: one.code as string, label: one.name })), { value: NO_TALK_KEY, label: "Off" }];
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div role="radiogroup" aria-label="Talk key" className="border-border/60 bg-muted flex flex-wrap gap-0.5 rounded-[10px] border p-0.5">
+        {options.map((option) => (
+          <button
+            key={option.value || "off"}
+            type="button"
+            role="radio"
+            aria-checked={option.value === chosen}
+            onClick={() => setTalkKey(option.value)}
+            className={cn(
+              "h-7 rounded-lg px-3 text-ui-sm transition-colors",
+              option.value === chosen
+                ? "bg-background text-foreground shadow-[0_1px_2px_oklch(0_0_0/6%)]"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+      <span className="text-muted-foreground text-xs">
+        {chosen ? "Takes effect at once." : "Off — the mic button in the composer still works."}
+      </span>
+    </div>
+  );
+}
+
+/** The built-in browser's sound, for all of it at once. Saved by the app itself the moment it is
+ *  flipped — not part of this page's Save — and the same switch as the speaker in the browser's
+ *  header. Absent outside the desktop app, which has no browser to silence. */
+function BrowserSound() {
+  const muted = useBrowserMuted();
+  if (muted === null) return null;
+  return (
+    <section>
+      <div className="mb-3">
+        <h2 className="text-sm font-semibold">Browser sound</h2>
+        <p className="text-muted-foreground text-xs">
+          For every tab in his browser, in every chat — pages he opens while you watch something or
+          take a call. Stays as you leave it.
+        </p>
+      </div>
+      <label className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-0.5"
+          checked={muted}
+          onChange={(event) => void setBrowserMuted(event.target.checked)}
+        />
+        <span>
+          <span className="block text-sm font-medium">Mute the browser</span>
+          <span className="text-muted-foreground block text-xs">
+            Takes effect at once, on tabs already open too.
+          </span>
+        </span>
+      </label>
+    </section>
   );
 }
 

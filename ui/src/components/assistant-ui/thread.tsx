@@ -1,8 +1,11 @@
 "use client";
 
 import { DesignsInTurn } from "@/components/design/designs-in-turn";
+import { PicturesInTurn } from "@/components/assistant-ui/pictures-in-turn";
 import { AttachmentUI, UserMessageAttachments } from "@/components/assistant-ui/attachment";
-import { PendingSteer } from "@/components/assistant-ui/pending-steer";
+import { AgentsWorking } from "@/components/assistant-ui/agents-working";
+import { Folded } from "@/components/assistant-ui/folded";
+import { WaitingMessages } from "@/components/assistant-ui/waiting-messages";
 import { ThreadFollowupSuggestions } from "@/components/assistant-ui/follow-up-suggestions";
 import { AskPrompt } from "@/components/assistant-ui/ask-prompt";
 import { TaskList } from "@/components/assistant-ui/working-on";
@@ -12,7 +15,7 @@ import { UserMarkdownText } from "@/components/assistant-ui/user-markdown";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { useSlashCommands } from "@/components/assistant-ui/slash-commands";
 import { PermissionPrompt } from "@/components/assistant-ui/permission-prompt";
-import { TalkButton, TalkProvider, TalkStrip } from "@/components/assistant-ui/push-to-talk";
+import { TalkButton, TalkProvider, TalkStrip, useTalkKeyLabel } from "@/components/assistant-ui/push-to-talk";
 import { TurnFooterStats, latestUsage } from "@/components/assistant-ui/turn-usage";
 import {
   FlatTurn,
@@ -35,7 +38,6 @@ import { useCheckpoints } from "@/components/assistant-ui/checkpoints-context";
 import { restoreCheckpoint } from "@/lib/backend/checkpoints";
 import { stopTurn } from "@/lib/commands";
 import { useConversationId } from "@/lib/conversation";
-import { dropHeld, heldFiles, heldMessage, isHolding, subscribeHolding } from "@/lib/queued-send";
 import { copyText } from "@/lib/files";
 import { when } from "@/lib/dates";
 import { STEER_PART } from "@/lib/backend/adapter";
@@ -69,7 +71,6 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ClipboardCheck,
-  Clock3,
   CopyIcon,
   CornerDownRight,
   MessageCircleQuestion,
@@ -96,7 +97,6 @@ import {
   type FC,
   type KeyboardEvent as ReactKeyboardEvent,
   useEffect,
-  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
@@ -221,38 +221,55 @@ const ThreadRoot: FC<{ isEmpty: boolean; conversationId: string; agent?: ReactNo
           <ThreadPrimitive.ViewportFooter
             className={cn(
               "aui-thread-viewport-footer flex flex-col overflow-visible",
-              /* Docked: a solid band with a hairline on top, and the thread ends where it begins.
+              /* Docked: a solid band, and the thread dissolves into it instead of being cut by it.
                *
-               * This was a fade, and before that a fill; both are written down in the history of
-               * this line. The fill was dropped because the ambient wash is painted *under* the
-               * content layer, so an opaque band was the one rectangle on screen with no warmth
-               * in it. The fade was the compromise — and it meant his reply ran on underneath the
-               * box you type in, the last lines half-visible behind it, which is exactly what the
-               * design rules out: the composer is docked, it never floats over text. The band is
-               * the page's own ground colour, so in the flat room the design draws it is
-               * indistinguishable from the thread; only the hairline says where one ends.
+               * Third arrangement, and the first two are worth keeping written down. A pure
+               * fade let his reply run on underneath the box you type in, the last lines
+               * half-visible behind it — the composer must never float over text. So it became
+               * a solid band with a hairline on top, which fixed that and drew a ruled line
+               * straight through whatever sentence happened to be there: text at full strength
+               * on one side of a rule and gone on the other reads as a clipped page, and with a
+               * task list in the band it is a tall one.
+               *
+               * This keeps what each got right. The band is still opaque — nothing shows behind
+               * the composer or the task list — but it has no edge: a short gradient sits on top
+               * of it (`before:`, above the band, never over a control) running from the page's
+               * ground colour to nothing, so the last line or two of the thread fade out on their
+               * way in. `pointer-events-none`, because it overlies text you may want to select.
                *
                * `-mx-4 px-4` so the band reaches the pane's edges while the composer inside it
                * keeps its measure. */
               isEmpty
                 ? "pt-6 pb-4"
-                : "bg-background border-border/70 sticky bottom-0 -mx-4 mt-auto border-t px-4 pt-3 pb-[18px]",
+                : cn(
+                    "bg-background sticky bottom-0 -mx-4 mt-auto px-4 pt-1 pb-[18px]",
+                    "before:from-background before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-12 before:bg-linear-to-t before:to-transparent",
+                  ),
             )}
           >
-            <div className="mx-auto flex w-full max-w-(--composer-max-width) flex-col gap-2">
+            <div className="relative mx-auto flex w-full max-w-(--composer-max-width) flex-col gap-2">
+              {/* Anchored to the whole dock, not to the composer inside it: the task list and
+                  the prompts sit above the composer, so a button hung off the composer's top
+                  edge landed on top of them. */}
+              <ThreadScrollToBottom />
+              {/* His question first, at the top of the band: it is the thing he is waiting on,
+                  and it reads on from the reply that led to it. Under the task list it was
+                  wedged between a record of finished work and the box you type in, the largest
+                  thing in the band in the least prominent place. */}
+              <AskPrompt conversationId={conversationId} />
               {/* This conversation's task list, pinned — the agent's own, in an agent's pane.
-                  First in the band, so the prompts that want an answer stay next to the box
-                  you answer in. Nothing when there is no list. */}
+                  Nothing when there is no list. */}
               <TaskList conversationId={conversationId} />
               <ThreadFollowupSuggestions />
-              <AskPrompt conversationId={conversationId} />
               {/* An agent's: whose it is, and that its handler hears what you write. Above the
                   steers waiting for it, because it says who all of that goes to. */}
               {agent}
-              {/* What you have said to the running turn that it has not read yet. Sits between
-                  the thread and the composer because that is where it is in time: after
-                  everything that has happened, before the next thing you type. */}
-              <PendingSteer conversationId={conversationId} />
+              {/* No turn running here, but agents he started still are — see `AgentsWorking`. */}
+              <AgentsWorking conversationId={conversationId} />
+              {/* What you have said that nothing has taken yet — for his next step, or for after
+                  this turn. Sits between the thread and the composer because that is where it
+                  is in time: after everything that has happened, before the next thing you type. */}
+              <WaitingMessages conversationId={conversationId} />
               <PermissionPrompt />
               <Composer conversationId={conversationId} />
               <AuiIf condition={(s) => isNewChatView(s) && s.composer.isEmpty}>
@@ -309,6 +326,19 @@ function useSender(): TurnSender | undefined {
   return useMemo(() => (encoded ? (JSON.parse(encoded) as TurnSender) : undefined), [encoded]);
 }
 
+/** What a folded long message's button says, by what kind of mail it is. */
+const UNFOLD: Record<string, string> = {
+  report: "Show full report",
+  task: "Show full task",
+};
+
+/** A name for a message that survives the thread being rebuilt: who sent it, what kind, and when
+ *  it was recorded. Message ids do not survive — every reload mints new ones. */
+function useFoldKey(from: TurnSender): string {
+  const at = useAuiState((s) => s.message.createdAt?.getTime() ?? 0);
+  return `${from.id}|${from.kind}|${at}`;
+}
+
 /** The glyph for each kind of mail, so a column of them reads at a glance. */
 const MAIL_GLYPH: Record<string, LucideIcon> = {
   report: ClipboardCheck,
@@ -357,23 +387,36 @@ const SenderLabel: FC<{ from: TurnSender; className?: string }> = ({ from, class
  * next thing happened. But it is somebody's words rather than the harness's, often a whole report,
  * so it is a solid card that renders markdown rather than a dashed line of stage direction, and it
  * says who wrote it in teal, the colour agents wear everywhere else.
+ *
+ * A long one is folded to its opening lines (`Folded`): reports run to thousands of words, and
+ * whole they pushed Kith's own reply — what he makes of the report — screens further down. Not a
+ * question: those are short, and the ask is at the end, which is the part a fold would hide.
  */
-const MailMessage: FC<{ from: TurnSender }> = ({ from }) => (
-  <MessagePrimitive.Root
-    className="aui-system-message mx-auto w-full max-w-[40rem] py-1"
-    data-from={from.kind}
-  >
-    <div className="border-border bg-card/60 rounded-xl border px-3.5 py-2.5 text-ui leading-relaxed wrap-break-word">
-      <SenderLabel
-        from={from}
-        className="mb-1.5 text-ui-xs text-teal-700 dark:text-teal-400"
-      />
-      <div className="text-foreground/90 [&_.aui-md]:text-ui">
-        <MessagePrimitive.Parts components={{ Text: MarkdownText }} />
+const MailMessage: FC<{ from: TurnSender }> = ({ from }) => {
+  const remember = useFoldKey(from);
+  const said = <MessagePrimitive.Parts components={{ Text: MarkdownText }} />;
+  const body = "text-foreground/90 [&_.aui-md]:text-ui";
+  return (
+    <MessagePrimitive.Root
+      className="aui-system-message mx-auto w-full max-w-[40rem] py-1"
+      data-from={from.kind}
+    >
+      <div className="border-border bg-card/60 rounded-xl border px-3.5 py-2.5 text-ui leading-relaxed wrap-break-word">
+        <SenderLabel
+          from={from}
+          className="mb-1.5 text-ui-xs text-teal-700 dark:text-teal-400"
+        />
+        {from.kind === "question" ? (
+          <div className={body}>{said}</div>
+        ) : (
+          <Folded more={UNFOLD[from.kind]} remember={remember} className={body}>
+            {said}
+          </Folded>
+        )}
       </div>
-    </div>
-  </MessagePrimitive.Root>
-);
+    </MessagePrimitive.Root>
+  );
+};
 
 const WokenMessage: FC = () => {
   // A string through the selector, so a streamed chunk elsewhere in the thread does not
@@ -453,8 +496,9 @@ const ThreadScrollToBottom: FC = () => {
           worth frosting — and frosting is what was making a band of the reply unreadable
           elsewhere.
 
-          The composer is docked in a band now, so "above the composer" means above the band's
-          hairline: -top-14 clears the band's own top padding. */}
+          The composer is docked in a band, with whatever else is pinned there (the task list,
+          a question) stacked above it — so "above the composer" means above the band: the
+          button hangs off the band's content, -top-12, in the fade where the thread runs out. */}
       <TooltipIconButton
         tooltip="Scroll to bottom"
         variant="outline"
@@ -464,7 +508,10 @@ const ThreadScrollToBottom: FC = () => {
              rendering fault sitting on a line of text. Popover fill, a visible rim and a shadow
              dark enough to exist on a dark page. */
           "aui-thread-scroll-to-bottom border-foreground/15 bg-popover text-foreground hover:bg-accent",
-          "absolute -top-14 left-1/2 z-20 size-8 -translate-x-1/2 rounded-full p-0",
+          // Said again for dark, where the outline variant swaps in a 30% fill of its own. That
+          // went unnoticed while the button sat on the band; over the thread, text read through it.
+          "dark:border-foreground/15 dark:bg-popover dark:hover:bg-accent",
+          "absolute -top-12 left-1/2 z-20 size-8 -translate-x-1/2 rounded-full p-0",
           "shadow-[0_2px_10px_oklch(0_0_0/0.18)] dark:shadow-[0_4px_16px_oklch(0_0_0/0.5)]",
           "scale-100 opacity-100 transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)]",
           "hover:scale-110 active:scale-90",
@@ -559,9 +606,6 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
 
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col gap-2">
-      {/* Anchored to the composer, not floated over the conversation. */}
-      <ThreadScrollToBottom />
-      <QueuedNotice />
       {/* No `AttachmentDropzone` around this. It made this box the only place in the window
           that would take a file, which is the smallest and least obvious target on screen —
           and keeping it alongside the window-wide handler in `DropZone` would mean a file let
@@ -612,85 +656,53 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
 };
 
 /**
- * A ⌘⏎ message, held until the turn ends.
- *
- * Nothing said this before. The wait happens inside the adapter, *before* the fetch, so
- * assistant-ui had already put the message in the thread and was showing the turn as running
- * while nothing had been sent — for up to twenty minutes. A queued message and a message that
- * got no reply looked exactly alike, and only one of them is fine.
- *
- * Its own card above the composer now rather than a strip inside it: it is a message you have
- * already sent, waiting, and the box below is for the next one.
- */
-const QueuedNotice: FC = () => {
-  const holding = useSyncExternalStore(subscribeHolding, isHolding, () => false);
-  const text = useSyncExternalStore(subscribeHolding, heldMessage, () => "");
-  const files = useSyncExternalStore(subscribeHolding, heldFiles, heldFiles);
-  if (!holding) return null;
-  return (
-    <div className="border-border bg-card flex items-start gap-2.5 rounded-xl border px-3 py-2.5">
-      <Clock3 className="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <div className="text-muted-foreground text-ui-xs">
-          Goes when this turn ends · sent with ⌘⏎
-        </div>
-        {/* The words themselves, not just the fact of them. A notice that says something is
-            waiting without showing what is a notice you have to take on trust. */}
-        {text ? <p className="text-foreground mt-0.5 line-clamp-2 text-ui">{text}</p> : null}
-        {/* And what goes with them — out of the box, so it has to be said here or nowhere. */}
-        {files.length ? (
-          <p className="text-muted-foreground mt-0.5 truncate text-ui-xs">
-            With {files.map((file) => file.name).join(", ")}
-          </p>
-        ) : null}
-      </div>
-      <button
-        type="button"
-        onClick={() => dropHeld()}
-        className="text-muted-foreground hover:text-destructive shrink-0 rounded-md px-1.5 py-0.5 text-xs transition-colors"
-      >
-        Cancel
-      </button>
-    </div>
-  );
-};
-
-/**
  * What the keys do, said at the moment it is worth saying — in the empty box's top corner.
  *
- * Idle says ⏎ / ⇧⏎ and nothing else, because ⌘⏎ idle is not a third option: the flag is set,
- * `holdUntilIdle` finds nothing running and returns at once, and the message sends exactly as ⏎
- * would. Listing "after this" with no *this* would be teaching a key that does nothing.
+ * Idle says ⏎ / ⇧⏎ and nothing else, because ⌘⏎ idle is not a third option: with nothing
+ * running there is nothing to queue behind, and the message sends exactly as ⏎ would. Listing
+ * "after this" with no *this* would be teaching a key that does nothing.
  *
  * While he works it names what each key does to the turn in flight. Once you have typed, the
  * Steer now / After this turn control takes over the job and wears the same keys — the whole
  * hint used to vanish at exactly that moment, which made ⌘⏎ undiscoverable by construction.
  */
-const ComposerHint: FC<{ running: boolean }> = ({ running }) => (
-  // Long enough, beside the placeholder, to run into it in a narrow composer — where it steps
-  // aside. The keys still work; Stop is on its button.
-  <div className="text-muted-foreground/60 pointer-events-none absolute end-4 top-4 flex items-center gap-1.5 text-ui-xs select-none @max-[36rem]:hidden">
-    {running ? (
+const ComposerHint: FC<{ running: boolean }> = ({ running }) => {
+  /** Whichever key was chosen in Settings → Conversation; nothing when it is switched off. */
+  const talkKey = useTalkKeyLabel();
+  // The first to go as the box narrows: with the companion open it ran into the placeholder,
+  // and the mic button's own tooltip says the same thing. While he works there are three keys
+  // ahead of it, so it needs more room still.
+  const talk = (room: string) =>
+    talkKey ? (
       <>
-        <span>⏎ steers him</span>
-        <span aria-hidden>·</span>
-        <span>⌘⏎ waits for the turn</span>
-        <span aria-hidden>·</span>
-        <span>esc stops</span>
+        <span aria-hidden className={room}>·</span>
+        <span className={room}>hold {talkKey} to talk</span>
       </>
-    ) : (
-      <>
-        <span>⏎ send</span>
-        <span aria-hidden>·</span>
-        <span>⇧⏎ new line</span>
-        {/* The first to go as the box narrows: with the companion open it ran into the
-            placeholder, and the mic button's own tooltip says the same thing. */}
-        <span aria-hidden className="@max-[46rem]:hidden">·</span>
-        <span className="@max-[46rem]:hidden">hold right ⌥ to talk</span>
-      </>
-    )}
-  </div>
-);
+    ) : null;
+  return (
+    // Long enough, beside the placeholder, to run into it in a narrow composer — where it steps
+    // aside. The keys still work; Stop is on its button.
+    <div className="text-muted-foreground/60 pointer-events-none absolute end-4 top-4 flex items-center gap-1.5 text-ui-xs select-none @max-[36rem]:hidden">
+      {running ? (
+        <>
+          <span>⏎ steers him</span>
+          <span aria-hidden>·</span>
+          <span>⌘⏎ queues for after</span>
+          <span aria-hidden>·</span>
+          <span>esc stops</span>
+          {talk("@max-[58rem]:hidden")}
+        </>
+      ) : (
+        <>
+          <span>⏎ send</span>
+          <span aria-hidden>·</span>
+          <span>⇧⏎ new line</span>
+          {talk("@max-[46rem]:hidden")}
+        </>
+      )}
+    </div>
+  );
+};
 
 /** The other half of `SelectionQuoteToolbar`: what a quote looks like once it's actually
  *  attached, so it's obvious what's about to be sent along with the message rather than a
@@ -932,6 +944,7 @@ const AssistantMessage: FC = () => {
         {/* What the turn *made*, under the turn, open. A design is not a step worth auditing —
             it is the output, and it was invisible inside the tool chain's closed disclosure. */}
         <DesignsInTurn />
+        <PicturesInTurn />
         <MessageError />
         <TurnFooter />
       </article>
@@ -1119,24 +1132,30 @@ const UserMessage: FC = () => {
  * person's bubble they read as yours — and offered the edit pencil, which would post as you to a
  * conversation that only takes words from its handler. So it keeps the side (it is the other half
  * of the dialogue) and loses the voice: a bordered card rather than your filled bubble, a label
- * saying who wrote it, and no actions.
+ * saying who wrote it, and no actions. A long one — the task it was given usually is — folds like
+ * a report does.
  */
-const SentMessage: FC<{ from: TurnSender }> = ({ from }) => (
-  <MessagePrimitive.Root
-    data-slot="aui_user-message-root"
-    data-role="user"
-    data-from={from.kind}
-    className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-1.5 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
-  >
-    <SenderLabel
-      from={from}
-      className="text-muted-foreground col-start-2 justify-self-end text-ui-xs"
-    />
-    <div className="border-border bg-card/60 text-foreground col-start-2 max-w-[600px] min-w-0 rounded-[16px_16px_4px_16px] border px-3.5 py-2.5 text-ui-lg leading-[1.5] wrap-break-word empty:hidden">
-      <MessagePrimitive.Parts components={{ Text: UserMarkdownText }} />
-    </div>
-  </MessagePrimitive.Root>
-);
+const SentMessage: FC<{ from: TurnSender }> = ({ from }) => {
+  const remember = useFoldKey(from);
+  return (
+    <MessagePrimitive.Root
+      data-slot="aui_user-message-root"
+      data-role="user"
+      data-from={from.kind}
+      className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-1.5 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
+    >
+      <SenderLabel
+        from={from}
+        className="text-muted-foreground col-start-2 justify-self-end text-ui-xs"
+      />
+      <div className="border-border bg-card/60 text-foreground col-start-2 max-w-[600px] min-w-0 rounded-[16px_16px_4px_16px] border px-3.5 py-2.5 text-ui-lg leading-[1.5] wrap-break-word">
+        <Folded more={UNFOLD[from.kind]} remember={remember}>
+          <MessagePrimitive.Parts components={{ Text: UserMarkdownText }} />
+        </Folded>
+      </div>
+    </MessagePrimitive.Root>
+  );
+};
 
 const UserActionBar: FC = () => {
   // Editing re-sends from here, rewinding the history after it — not done to an agent's, whose

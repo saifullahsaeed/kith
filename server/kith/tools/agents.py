@@ -33,9 +33,10 @@ def _here() -> str:
 _START_TEXT = (
     "Start agents — full sessions like you, with every tool and skill you have — to work on "
     "parts of the task in parallel. Each gets its own conversation and, inside a git "
-    "repository, its own worktree on a new branch from your last commit. This call then "
-    "WAITS: it returns when the first of them reports or asks you something, and that report "
-    "or question is right below. Handle it, then call `agents` wait for the next. Follow the "
+    "repository, its own worktree on a new branch from your last commit. Give `say` — a line "
+    "or two for your person: who is on what — and this call hands over to them and ENDS YOUR "
+    "TURN. You do not hold it open: each report or question from them starts your next turn, "
+    "with the report right there and a list of what every agent is on. Follow the "
     "agent strategy in your instructions for when to do this and how to split the work. Two uses: "
     "parts that can move at the same time, and one fresh agent to try what you built — alone or "
     "not — before you tell your person it is ready. Build a small or tightly coupled task "
@@ -95,9 +96,18 @@ _START_PARAMS = {
     "wait": {
         "type": "boolean",
         "description": (
-            "Default true. false returns at once — only for work of your own that does not overlap theirs."
+            "Default true: hand over and end your turn. false keeps the turn — only for work of "
+            "your own that does not overlap theirs; call `wait` when you are done with it."
         ),
     },
+}
+
+_SAY = {
+    "type": "string",
+    "description": (
+        "start / wait: what your person reads as this turn's reply — who is on what, and that "
+        "you will pick it up when they report. Your turn ends on it."
+    ),
 }
 
 
@@ -110,14 +120,32 @@ def start_agents(path: Path, args: dict):
     if not specs:
         return {"ok": False, "error": "Name at least one agent and its task."}
     answer = agents.start(here, specs, folder=str(args.get("folder") or ""))
-    # Waiting is the default because telling a handler to wait did not make it wait: on the first
-    # real runs handlers read the code they had handed out, or ran `sleep` in a loop, while their
-    # agents worked. A call that does not return until there is something to act on is the shape
-    # of waiting; `wait: false` is the way out for work of its own.
+    # Handing over is the default because telling a handler to wait did not make it wait: on the
+    # first real runs handlers read the code they had handed out, or ran `sleep` in a loop, while
+    # their agents worked. The call that starts them is also the call that ends the turn — it used
+    # to be the call that parked it, which had the same shape and held the conversation "working"
+    # for as long as anyone was. `wait: false` is the way out for work of its own.
     started = [one for one in answer.get("agents") or [] if "error" not in one]
     _link_steps(here, specs, started, answer)
     if started and args.get("wait", True) is not False:
-        answer["waited"] = agents.wait_for(here)
+        answer["waited"] = agents.wait_for(here, str(args.get("say") or ""))
+    return _handing_over(answer)
+
+
+def _handing_over(answer: dict) -> dict:
+    """Lift a wait that ends the turn to the top of the answer, where the loop looks for it.
+
+    `start` carries its wait inside `waited`; the loop reads one flat key off a tool's result
+    (`agent_loop.ENDS_TURN`) rather than knowing which tools nest what.
+    """
+    waited = answer.get("waited")
+    if isinstance(waited, dict) and waited.get("ends_turn"):
+        return {
+            **answer,
+            "ends_turn": True,
+            "say": waited.get("say") or "",
+            "working": waited.get("working") or "",
+        }
     return answer
 
 
@@ -215,7 +243,7 @@ def wait_for_agents(path: Path, args: dict):
     here = _here()
     if not here:
         return {"ok": False, "error": "There are no agents outside a conversation."}
-    return agents.wait_for(here, float(args.get("minutes") or 20))
+    return agents.wait_for(here, str(args.get("say") or ""))
 
 
 _ACTIONS = {
@@ -236,9 +264,10 @@ actions.MERGED.add("agents")
         + _START_TEXT
         + "\n\nThen, your running agents. `message`: steer one while it works, answer its question, "
         "or send a finished or stopped one back with more to do — it keeps what it knows. Inside an agent, "
-        "message the one that started you to send a finding early. `wait`: hold your turn until "
-        "one reports or asks, or `minutes` pass (default 20, max 60) — instead of reading their "
-        "code meanwhile. `stop`: halt their turns; worktrees stay. `close`: when everything is "
+        "message the one that started you to send a finding early. `wait`: when there is nothing "
+        "for you to do until they report — give `say` and your turn ends, instead of reading "
+        "their code meanwhile; their next report or question starts your next turn. If something "
+        "has already arrived it is returned and you carry on. `stop`: halt their turns; worktrees stay. `close`: when everything is "
         "merged, remove their worktrees and branches for good."
     ),
     {
@@ -261,7 +290,7 @@ actions.MERGED.add("agents")
             "description": "start: " + _START_PARAMS["folder"]["description"],
         },
         "wait": {**_START_PARAMS["wait"], "description": "start: " + _START_PARAMS["wait"]["description"]},
-        "minutes": {"type": "number", "description": "wait: the longest to wait."},
+        "say": _SAY,
         "names": {**_NAMES, "description": 'stop / close: names, or ["all"].'},
         "force": {
             "type": "boolean",

@@ -236,8 +236,10 @@ def show_canvas(path: Path, args: dict):
     conversation = session_context.current()
     board = f"chat-{conversation}" if conversation else "chat"
     project_id = project_binding.bound_project(path)
-    showing.show("board", board, designs, project_id, str(args.get("note") or ""))
-    return {"shown": True, "board": board, "project_id": project_id, "designs": designs}
+    full = bool(args.get("full"))
+    showing.show("board", board, designs, project_id, str(args.get("note") or ""), full=full)
+    where = "across their whole window" if full else "beside the chat"
+    return {"shown": True, "where": where, "board": board, "project_id": project_id, "designs": designs}
 
 
 _DS_ACTIONS = {
@@ -252,7 +254,7 @@ actions.MERGED.add("design")
 @tool(
     "design",
     (
-        "Designing screens. `show`: open the canvas on their screen with the HTML designs you "
+        "Designing screens. `show`: open the canvas beside the chat with the HTML designs you "
         "name — use it the moment you finish one, and whenever they ask to see something you "
         "made. `icons`: finished inline SVG icons for a screen, several at once by what each is "
         "for. `read` / `update`: the project's design system.\n\n`read`: this project's design system — colours, type, spacing, "
@@ -264,9 +266,9 @@ actions.MERGED.add("design")
         '"calendar", "inbox"] — and each comes back as the best match plus alternatives by '
         "name. One consistent set (Lucide), coloured by the surrounding text. Use these instead "
         "of Unicode symbols (⌂ ▦ ☰ ✚) or hand-written path data, which render in whatever font "
-        "the machine has and never match each other. `show`: open the canvas on their screen — "
-        "the HTML designs you name, side by side, where they can look, compare, and open one to "
-        "edit; their edits come back to you as a diff. Use it the moment you have finished a "
+        "the machine has and never match each other. `show`: open the canvas beside the chat — "
+        "the HTML designs you name, side by side, where they can look and compare; `full: true` "
+        "takes their whole window. Use it the moment you have finished a "
         "design, and whenever they ask to see something you made: a paragraph describing four "
         "screens is not showing them four screens."
     ),
@@ -317,6 +319,10 @@ actions.MERGED.add("design")
         "note": {
             **STR,
             "description": "show: one line to read beside them — what you want their eye on. Optional.",
+        },
+        "full": {
+            **BOOL,
+            "description": "show: open the canvas across their whole window instead of beside the chat.",
         },
     },
     required=("action",),

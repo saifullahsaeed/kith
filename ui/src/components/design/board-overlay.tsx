@@ -7,8 +7,9 @@
  * look a task up here for the list of designs; there are no tasks any more, and the designs come
  * with the request.
  *
- * Covering the pane rather than splitting it: a board is for comparing six things at 34%, and a
- * 400px column would make that the same unreadable strip the editor already was.
+ * Only the fallback now. A board opens in the chat's column (`canvas-panel.tsx`), where it
+ * sits beside the conversation instead of hiding it, and the column's expand button takes it to
+ * the whole tab. This covers the window only when it is opened from no chat at all.
  */
 import { X } from "lucide-react";
 import { Suspense, useEffect } from "react";
@@ -16,7 +17,6 @@ import { Suspense, useEffect } from "react";
 import { useBoardOverlay } from "@/lib/design/board-overlay";
 import { lazyScreen } from "@/lib/lazy-screen";
 import { looksLikeADesign } from "@/lib/design/detect";
-import { useShowing } from "@/lib/design/use-showing";
 
 /**
  * The board and its editor, fetched when a board first opens (or when the window is idle — it is
@@ -29,11 +29,6 @@ export const DesignBoardPage = lazyScreen(() =>
 );
 
 export function BoardOverlay() {
-  // He can open this himself — `show_canvas` sets a small piece of state and this is what
-  // notices. Listened for here rather than at the app root because this is the thing that
-  // draws the result, and a listener somewhere else would be a second place to look.
-  useShowing();
-
   const open = useBoardOverlay((state) => state.open);
   const hide = useBoardOverlay((state) => state.hide);
 

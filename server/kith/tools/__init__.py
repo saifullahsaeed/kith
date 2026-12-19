@@ -33,6 +33,7 @@ from kith.tools import (  # noqa: F401 - imported for their registration side ef
     plugins,
     projects,
     semantics,
+    show,
     skills,
     tasks,
     time,

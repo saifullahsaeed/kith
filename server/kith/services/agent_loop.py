@@ -62,14 +62,26 @@ _PARALLEL_SAFE = frozenset(
 # the same thing again with nothing to show for the last attempt; for these two, calling
 # again *is* what showing something for it looks like, not a sign of being stuck.
 #
-# `wait_for_agents` is the same contract and was missing: a handler with five agents out calls
-# `wait_for_agents({"minutes": 20})` once per report, and the third was refused as a stall. The
-# first real tree (2026-10-27, 148 agents) learned to dodge it by counting `minutes` down — 20,
-# 19, 18 … 2 across 94 waits — which also shortened every wait it made.
+# `agents` wait is still here though it no longer polls: it ends the turn when it has nothing to
+# return (`ENDS_TURN`), so the only way to call it twice running is two waits that each came
+# back with something — mail, or "say what to tell your person" — and neither is a stall. It
+# was added when it parked the turn, a handler with five agents out called it once per report,
+# and the third was refused; the first real tree (2026-10-27, 148 agents) dodged that by counting
+# `minutes` down across 94 waits.
 #
 # Keys, not names, since 2026-12-06: `process` and `agents` are merged tools, and only their
 # `check` and `wait` actions are polling — see `tools.dispatched`.
 _POLL_TOOLS = frozenset({"check.tests", "shell.follow", "agents.wait"})
+
+#: The key a tool's result carries to end the turn it was called in, with `say` as the turn's
+#: closing words.
+#:
+#: One tool does: `agents`, handing over to the agents it started (`services.agents.wait_for`).
+#: The turn used to stay open inside that call for as long as an agent worked. Ending it has to
+#: be something the *call* does — a handler told in words to end its turn does not — and it has
+#: to end on his own words rather than on a second, tools-off request made to extract some: the
+#: reply is an argument of the call, so the turn costs nothing more to close.
+ENDS_TURN = "ends_turn"
 
 #: Rounds in a row of nothing but refused repeats before the turn ends.
 #:
@@ -1229,6 +1241,8 @@ def _run_turn(
             }
             return
 
+        #: Set by a result that ends the turn; acted on once the whole round is in the record.
+        closing: str | None = None
         for batch in _batches(planned, dispatched):
             for step in batch:
                 announced: dict[str, Any] = {
@@ -1300,6 +1314,9 @@ def _run_turn(
                 payload = json.dumps(without_image(result) if images else result)
                 answer = _tool_result_message(convo, step["name"], payload)
                 yield {"type": "tool_result", "id": step["id"], "name": step["name"], "result": result}
+                ending = _ends_turn(result)
+                if ending is not None:
+                    closing = _closing_words(ending, said_beside=bool((content or "").strip()))
                 if images:
                     # A tool result is a JSON string and cannot carry an image part, so the
                     # pictures arrive as the next message instead. Without this he could take a
@@ -1316,8 +1333,39 @@ def _run_turn(
                     continue
                 convo.append(answer)
 
+        if closing is not None:
+            # After the round, not inside it: every call he made alongside the hand-over has run
+            # and is answered in the record, so the next turn opens on a consistent list.
+            if closing:
+                yield {"type": "delta", "role": "text", "text": closing}
+            return
+
     # Out of tool budget — force a final answer so there's always a reply.
     yield from _final_answer(convo, config, host, schemas, routing=routing)
+
+
+def _ends_turn(result: Any) -> dict | None:
+    """The answer of a call that ends the turn (`ENDS_TURN`), or None. Read through the
+    `{"ok", "result"}` envelope every tool's answer arrives in, like `_images_from`."""
+    if not isinstance(result, dict):
+        return None
+    wrapped = result.get("result")
+    inner = wrapped if isinstance(wrapped, dict) else result
+    return inner if inner.get(ENDS_TURN) is True else None
+
+
+def _closing_words(result: dict, *, said_beside: bool) -> str:
+    """What a turn ended by a tool call closes on: his `say`, or nothing more if he already spoke.
+
+    Words he wrote beside the call have been streamed and are the reply. With neither, one plain
+    line of fact rather than a turn that ends in silence — and rather than a second request made
+    only to get a sentence out of him, which is what this replaced.
+    """
+    say = str(result.get("say") or "").strip()
+    if say or said_beside:
+        return say
+    working = str(result.get("working") or "").strip()
+    return f"Working on it: {working}. I'll pick this up when they report." if working else ""
 
 
 def _images_from(result: Any) -> list[dict]:

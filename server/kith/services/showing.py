@@ -41,6 +41,11 @@ class Showing:
     at: str
     #: Which conversation asked, so a board does not open over an unrelated chat.
     conversation: str
+    #: He asked for the whole window rather than the column beside the chat.
+    full: bool = False
+    #: The chat at the top of that conversation's tree. An agent's design belongs beside the chat
+    #: the person is in — the root — not in a view of the agent they may never open.
+    root: str = ""
 
     def as_dict(self) -> dict:
         return {
@@ -51,6 +56,8 @@ class Showing:
             "note": self.note,
             "at": self.at,
             "conversation": self.conversation,
+            "full": self.full,
+            "root": self.root or self.conversation,
         }
 
 
@@ -59,10 +66,16 @@ _current: Showing | None = None
 
 
 def show(
-    kind: str, board: str, designs: list[dict], project_id: int | None = None, note: str = ""
+    kind: str,
+    board: str,
+    designs: list[dict],
+    project_id: int | None = None,
+    note: str = "",
+    full: bool = False,
 ) -> Showing:
     """Put something in front of them, and say so."""
     global _current
+    asking = session_context.current()
     made = Showing(
         kind=kind,
         board=str(board),
@@ -72,12 +85,25 @@ def show(
         project_id=project_id,
         note=note.strip()[:400],
         at=utc_now_iso(),
-        conversation=session_context.current(),
+        conversation=asking,
+        full=bool(full),
+        root=_root_of(asking),
     )
     with _lock:
         _current = made
     changes.publish("showing", made.conversation)
     return made
+
+
+def _root_of(conversation: str) -> str:
+    if not conversation:
+        return ""
+    from kith.services import agents  # agents reaches the store; showing is imported far below it
+
+    try:
+        return agents.root_of(conversation)
+    except Exception:  # a missing store must not stop the board opening where it can
+        return conversation
 
 
 def current() -> dict | None:

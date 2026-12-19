@@ -13,6 +13,7 @@ import { useAuiState } from "@assistant-ui/react";
 import { type FC, type ReactNode, memo, useState } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
+import { MarkdownPicture } from "@/components/assistant-ui/inline-picture";
 import { MermaidBlock } from "@/components/assistant-ui/mermaid-diagram";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { WideTable } from "@/components/ui/wide-table";
@@ -244,6 +245,9 @@ const defaultComponents = memoizeMarkdownComponents({
       </a>
     );
   },
+  // A picture he embeds, `![caption](path)`, drawn here and opening full screen — see
+  // `inline-picture.tsx` for why a bare `<img>` was a broken icon every time.
+  img: ({ src, alt }) => <MarkdownPicture src={typeof src === "string" ? src : undefined} alt={alt} />,
   blockquote: ({ className, ...props }) => (
     <blockquote
       className={cn(

@@ -200,9 +200,12 @@ export function AskPrompt({ conversationId }: { conversationId: string }) {
     advance({ ...reply, chosen: [label], skipped: false });
   };
 
+  /* The dock's own width and the dock's own gap. It used to carry the thread's narrower
+   * measure plus padding of its own, so it sat inset between a task list and a composer
+   * that were both wider — three cards in one column with two different edges. */
   return (
-    <div className="mx-auto mb-2 w-full max-w-(--thread-max-width) px-4">
-      <div className="border-kith/30 bg-card/85 rounded-xl border p-3 shadow-sm backdrop-blur">
+    <div className="w-full">
+      <div className="border-kith/30 bg-card rounded-xl border p-3 shadow-sm">
         <div className="mb-2.5 flex items-baseline gap-2">
           <p className="min-w-0 flex-1 text-sm font-medium">
             {question.question}

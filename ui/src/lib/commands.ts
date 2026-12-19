@@ -97,6 +97,8 @@ export async function steerTurn(
   message: string,
   /** What was attached in the composer. A picture alone is something to say. */
   files: readonly File[] = [],
+  /** `now`: the running turn's next step. `after`: a turn of its own once this one ends. */
+  when: When = "now",
 ): Promise<boolean> {
   if (!conversationId || (!message.trim() && files.length === 0)) return false;
   try {
@@ -104,7 +106,7 @@ export async function steerTurn(
     const response = await fetch(`/api/chat/${conversationId}/steer`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, ...(attachments.length ? { attachments } : {}) }),
+      body: JSON.stringify({ message, when, ...(attachments.length ? { attachments } : {}) }),
     });
     if (!response.ok) return false;
     const body = (await response.json()) as { steering?: boolean };
@@ -131,25 +133,63 @@ export async function listSkills(): Promise<SkillSummary[]> {
   return skills.filter((one) => one && one.name);
 }
 
+/** When a waiting message goes: into the running turn at its next step, or after it ends. */
+export type When = "now" | "after";
+
 /**
- * What is queued for the running turn, in the order it was said.
+ * Something said while he works that nothing has taken yet.
  *
  * Typing at a running turn used to make the words vanish — out of the composer, into a queue
  * nobody could see, and back a round later when the model happened to read them. In between there
  * was nothing on screen and no way to tell a steer that had landed from one that was never sent.
+ *
+ * Both kinds are here now, in the order they were said. What ⌘⏎ holds for after the turn was a
+ * slot in this window; it is the server's, in the same list, so it is one per chat rather than
+ * one per app, there can be several, and closing the pane does not take them with it.
  */
-export interface PendingSteer {
+export interface Waiting {
+  id: string;
   text: string;
-  /** Names of what came with it, so a steer that is only a picture is not an empty row. */
+  /** Names of what came with it, so a message that is only a picture is not an empty row. */
   attached: string[];
+  when: When;
 }
 
-export async function fetchPendingSteers(conversationId: string): Promise<PendingSteer[]> {
+export async function fetchWaiting(conversationId: string): Promise<Waiting[]> {
   if (!conversationId) return [];
   const response = await fetch(`/api/chat/${conversationId}/steer`);
   if (!response.ok) return [];
-  const body = (await response.json()) as { pending?: string[]; attached?: string[][] };
-  return (body.pending ?? []).map((text, at) => ({ text, attached: body.attached?.[at] ?? [] }));
+  const body = (await response.json()) as { items?: Partial<Waiting>[] };
+  return (body.items ?? []).flatMap((one) =>
+    typeof one.id === "string"
+      ? [{ id: one.id, text: one.text ?? "", attached: one.attached ?? [], when: one.when === "after" ? "after" : "now" }]
+      : [],
+  );
+}
+
+/** Take back one waiting message. False when something had already taken it. */
+export async function withdrawSteer(conversationId: string, id: string): Promise<boolean> {
+  if (!conversationId || !id) return false;
+  const response = await fetch(`/api/chat/${conversationId}/steer/${id}`, { method: "DELETE" });
+  if (!response.ok) return false;
+  const body = (await response.json()) as { withdrawn?: boolean };
+  return Boolean(body.withdrawn);
+}
+
+/**
+ * Change when a waiting message goes. `now` with nothing running sends it as a turn of its own —
+ * which is what lets go of a queue held by a Stop.
+ */
+export async function moveSteer(conversationId: string, id: string, when: When): Promise<boolean> {
+  if (!conversationId || !id) return false;
+  const response = await fetch(`/api/chat/${conversationId}/steer/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ when }),
+  });
+  if (!response.ok) return false;
+  const body = (await response.json()) as { moved?: boolean };
+  return Boolean(body.moved);
 }
 
 /** Take back everything not yet delivered. Reaches nothing a round has already taken. */

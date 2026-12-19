@@ -29,7 +29,7 @@ function composer(text: string, files: File[]) {
 
 /** The server, answering `{steering}` and keeping what it was sent. */
 function server(steering: boolean) {
-  const sent: { message: string; attachments?: { kind: string; name: string; data: string }[] }[] = [];
+  const sent: { message: string; when?: string; attachments?: { kind: string; name: string; data: string }[] }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (_url: string, init?: RequestInit) => {
@@ -66,6 +66,21 @@ describe("steering from the composer", () => {
 
     expect(sent).toHaveLength(1);
     expect(sent[0]?.attachments).toHaveLength(1);
+  });
+
+  it("⏎ is for the turn's next step and ⌘⏎ for after it — the same call, one word apart", async () => {
+    const sent = server(true);
+    const { runtime, state } = composer("then the docs", [shot()]);
+
+    await steerFromComposer(runtime, "c-1", "no, the other file");
+    await steerFromComposer(runtime, "c-1", "then the docs", "after");
+
+    expect(sent.map((one) => [one.message, one.when])).toEqual([
+      ["no, the other file", "now"],
+      ["then the docs", "after"],
+    ]);
+    // Out of the box either way: what is queued lives on the server, not in this window.
+    expect(state.text).toBe("");
   });
 
   it("puts both back when nothing took it", async () => {

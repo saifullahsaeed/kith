@@ -41,6 +41,9 @@ export function useHostEffects(
   conversationId: string,
   openSurface: (ref: TabRef) => void,
   closeTab?: (ref: TabRef) => void,
+  /** His `show`: open these files in the chat's Files panel, across the tab when `full`.
+   *  Answers whether there was a column to open them in. */
+  openFiles?: (files: string[], full: boolean) => boolean,
 ): void {
   /** Per renderer, so two windows on one backend do not both perform the same effect. */
   const client = useRef(`host-${Math.random().toString(36).slice(2, 10)}`);
@@ -62,6 +65,17 @@ export function useHostEffects(
       done.current.add(call.id);
 
       const view = String(call.args?.view ?? call.view ?? "");
+
+      /* His `show` with files: into this chat's Files panel, not a tab of their own. */
+      if (call.plugin === KITH && view === "files") {
+        const files = Array.isArray(call.args?.files) ? (call.args.files as unknown[]).map(String) : [];
+        if (files.length && openFiles?.(files, call.args?.full === true)) {
+          void replyToPluginCall(call.id, { view, opened: true });
+        } else {
+          void replyToPluginCall(call.id, { error: "this chat has no panel open to put them in" }, false);
+        }
+        continue;
+      }
       /* The conversation is named on the ref rather than left to the store's focused-chat
        * fallback: the call came from *this* conversation's turn, and the tab it opens must be
        * this conversation's even when another chat has the focus. */
@@ -87,5 +101,5 @@ export function useHostEffects(
     // A bound on the set, so a long session does not grow it without limit. The ids are only
     // needed for as long as a refetch might still list them.
     if (done.current.size > 200) done.current = new Set([...done.current].slice(-50));
-  }, [waiting, openSurface, closeTab, conversationId]);
+  }, [waiting, openSurface, closeTab, openFiles, conversationId]);
 }

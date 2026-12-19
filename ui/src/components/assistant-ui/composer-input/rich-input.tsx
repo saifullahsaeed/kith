@@ -19,7 +19,6 @@ import { unstable_useComposerInput, useAuiState, useComposerRuntime } from "@ass
 import { type FC, useCallback, useEffect, useRef, useState } from "react";
 
 import { useConversationId } from "@/lib/conversation";
-import { holdUntilIdle } from "@/lib/queued-send";
 import {
   completeWord,
   leadingCommand,
@@ -152,23 +151,8 @@ export const RichComposerInput: FC<{
       // to the ordinary send below — the one path that must not be taken while he works.
       const files = composerFiles(composer);
       if (running && where && (said.trim() || files.length)) {
-        if (queueIt) {
-          latest.current.clear();
-          void composer.clearAttachments();
-          void holdUntilIdle(
-            where,
-            said,
-            async (text, held) => {
-              setText(text);
-              for (const file of held) await composer.addAttachment(file);
-              // A tick, so the store holds the restored text before the send reads it.
-              window.setTimeout(() => latest.current.send(), 0);
-            },
-            files,
-          );
-        } else {
-          void steerFromComposer(composer, where, said);
-        }
+        // ⌘⏎ is the same call with one word changed: the server holds it until the turn ends.
+        void steerFromComposer(composer, where, said, queueIt ? "after" : "now");
         return;
       }
       // Nothing running (or nothing to say): an ordinary send, which is what both keys mean

@@ -10,7 +10,8 @@ import { fetchConversation, fetchLiveTurns } from "@/lib/backend";
 import { useFilePanel } from "@/lib/file-panel";
 import type { ActivityItem } from "@/lib/backend/activity";
 import { subscribe } from "@/lib/backend/events";
-import { useBoardOverlay, type OpenBoard } from "@/lib/design/board-overlay";
+import { useColumnWiden } from "@/lib/column";
+import { useCanvasHost } from "@/lib/design/canvas-panel";
 import { indexSettled, pluginSurfaces, watchPluginSurfaces, type PluginSurface } from "@/lib/plugin-index";
 import { keys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
@@ -26,15 +27,14 @@ import { cn } from "@/lib/utils";
  * **Tabs, not a stack.** It used to stack every attached panel and share the height between
  * them, so a Browser with nothing loaded took half the column from the Work panel beside it, and
  * three open panels were three slivers. Now the column is one surface at full height and a 44px
- * row above it: Activity · Context · Browser · Canvas · Files, a dot on a tab with something live
+ * row above it: Activity · Browser · Canvas · Files, a dot on a tab with something live
  * in it, and a button that opens the column across the whole tab.
  *
  * A tab is shown by *attaching* its surface — the same `attach` the header button and the store's
  * `open` use — so what a tab draws is still `workspace.surfaceBody`, the one switch every surface
- * goes through, and nothing here renders a surface of its own. Canvas is the exception and says
- * so: the board is a window-sized canvas with no body that fits a column, so its tab opens the
- * board instead of filling this one. Files used to be the second exception — it opened the control
- * panel's page of his whole folder — and is a column now: the chat's project folder, and only that.
+ * goes through, and nothing here renders a surface of its own. Canvas used to be the exception —
+ * its tab opened the board over the whole window, hiding the chat it was about — and is a column
+ * now like the rest: the designs this chat showed, with the expand button for the whole tab.
  *
  * **Deliberately not a second tiling tree.** No nesting, no drag-to-split. The outer tree already
  * answers "two things side by side", and answering it twice, differently, in two places, is how a
@@ -125,6 +125,7 @@ function slotOf(key: string): Slot | null {
   if (key === "context" || key.startsWith("context@")) return "context";
   if (key === "browser" || key.startsWith("browser@")) return "browser";
   if (key === "files" || key.startsWith("files@")) return "files";
+  if (key === "canvas" || key.startsWith("canvas@")) return "canvas";
   const plugin = /^plugin:([^/@#]+)\/([^/@#]+)/.exec(key);
   if (plugin) return `plugin:${plugin[1]}/${plugin[2]}`;
   return null;
@@ -232,6 +233,22 @@ export function Companions({
     const files = panels.find((one) => slotOf(one.key) === "files");
     if (files) setPicked(files.key);
   }
+  /* The same for the canvas. */
+  const hostKey = tabKey({ surface: "chat", conversationId: memo });
+  const canvas = useCanvasHost(hostKey);
+  const [canvasSeen, setCanvasSeen] = useState(canvas.asked);
+  if (canvasSeen !== canvas.asked) {
+    setCanvasSeen(canvas.asked);
+    const shownCanvas = panels.find((one) => slotOf(one.key) === "canvas");
+    if (shownCanvas) setPicked(shownCanvas.key);
+  }
+  /* And he can ask for the column across the whole tab (`full: true` on a show). */
+  const widen = useColumnWiden((state) => state.asks[hostKey] ?? 0);
+  const [widenSeen, setWidenSeen] = useState(widen);
+  if (widenSeen !== widen) {
+    setWidenSeen(widen);
+    setExpanded(true);
+  }
   useEffect(() => {
     if (picked) PICKED.set(memo, picked);
   }, [memo, picked]);
@@ -331,14 +348,21 @@ export function Companions({
     ...panels
       .filter((one) => {
         const slot = slotOf(one.key);
-        return slot !== "activity" && slot !== "context" && slot !== "browser" && slot !== "files";
+        return slot !== "activity" && slot !== "context" && slot !== "browser" && slot !== "files" && slot !== "canvas";
       })
       .map((one): Tab => {
         const slot = slotOf(one.key) ?? "";
         const plugin = /^plugin:([^/]+)\//.exec(slot)?.[1];
         return { id: one.key, label: one.title, panel: one, closable: true, ...(plugin ? { plugin } : {}) };
       }),
-    { id: "canvas", label: "Canvas" },
+    /* The designs this chat showed. Attached like Files; with nothing shown yet it is greyed out
+     * (see `LiveRow`) rather than opening an empty board. */
+    {
+      id: "canvas",
+      label: "Canvas",
+      panel: bySlot("canvas"),
+      attach: bound && canvas.board ? { surface: "canvas", conversationId } : undefined,
+    },
     /* The project's folder. Attached like Browser, so it fills the column rather than leaving the
      * chat for a page about every project at once. */
     {
@@ -507,14 +531,6 @@ type RowProps = {
   about?: string;
 };
 
-/** The last board opened in this window, for the Canvas tab. One slot for the window, because the
- *  board overlay is one for the window. (A chat's tab used to open the board of the task it was
- *  working; tasks went with the project board, and a board now comes with its designs.) */
-let lastBoard: OpenBoard | null = null;
-useBoardOverlay.subscribe((state) => {
-  if (state.open) lastBoard = state.open;
-});
-
 /**
  * The row, with what is live in it and the one tab that opens a screen instead.
  *
@@ -526,8 +542,6 @@ function LiveRow({
   conversationId,
   ...row
 }: RowProps & { conversationId: string }) {
-  const showBoard = useBoardOverlay((state) => state.show);
-
   // Every one of these is a key something else on screen already holds — the Activity cards, the
   // header, the pane — so the row adds a subscriber to each, not a request.
   const { data: liveTurns = [] } = useQuery({ queryKey: keys.liveTurns(), queryFn: fetchLiveTurns });
@@ -569,8 +583,6 @@ function LiveRow({
   const turnLive = liveTurns.includes(conversationId);
   const activity: Live = turnLive || processes.some((one) => one.alive) ? "working" : null;
 
-  const canvas: OpenBoard | null = lastBoard;
-
   const tabs = row.tabs.map((tab): Tab => {
     switch (tab.id) {
       case "activity":
@@ -578,13 +590,9 @@ function LiveRow({
       case "browser":
         return { ...tab, live: using.has(BROWSING) && turnLive ? "working" : null };
       case "canvas":
-        return canvas
-          ? {
-              ...tab,
-              act: () => showBoard(canvas),
-              title: canvas.title ? `Open the canvas: ${canvas.title}` : "Open the last canvas",
-            }
-          : { ...tab, disabled: true, title: "No designs to show yet — the canvas opens once he shows you some" };
+        return tab.panel || tab.attach
+          ? tab
+          : { ...tab, disabled: true, title: "No designs in this chat yet — the canvas opens once he shows you some" };
       case "files":
         return { ...tab, title: "This chat's project files" };
       default:

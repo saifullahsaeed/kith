@@ -1,266 +1,441 @@
 /**
- * Ranking a catalogue of four hundred models, so nobody has to go and read about them
- * somewhere else.
+ * Finding a model in a catalogue of four hundred, so nobody has to go and read about
+ * them somewhere else.
  *
- * The picker used to sort on one axis — agentic ability — because that is what Kith
- * does, and stop there. Which is right for "what should he think with" and useless for
- * the question people actually arrive with, which is "what is worth trying today". Those
- * are different orders: on the current catalogue the best coder is fourth on agentic
- * ability, the best agentic model is fifth on coding, and the best value on either is in
- * neither top ten. One sort cannot answer all three, so the axis is a control.
+ * Two different acts, kept apart because they behave differently:
  *
- * Every number here comes from the provider — Artificial Analysis' three indices and
- * Design Arena's head-to-head ranks, both carried in OpenRouter's catalogue — except
- * `value`, which is arithmetic on prices they publish and is defined in full below. None
- * of it is a judgement of ours dressed as data.
+ *  - an **order** answers "best by which measure". There is only ever one, it is the
+ *    column you clicked, and clicking it again turns it over.
+ *  - a **narrowing** answers "must be like this". They combine — every one you add is
+ *    another condition — which is how "a cheap Google model from this quarter that takes
+ *    images" stops being a question you answer by reading 384 rows.
+ *
+ * Every number here comes from the provider — Artificial Analysis' indices and Design
+ * Arena's head-to-head ranks, both carried in OpenRouter's catalogue — except `value`,
+ * which is one division on two of them and is defined in full below. None of it is a
+ * judgement of ours dressed as data.
  */
 
 import type { ModelOption } from "@/lib/backend";
 
 /**
- * What a million tokens of work actually costs, for the mix Kith runs.
+ * What a million tokens of work costs, for the mix Kith runs.
  *
  * Not the input price, which is the number everyone quotes and the least true: a turn
- * bills output at four to five times input, and every request Kith sends is cached, so
- * most of a warm round's prompt is billed at the read rate rather than the input rate.
- * Ranking on the input price alone puts the dearest model in the catalogue at the top of
- * a "cheapest" list.
- *
- * So: the prompt side is priced at the cache-read rate where the provider quotes one,
- * and the two sides are blended 1:4 to match how a turn actually bills. It is an
- * estimate and it is stated as one — but it is the same estimate for every row, which is
- * all a ranking needs.
+ * bills output at four to five times input, and every request is cached, so most of a
+ * warm round's prompt is billed at the read rate. The server works it out (cached input
+ * and output blended 1:4) because its recommendations rank on the same figure, and two
+ * copies of that arithmetic would one day disagree.
  */
 export function turnCost(model: ModelOption): number | null {
-  const out = model.completionPerMTok;
-  const inp = model.cacheReadPerMTok ?? model.promptPerMTok;
-  if (out === null || inp === null) return null;
-  const blended = (inp + 4 * out) / 5;
-  return blended > 0 ? blended : null;
+  return model.turnCost;
 }
 
-/** Coding ability per dollar of that turn — "most valuable coder", as a number. */
+/** Intelligence per dollar of that turn — "is it worth what it costs", as a number. */
 export function value(model: ModelOption): number | null {
-  const cost = turnCost(model);
-  if (cost === null || model.codingIndex === null) return null;
-  return model.codingIndex / cost;
+  if (model.turnCost === null || model.intelligenceIndex === null) return null;
+  return model.intelligenceIndex / model.turnCost;
 }
 
-/** One way to order the catalogue, and the column that proves the order. */
-export interface Ranking {
+/* ── Orders ───────────────────────────────────────────────────────────── */
+
+/** One way to order the catalogue, and the column that shows the number it ordered on. */
+export interface Order {
   key: string;
+  /** The column heading. */
   label: string;
-  /** What the ranking is *for*, in a line. Shown under the table rather than in a
-   *  tooltip: the reason to pick this axis is not something you can hover to discover. */
+  /** What the order is *for*, in a line — shown under the table for the active one. */
   hint: string;
-  /** How to sort. Higher is better, and null sorts last — a model with no measurement
-   *  must not outrank one that was measured and scored badly. */
+  /** Which end comes first on the first click: ability and recency read best high-first,
+   *  price reads best low-first. */
+  first: "high" | "low";
+  /** The number being ordered on. Null sorts last whichever way the column is turned —
+   *  a model nobody measured must not outrank one that was measured and did badly, and
+   *  must not lead a "lowest first" list either. */
   score: (model: ModelOption) => number | null;
-  /** The third numeric column, which follows the sort so the order is always visible.
-   *  Coding and agentic have columns of their own and never move. */
-  column: { label: string; of: (model: ModelOption) => string };
+  /** That number as the cell shows it. */
+  of: (model: ModelOption) => string;
+  /** Needs published scores. Hidden on a catalogue that has none, where it would be a
+   *  column of dashes. */
+  measured?: boolean;
 }
 
-const INTELLIGENCE = {
-  label: "intel",
-  of: (m: ModelOption) => (m.intelligenceIndex === null ? "—" : m.intelligenceIndex.toFixed(1)),
-};
+const points = (score: number | null) => (score === null ? "—" : score.toFixed(0));
 
-export const RANKINGS: Ranking[] = [
-  {
-    key: "coding",
-    label: "Coding",
-    hint: "Artificial Analysis' coding index. The one to sort by when the question is what to write code with.",
-    score: (m) => m.codingIndex,
-    column: INTELLIGENCE,
-  },
-  {
-    key: "agentic",
-    label: "Agentic",
-    hint: "How well it sustains multi-step tool use — which is the whole of what Kith does, whatever else it is good at.",
-    score: (m) => m.agenticIndex,
-    column: INTELLIGENCE,
-  },
+export const ORDERS: Order[] = [
   {
     key: "intelligence",
-    label: "Intelligence",
-    hint: "The general index, across reasoning, maths and knowledge rather than code alone.",
+    label: "Intel",
+    hint: "Artificial Analysis' intelligence index — general ability across reasoning, knowledge and code. The widest-measured score there is.",
+    first: "high",
     score: (m) => m.intelligenceIndex,
-    column: INTELLIGENCE,
+    of: (m) => points(m.intelligenceIndex),
+    measured: true,
+  },
+  {
+    key: "coding",
+    label: "Code",
+    hint: "The coding-agent index: how well it sees a programming job through with tools, which is most of what Kith does. Measured for far fewer models.",
+    first: "high",
+    score: (m) => m.codingIndex,
+    of: (m) => points(m.codingIndex),
+    measured: true,
   },
   {
     key: "value",
     label: "Value",
-    hint: "Coding index per dollar, priced on a cached 1:4 in/out turn — the best coder you are not overpaying for.",
+    hint: "Intelligence points per dollar of work. Left alone this favours whatever is nearly free — set a minimum score beside it and it becomes “the cheapest model that is good enough”.",
+    first: "high",
     score: value,
-    column: {
-      label: "pts/$",
-      of: (m) => {
-        const points = value(m);
-        return points === null
-          ? "—"
-          : points < 10
-            ? points.toFixed(1)
-            : Math.round(points).toString();
-      },
+    of: (m) => {
+      const worth = value(m);
+      return worth === null ? "—" : worth < 10 ? worth.toFixed(1) : Math.round(worth).toString();
     },
-  },
-  {
-    key: "cheapest",
-    label: "Cheapest",
-    hint: "By what a turn costs rather than by the input price, which is the number that flatters the dearest models.",
-    score: (m) => {
-      const cost = turnCost(m);
-      return cost === null ? null : -cost;
-    },
-    column: INTELLIGENCE,
-  },
-  {
-    key: "arena",
-    label: "Arena",
-    hint: "Design Arena: head-to-head battles judged by people, not an index. Best placing across every category.",
-    // Rank 1 is best, so it inverts — and a model with no placing must sort last
-    // rather than first, which is what the raw number would do.
-    score: (m) => (m.arena ? -m.arena.rank : null),
-    column: {
-      label: "arena",
-      of: (m) => (m.arena ? `#${m.arena.rank}` : "—"),
-    },
+    measured: true,
   },
   {
     key: "context",
     label: "Context",
     hint: "How much he can hold at once. Past a point this stops mattering; below it nothing else does.",
+    first: "high",
     score: (m) => m.context,
-    column: { label: "ctx", of: (m) => (m.context ? `${Math.round(m.context / 1000)}K` : "—") },
+    of: (m) => formatTokens(m.context),
   },
   {
-    key: "new",
-    label: "Newest",
+    key: "price",
+    label: "In / out",
+    hint: "By what a million tokens of work costs — cached input and output blended 1:4 — rather than by the input price, which flatters the dearest models.",
+    first: "low",
+    // Unpriced is unknown, not cheapest. Free is a real price and does come first.
+    score: (m) =>
+      m.turnCost ?? (m.promptPerMTok === 0 && m.completionPerMTok === 0 ? 0 : null),
+    of: () => "",
+  },
+  {
+    key: "released",
+    label: "Released",
     hint: "Release date. The honest answer to “what should I try today” when everything else is a tie.",
-    score: (m) => (m.releasedOn ? Date.parse(m.releasedOn) : null),
-    column: { label: "released", of: (m) => (m.releasedOn ? m.releasedOn.slice(0, 7) : "—") },
+    first: "high",
+    score: (m) => released(m),
+    of: (m) => (m.releasedOn ? m.releasedOn.slice(0, 7) : "—"),
   },
 ];
+
+/** The catalogue as the provider listed it — what there is to go on when nothing is measured. */
+export const AS_LISTED: Order = {
+  key: "listed",
+  label: "",
+  hint: "",
+  first: "high",
+  score: () => null,
+  of: () => "",
+};
+
+function released(model: ModelOption): number | null {
+  if (!model.releasedOn) return null;
+  const at = Date.parse(model.releasedOn);
+  return Number.isNaN(at) ? null : at;
+}
+
+function formatTokens(tokens: number | null): string {
+  if (!tokens) return "—";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  return `${Math.round(tokens / 1000)}K`;
+}
 
 /**
  * Order the catalogue, unmeasured models last.
  *
- * Stable within a tie on the provider's own order, which is already ranked — so two
- * models on the same score keep the ordering the provider gave them rather than an
- * arbitrary one, and the list does not reshuffle under you between renders.
+ * `turned` flips the order's natural direction — but never moves the unknowns, which
+ * stay at the bottom either way. Stable within a tie on the provider's own order, so the
+ * list does not reshuffle under you between renders.
  */
-export function rank(models: ModelOption[], by: Ranking): ModelOption[] {
+export function rank(models: ModelOption[], by: Order, turned = false): ModelOption[] {
+  const highFirst = (by.first === "high") !== turned;
   return models
     .map((model, index) => ({ model, index, score: by.score(model) }))
     .sort((a, b) => {
       if (a.score === null && b.score === null) return a.index - b.index;
       if (a.score === null) return 1;
       if (b.score === null) return -1;
-      return b.score - a.score || a.index - b.index;
+      return (highFirst ? b.score - a.score : a.score - b.score) || a.index - b.index;
     })
     .map((entry) => entry.model);
 }
 
-/* ── Filters ──────────────────────────────────────────────────────────────
- *
- * Separate from `RANKINGS`, and the distinction is the point. A ranking answers "best by which
- * measure" and there can only be one at a time; a filter answers "must have this" and they
- * combine. The picker offered only the first, so "a cheap model that takes images and does tool
- * calls" was a question you answered by reading 361 rows.
- *
- * Every one of these reads a field the catalogue already carries and the panel already showed
- * one model at a time — so this is not new data, it is the same data asked as a question.
- * `null` means the provider did not say, and an unknown is never treated as a yes: a filter for
- * tool support must not hand back a model that merely failed to mention it. */
+/* ── Who made it ──────────────────────────────────────────────────────── */
 
-export interface ModelFilter {
+/** `~anthropic/claude-fable-latest` → `anthropic`. Empty where an id has no maker in it,
+ *  which is every local model. */
+export function vendorOf(model: ModelOption): string {
+  const id = model.id.replace(/^~/, "");
+  const slash = id.indexOf("/");
+  return slash === -1 ? "" : id.slice(0, slash);
+}
+
+/**
+ * Each id prefix, under the maker's own name for itself.
+ *
+ * Names arrive as "Anthropic: Claude Fable 5.2", and "Anthropic" reads better in a menu
+ * than the slug. It is also the only thing that says two prefixes are one company:
+ * `meta` and `meta-llama` both call themselves "Meta", and a filter that lists Meta
+ * twice — each with half its models — is asking you to know that history. A prefix whose
+ * models never name a maker keeps its slug.
+ */
+function makers(models: ModelOption[]): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const model of models) {
+    const slug = vendorOf(model);
+    if (!slug || names.has(slug)) continue;
+    const colon = model.name.indexOf(": ");
+    if (colon > 0) names.set(slug, model.name.slice(0, colon));
+  }
+  return names;
+}
+
+export interface Vendor {
+  /** The maker's name, which is also what a narrowing holds. */
+  key: string;
+  label: string;
+  count: number;
+}
+
+/** Everyone with a model in this catalogue, most models first. */
+export function vendorsIn(models: ModelOption[]): Vendor[] {
+  const names = makers(models);
+  const found = new Map<string, Vendor>();
+  for (const model of models) {
+    const slug = vendorOf(model);
+    if (!slug) continue;
+    const label = names.get(slug) ?? slug;
+    const seen = found.get(label);
+    if (seen) seen.count += 1;
+    else found.set(label, { key: label, label, count: 1 });
+  }
+  return [...found.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+/* ── Narrowing ────────────────────────────────────────────────────────── */
+
+/** A choice of one from a short ladder — context, price, age. */
+export interface Step<T> {
+  key: string;
+  label: string;
+  at: T;
+}
+
+/** Context windows worth drawing a line at, in tokens. */
+export const CONTEXT_STEPS: Step<number>[] = [
+  { key: "any", label: "Any context", at: 0 },
+  { key: "128k", label: "128K+ context", at: 128_000 },
+  { key: "200k", label: "200K+ context", at: 200_000 },
+  { key: "400k", label: "400K+ context", at: 400_000 },
+  { key: "1m", label: "1M+ context", at: 1_000_000 },
+];
+
+/** Price ceilings, in dollars per million *input* tokens. Input because a turn re-sends
+ *  its whole history every round, so that is the price a long session is made of — and
+ *  because it is the number people already carry in their heads. */
+export const PRICE_STEPS: Step<number | null>[] = [
+  { key: "any", label: "Any price", at: null },
+  { key: "free", label: "Free", at: 0 },
+  { key: "0.5", label: "Under $0.50 in", at: 0.5 },
+  { key: "2", label: "Under $2 in", at: 2 },
+  { key: "5", label: "Under $5 in", at: 5 },
+];
+
+/** How recently it came out, in days. */
+export const AGE_STEPS: Step<number>[] = [
+  { key: "any", label: "Any age", at: 0 },
+  { key: "30", label: "Last 30 days", at: 30 },
+  { key: "90", label: "Last 3 months", at: 90 },
+  { key: "180", label: "Last 6 months", at: 180 },
+  { key: "365", label: "Last year", at: 365 },
+];
+
+/** A floor on the intelligence index. The first step past "any" asks only that there
+ *  *is* a score: most of a catalogue has none, and an unscored model can only be judged
+ *  by trying it. Paired with the value order this is how you ask for the cheapest model
+ *  that is good enough, with your own idea of enough. */
+export const SCORE_STEPS: Step<number | null>[] = [
+  { key: "any", label: "Any score", at: null },
+  { key: "scored", label: "Has a score", at: 0 },
+  { key: "30", label: "Intel 30+", at: 30 },
+  { key: "40", label: "Intel 40+", at: 40 },
+  { key: "50", label: "Intel 50+", at: 50 },
+  { key: "60", label: "Intel 60+", at: 60 },
+];
+
+/** A yes-or-no requirement. They chain: each one on is another thing the model must be. */
+export interface Requirement {
   key: string;
   label: string;
   /** What it means, and why you would want it. Shown on hover. */
   hint: string;
-  /** Grouped in the bar so mutually-informative ones sit together. */
-  group: "can" | "shape" | "cost";
   matches: (model: ModelOption) => boolean;
 }
 
-/** Context windows worth drawing a line at, in tokens. */
-const BIG_CONTEXT = 200_000;
-/** Dollars per million input tokens, below which a model is cheap to run all day. */
-const CHEAP_IN = 1;
-
-export const FILTERS: ModelFilter[] = [
+/* `null` means the provider did not say, and an unknown is never treated as a yes: a
+ * requirement for tool support must not hand back a model that merely failed to mention it. */
+export const REQUIREMENTS: Requirement[] = [
   {
     key: "tools",
     label: "Tools",
     hint: "Calls tools. Kith is a loop around tool calls, so a model without this cannot do the job at all — unknown does not count as yes.",
-    group: "can",
     matches: (m) => m.supportsTools === true,
   },
   {
     key: "images",
     label: "Images",
     hint: "Takes pictures as input — screenshots, diagrams, a photo of a whiteboard.",
-    group: "can",
     matches: (m) => m.supportsImages,
   },
   {
     key: "files",
     label: "Files",
     hint: "Takes files directly, rather than needing their text pasted in.",
-    group: "can",
     matches: (m) => m.supportsFiles,
   },
   {
     key: "reasoning",
     label: "Reasoning",
     hint: "Has a thinking budget an effort setting can actually move. On anything else the Thinking control means nothing.",
-    group: "can",
     matches: (m) => m.supportsReasoning,
   },
   {
     key: "open",
     label: "Open weights",
     hint: "The weights are published, so the model can outlive whoever is serving it today.",
-    group: "shape",
     matches: (m) => m.openWeights,
-  },
-  {
-    key: "big-context",
-    label: "200K+ context",
-    hint: "A window big enough to hold a long conversation without folding it into notes every turn.",
-    group: "shape",
-    matches: (m) => (m.context ?? 0) >= BIG_CONTEXT,
-  },
-  {
-    key: "staying",
-    label: "Not retiring",
-    hint: "No withdrawal date announced. A model with one will stop answering on a day already in the calendar.",
-    group: "shape",
-    matches: (m) => !m.retiresOn,
-  },
-  {
-    key: "cheap",
-    label: "Under $1/M in",
-    hint: "Cheap enough to leave running. Input price is the one that matters here, because a turn re-sends its whole history every round.",
-    group: "cost",
-    matches: (m) => m.promptPerMTok !== null && m.promptPerMTok < CHEAP_IN,
   },
   {
     key: "cached",
     label: "Quotes caching",
     hint: "Publishes a cached-read price. Kith caches every request, so on a warm round most of the prompt bills at that rate — usually a tenth of input.",
-    group: "cost",
     matches: (m) => m.cacheReadPerMTok !== null,
+  },
+  {
+    key: "staying",
+    label: "Not retiring",
+    hint: "No withdrawal date announced. A model with one will stop answering on a day already in the calendar.",
+    matches: (m) => !m.retiresOn,
   },
 ];
 
-/** Everything that passes every chosen filter. AND, not OR: each one you add is another
- *  requirement, which is what makes them worth chaining. */
-export function applyFilters(models: ModelOption[], chosen: ReadonlySet<string>): ModelOption[] {
-  if (chosen.size === 0) return models;
-  const active = FILTERS.filter((one) => chosen.has(one.key));
-  return models.filter((model) => active.every((one) => one.matches(model)));
+/** Everything the list is narrowed by, as one value — so it can be counted, cleared and tested. */
+export interface Narrowing {
+  /** Words to find in the name or the id. */
+  query: string;
+  /** Makers to keep, by the name `vendorsIn` lists them under. Empty keeps everyone. */
+  vendors: ReadonlySet<string>;
+  /** Keys into the four ladders. */
+  context: string;
+  price: string;
+  age: string;
+  score: string;
+  /** Keys into `REQUIREMENTS`. */
+  must: ReadonlySet<string>;
+  /** Hide other names for a model already in the list — see `otherNamesIn`. */
+  baseOnly: boolean;
+}
+
+export const NO_NARROWING: Narrowing = {
+  query: "",
+  vendors: new Set(),
+  context: "any",
+  price: "any",
+  age: "any",
+  score: "any",
+  must: new Set(),
+  baseOnly: false,
+};
+
+/** How many conditions are on, not counting the search words — for "clear 3 filters". */
+export function narrowedBy(by: Narrowing): number {
+  return (
+    by.vendors.size +
+    by.must.size +
+    (by.context !== "any" ? 1 : 0) +
+    (by.price !== "any" ? 1 : 0) +
+    (by.age !== "any" ? 1 : 0) +
+    (by.score !== "any" ? 1 : 0)
+  );
+}
+
+/**
+ * The ids that are only another name for a model already listed.
+ *
+ * Two kinds. An alias (`~vendor/x-latest`) points at a real model and wears its scores.
+ * A twin (`vendor/x:free`, `vendor/x:tee`) is the same weights served differently, and
+ * counts only when `vendor/x` is itself in the catalogue — a model that exists *only* as
+ * `:free` is not a duplicate of anything, and a local tag like `llama3:8b` is simply how
+ * that model is spelled. Both sit beside the original on every score, so a leaderboard
+ * that shows them is the same model two or three times before the next one starts.
+ */
+export function otherNamesIn(models: ModelOption[]): Set<string> {
+  const ids = new Set(models.map((model) => model.id));
+  const out = new Set<string>();
+  for (const model of models) {
+    const colon = model.id.lastIndexOf(":");
+    if (model.aliasOf || (colon > 0 && ids.has(model.id.slice(0, colon)))) out.add(model.id);
+  }
+  return out;
+}
+
+const DAY = 86_400_000;
+
+/** Everything that passes every condition. AND throughout, except among makers, where
+ *  ticking two means either. */
+export function narrow(
+  models: ModelOption[],
+  by: Narrowing,
+  now: number = Date.now(),
+): ModelOption[] {
+  const needle = by.query.trim().toLowerCase();
+  const minContext = CONTEXT_STEPS.find((step) => step.key === by.context)?.at ?? 0;
+  const ceiling = PRICE_STEPS.find((step) => step.key === by.price)?.at ?? null;
+  const days = AGE_STEPS.find((step) => step.key === by.age)?.at ?? 0;
+  const floor = SCORE_STEPS.find((step) => step.key === by.score)?.at ?? null;
+  const required = REQUIREMENTS.filter((one) => by.must.has(one.key));
+  const others = by.baseOnly ? otherNamesIn(models) : null;
+  const names = by.vendors.size > 0 ? makers(models) : null;
+
+  return models.filter((model) => {
+    if (others?.has(model.id)) return false;
+    if (
+      needle &&
+      !model.id.toLowerCase().includes(needle) &&
+      !model.name.toLowerCase().includes(needle)
+    ) {
+      return false;
+    }
+    if (names) {
+      const slug = vendorOf(model);
+      if (!by.vendors.has(names.get(slug) ?? slug)) return false;
+    }
+    if (minContext > 0 && (model.context ?? 0) < minContext) return false;
+    if (ceiling !== null) {
+      // An unknown price is not a low one. "Free" means both sides are, not just input.
+      if (model.promptPerMTok === null) return false;
+      if (ceiling === 0) {
+        if (model.promptPerMTok !== 0 || model.completionPerMTok !== 0) return false;
+      } else if (model.promptPerMTok >= ceiling) return false;
+    }
+    if (days > 0) {
+      const at = released(model);
+      if (at === null || now - at > days * DAY) return false;
+    }
+    if (floor !== null && (model.intelligenceIndex === null || model.intelligenceIndex < floor)) {
+      return false;
+    }
+    return required.every((one) => one.matches(model));
+  });
+}
+
+/** Out in the last three weeks — new enough that you may not have heard of it. */
+export function isNew(model: ModelOption, now: number = Date.now()): boolean {
+  const at = released(model);
+  return at !== null && now - at <= 21 * DAY && now >= at;
 }
 
 /** What a model can be given and what it can do, as short words for a row. */
@@ -272,4 +447,21 @@ export function capabilitiesOf(model: ModelOption): string[] {
   if (model.supportsReasoning) out.push("reasoning");
   if (model.openWeights) out.push("open");
   return out;
+}
+
+/** Every published score as a label and a number, the headline ones first.
+ *  `coding_agent` → "Coding agent": the provider's own name for it, made readable. */
+export function scoresOf(model: ModelOption): { key: string; label: string; score: number }[] {
+  const lead = ["intelligence", "coding_agent", "engineering"];
+  return Object.entries(model.scores)
+    .map(([key, score]) => ({
+      key,
+      label: (key.charAt(0).toUpperCase() + key.slice(1)).replaceAll("_", " "),
+      score,
+    }))
+    .sort((a, b) => {
+      const [ia, ib] = [lead.indexOf(a.key), lead.indexOf(b.key)];
+      if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+      return a.label.localeCompare(b.label);
+    });
 }

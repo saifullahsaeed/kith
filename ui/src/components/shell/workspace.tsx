@@ -1,4 +1,7 @@
 import { BoardOverlay, DesignBoardPage } from "@/components/design/board-overlay";
+import { CanvasPanel, hostForConversation, showCanvasIn } from "@/components/design/canvas-panel";
+import { useShowing, type ShowRequest } from "@/lib/design/use-showing";
+import { Lightbox } from "@/components/assistant-ui/lightbox";
 import { lazyScreen } from "@/lib/lazy-screen";
 import { ScreenClose } from "@/components/ui/screen-close";
 import {
@@ -49,6 +52,7 @@ import {
 } from "@/lib/agent-views";
 import { OpenConversation } from "@/lib/open-conversation";
 import { FileHost, fileHostFor, setFileHostInFront } from "@/lib/file-panel";
+import { useColumnWiden } from "@/lib/column";
 import { useDrafts, useDraftedTabs } from "@/lib/drafts";
 import {
   BOUND,
@@ -398,7 +402,39 @@ export function Workspace({
   );
   /* Effects a plugin asks Kith to perform — opening its own tab, so far. See `use-host-effects`
    * for why this is the renderer's job and the dead end it closes. */
-  useHostEffects(conversationId, openFromTurn);
+  /* His `show` with files that are not pictures: into the Files panel of the tab his turn is in —
+   * the conductor's, when it is one of its agents on screen. */
+  const openFilesFromTurn = useCallback(
+    (files: string[], full: boolean) => {
+      const root = tabConversation;
+      if (!root) return false;
+      const hostKey = tabKey({ surface: "chat", conversationId: root });
+      const host = fileHostFor(hostKey, () =>
+        useLayout.getState().attach(hostKey, { surface: "files", conversationId: root }),
+      );
+      for (const file of files) host.open(file);
+      if (full) useColumnWiden.getState().widen(hostKey);
+      return true;
+    },
+    [tabConversation],
+  );
+  useHostEffects(conversationId, openFromTurn, undefined, openFilesFromTurn);
+
+  /* A board he shows opens in the column of the tab that holds his conversation — or that is
+   * showing it, for an agent. Not on screen anywhere: nothing opens (see `hostForConversation`). */
+  const openShown = useCallback(
+    ({ conversation, root, board, full }: ShowRequest) => {
+      const chats = panesOf(useLayout.getState().tree)
+        .flatMap((one) => one.tabs)
+        .filter((tab) => tab.surface === "chat")
+        .map((tab) => tab.conversationId ?? "")
+        .filter(Boolean);
+      const host = hostForConversation(conversation, chats, useAgentViews.getState().views, root);
+      if (host) showCanvasIn(host, board, full);
+    },
+    [],
+  );
+  useShowing(openShown);
 
   const inbox = useMessages();
 
@@ -636,6 +672,15 @@ export function Workspace({
             </ErrorBoundary>
           );
 
+        case "canvas":
+          /* The board this tab's column was given, keyed by the tab (see `renderSurface`, which
+           * hands it the tab's conversation even while an agent is on screen). */
+          return (
+            <ErrorBoundary where="The canvas" compact>
+              <CanvasPanel host={tabKey({ surface: "chat", conversationId: ref.conversationId ?? "" })} />
+            </ErrorBoundary>
+          );
+
         case "context":
           return (
             <ErrorBoundary where="The context breakdown">
@@ -731,8 +776,12 @@ export function Workspace({
               host,
               held.map((one) => {
                 const key = tabKey(one);
+                // The canvas is the tab's, not the conversation's on screen: an agent's designs are
+                // put in the column of the tab it is shown in, and stay there when you switch back.
                 const about =
-                  shown && BOUND.has(one.surface) ? ({ ...one, conversationId: shown } as TabRef) : one;
+                  shown && BOUND.has(one.surface) && one.surface !== "canvas"
+                    ? ({ ...one, conversationId: shown } as TabRef)
+                    : one;
                 return {
                   key,
                   // The bare surface name: which conversation it is about is the tab it is sitting
@@ -937,6 +986,9 @@ export function Workspace({
            * window, so it lives here — above the panes, outside anything that unmounts when you
            * look somewhere else. */}
           <BoardOverlay />
+          {/* Any picture in the thread, full screen — portalled to the body, so it covers a live
+              browser page as well. */}
+          <Lightbox />
           {/* The agent tree, for the same reason: it is asked for from the title bar and the
               sidebar, and belongs to neither. */}
           <AgentTreeHost onOpen={openConversation} />

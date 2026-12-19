@@ -465,6 +465,9 @@ async function renderToText(target: string): Promise<string> {
     },
   });
 
+  // Never heard: a page read for its words has no business playing sound at you.
+  window.webContents.setAudioMuted(true);
+
   const stopwatch = setTimeout(() => {
     if (!window.isDestroyed()) window.destroy();
   }, TOTAL_TIMEOUT_MS);

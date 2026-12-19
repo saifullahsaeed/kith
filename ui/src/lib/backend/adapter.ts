@@ -237,18 +237,12 @@ export function createBackendAdapter(conversation?: {
        * Held back by `queueSend`: ⌘⏎ means "wait your turn", so it skips this and posts
        * normally once the run is over.
        */
-      /* ⌘⏎ waits for the running turn to finish before this one starts.
-       *
-       * Steering is NOT done here, and that is the whole design: reaching this function at all
-       * means `performRoundtrip` has already run, and its first line aborts the turn in flight.
-       * A steer routed through the runtime would kill the work it was meant to redirect. So the
-       * keystroke steers directly, and ⌘⏎ waits directly — both in `rich-input`, which is where
-       * the intent is.
-       *
-       * There was an `if (takeQueuedFlag()) await waitUntilIdle(...)` here, and it could not fire:
-       * the composer stopped setting that flag when it started calling `holdUntilIdle` itself, so
-       * this branch had been asking a question whose answer could no longer be yes.
-       */
+      /* Neither steering nor queuing is done here, and that is the whole design: reaching this
+       * function at all means `performRoundtrip` has already run, and its first line aborts the
+       * turn in flight. Anything routed through the runtime would kill the work it was meant to
+       * redirect or wait behind. So the keystroke posts to the server's own list directly — ⏎ for
+       * the running turn's next step, ⌘⏎ for after it — from `rich-input`, which is where the
+       * intent is, and the server sends what was queued when the turn ends. */
       const startingIn = conversation?.project?.() ?? null;
       // Taken before the request, which is when the person's wait begins.
       const startedAt = Date.now();
@@ -639,8 +633,7 @@ export async function resumeTurn(
    * declines the stream at its `isRunning` guard.
    *
    * `stream.return()` would not do it for the same reason the leak exists — the generator never
-   * started. Cancelling the body is what actually closes it, which is what `queued-send.ts`
-   * already does on this same endpoint. */
+   * started. Cancelling the body is what actually closes it. */
   const body = response.body;
   return {
     // Read off the response rather than out of the stream: the caller has to know which turn it

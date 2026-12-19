@@ -155,3 +155,32 @@ class TestTheOldNames:
         from kith.tools import aliases
 
         assert aliases.suggest("add_deliverable") == "design"
+
+
+class TestWhere:
+    """Beside the chat by default; the whole window only when he asks for it."""
+
+    def test_beside_the_chat_unless_asked(self, brain, screens):
+        answer = _show(brain, screens / "a-comfortable.html")
+        assert answer["where"] == "beside the chat"
+        assert showing.current()["full"] is False
+
+    def test_the_whole_window_when_asked(self, brain, screens):
+        answer = _show(brain, screens / "a-comfortable.html", full=True)
+        assert answer["where"] == "across their whole window"
+        assert showing.current()["full"] is True
+
+    def test_an_agents_board_names_the_chat_at_the_top_of_its_tree(self, brain, screens, monkeypatch):
+        # The window opens an agent's board beside that chat, whether or not its view is open.
+        from kith.services import agents
+
+        monkeypatch.setattr(agents, "root_of", lambda conversation: "chat-root")
+        with session_context.working_in("agent-3"):
+            _show(brain, screens / "a-comfortable.html")
+        assert showing.current()["conversation"] == "agent-3"
+        assert showing.current()["root"] == "chat-root"
+
+    def test_a_chat_is_its_own_root(self, brain, screens):
+        with session_context.working_in("c-9"):
+            _show(brain, screens / "a-comfortable.html")
+        assert showing.current()["root"] == "c-9"
