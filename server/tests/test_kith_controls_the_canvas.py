@@ -1,0 +1,494 @@
+"""Kith controls a canvas: he opens it, lays it out, fills it frame by frame, and reads it back.
+
+The canvas used to be derived from whatever was last shown, so Kith could put screens in front of
+him but not place, title, group or page anything, and nothing read his notes. The `canvas` tool is
+that control. These pin what its results must say, because the result is what the model reads
+next: the layout as it now is, which frames are still "drawing…", which files turned up on their
+own, what broke when a frame drew, and what he wrote or tweaked since Kith last looked.
+
+Everything goes through `tools.run_tool`, the way a turn calls it, so an error is checked as the
+one sentence the model actually receives.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from kith import tools
+from kith.kernel import changes, session_context
+from kith.services import agents, canvas_frames, canvas_layout, canvases, showing
+from kith.tools import canvas as canvas_tool
+
+
+@pytest.fixture(autouse=True)
+def nothing_held_over():
+    showing.clear()
+    canvas_tool.reset()
+    canvas_frames.reports.clear()
+    yield
+    showing.clear()
+    canvas_tool.reset()
+    canvas_frames.reports.clear()
+
+
+@pytest.fixture
+def published(monkeypatch) -> list[tuple]:
+    said: list[tuple] = []
+    real = changes.publish
+
+    def record(kind, conversation=""):
+        said.append((kind, conversation))
+        real(kind, conversation)
+
+    monkeypatch.setattr(changes, "publish", record)
+    return said
+
+
+def run(db: Path, action: str, **args) -> dict:
+    answer = tools.run_tool("canvas", {"action": action, **args}, db)
+    assert answer["ok"] is True, answer
+    return answer["result"]
+
+
+def refused(db: Path, action: str, **args) -> str:
+    answer = tools.run_tool("canvas", {"action": action, **args}, db)
+    assert answer["ok"] is False, answer
+    error = answer["error"]
+    assert "Traceback" not in error and "\n" not in error, error
+    return error
+
+
+def _bump(path: Path, text: str) -> None:
+    """A rewrite the file's version must see even inside one mtime tick."""
+    path.write_text(text)
+    later = time.time() + 5
+    os.utime(path, (later, later))
+
+
+def _files(result: dict) -> list[str]:
+    return [one["file"] for one in result["layout"]["artboards"]]
+
+
+# ---------------------------------------------------------------------------------- open
+
+
+def test_open_creates_and_shows(db):
+    with session_context.working_in("c-1"):
+        opened = run(db, "open", title="Sign-in flow")
+
+    slug = opened["canvas"]["slug"]
+    assert slug == "sign-in-flow"
+    assert opened["canvas"]["title"] == "Sign-in flow"
+    folder = Path(opened["canvas"]["folder"])
+    assert folder.is_dir() and (folder / "canvas.json").is_file()
+    assert opened["shown"] is True
+    assert opened["layout"]["artboards"] == []
+    # An empty canvas says what to do next rather than "ok".
+    assert "add" in opened["next"]
+
+    held = showing.current()
+    assert held["kind"] == "canvas"
+    assert held["board"] == slug
+    assert held["conversation"] == "c-1"
+    assert canvases.current("c-1") == slug
+
+    # The same title, in any case, opens what is there rather than making a second one.
+    with session_context.working_in("c-1"):
+        again = run(db, "open", title="sign-in FLOW")
+    assert again["canvas"]["slug"] == slug
+    assert [one["slug"] for one in canvases.list_all()] == [slug]
+
+
+def test_list_names_the_canvases_and_the_current_one(db):
+    with session_context.working_in("c-2"):
+        assert run(db, "list")["canvases"] == []
+        run(db, "open", title="Pricing")
+        listed = run(db, "list")
+    assert [one["title"] for one in listed["canvases"]] == ["Pricing"]
+    assert listed["current"] == "pricing"
+
+
+# ---------------------------------------------------------------------------------- frame by frame
+
+
+def test_add_then_write_frame_by_frame(db):
+    with session_context.working_in("c-3"):
+        opened = run(db, "open", title="Onboarding")
+        added = run(
+            db,
+            "add",
+            artboards=[
+                {"file": "Welcome.dc.html", "title": "Welcome", "size": "desktop"},
+                {"file": "Profile.dc.html", "title": "Profile", "size": "desktop"},
+                {"file": "Done.dc.html", "title": "Done", "size": "desktop"},
+            ],
+        )
+        assert added["drawing"] == ["Welcome.dc.html", "Profile.dc.html", "Done.dc.html"]
+        boards = {one["file"]: one for one in added["layout"]["artboards"]}
+        assert [boards[f]["x"] for f in added["drawing"]] == [0, 1520, 3040]
+        assert all(one["missing"] for one in boards.values())
+        # Where to write them, so the next move is obvious.
+        assert opened["canvas"]["folder"] in added["next"]
+
+        folder = Path(opened["canvas"]["folder"])
+        (folder / "Welcome.dc.html").write_text("<x-dc><h1>Welcome</h1></x-dc>")
+        read = run(db, "read")
+    assert read["drawing"] == ["Profile.dc.html", "Done.dc.html"]
+    assert len(read["drawing"]) == 2
+
+
+def test_an_artboard_path_never_leaves_the_folder(db, tmp_path):
+    outside = tmp_path / "elsewhere.html"
+    outside.write_text("<p>not the canvas's</p>")
+    with session_context.working_in("c-4"):
+        opened = run(db, "open", title="Escapes")
+        folder = Path(opened["canvas"]["folder"])
+        error = refused(db, "add", artboards=[{"file": "../elsewhere.html", "title": "Out"}])
+        assert "folder" in error
+        (folder / "link.html").symlink_to(outside)
+        error = refused(db, "add", artboards=[{"file": "link.html", "title": "Link"}])
+        assert "folder" in error
+        # An absolute path that is inside the folder is the file it names.
+        inside = run(db, "add", artboards=[{"file": str(folder / "Home.dc.html"), "title": "Home"}])
+    assert _files(inside) == ["Home.dc.html"]
+
+
+# ---------------------------------------------------------------------------------- agents
+
+
+def test_an_agent_cannot_move_his_screen(db, monkeypatch, published):
+    monkeypatch.setattr(agents, "is_agent", lambda conversation: conversation == "agent-1")
+    with session_context.working_in("agent-1"):
+        opened = run(db, "open", title="Agent's work")
+        assert opened["shown"] is False
+        assert opened["why"]
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        focused = run(db, "focus", file="A.dc.html")
+    assert focused["shown"] is False
+    assert showing.current() is None
+    # The dot: the window hears a canvas changed, and nothing moves.
+    assert ("canvas", "") in published
+    assert not [one for one in published if one[0] == "showing"]
+
+
+def test_an_unattended_turn_cannot_move_his_screen(db):
+    with session_context.working_in("c-5"), session_context.nobody_watching():
+        opened = run(db, "open", title="Overnight")
+    assert opened["shown"] is False
+    assert showing.current() is None
+
+
+# ---------------------------------------------------------------------------------- old calls
+
+
+@pytest.fixture
+def screens(tmp_path: Path) -> Path:
+    folder = tmp_path / "screens"
+    folder.mkdir()
+    (folder / "a.html").write_text("<title>Option A</title><main>A</main>")
+    (folder / "b.html").write_text("<main>B</main>")
+    return folder
+
+
+def _no_canvas_folders() -> bool:
+    root = canvases.ROOT()
+    made = [p for p in root.iterdir() if not p.name.startswith(".")] if root.is_dir() else []
+    return not made and canvases.list_all() == []
+
+
+@pytest.mark.parametrize(
+    "name,args",
+    [
+        ("show_canvas", {"note": "compare these"}),
+        ("show_board", {"note": "compare these"}),
+        ("design", {"action": "show", "note": "compare these"}),
+    ],
+)
+def test_old_show_calls_still_work(db, screens, name, args):
+    files = [str(screens / "a.html"), str(screens / "b.html")]
+    with session_context.working_in("c-6"):
+        answer = tools.run_tool(name, {**args, "files": files}, db)
+    assert answer["ok"] is True, answer
+    result = answer["result"]
+    assert result["temporary"] is True
+    assert result["canvas"]["slug"].startswith("adhoc-")
+    assert result["canvas"]["title"] == "compare these"
+    # Says it is not kept, and how to keep it.
+    assert "open" in result["next"] and "title" in result["next"]
+    assert "`canvas`" in result["note"]
+
+    held = showing.current()
+    assert held["kind"] == "canvas"
+    assert held["board"] == result["canvas"]["slug"]
+    assert [one["file"] for one in held["designs"]] == files
+    assert held["designs"][0]["title"] == "Option A"
+    assert held["note"] == "compare these"
+    # A temporary view: no canvas folder, and the conversation's current canvas is untouched.
+    assert _no_canvas_folders()
+    assert canvases.current("c-6") is None
+
+
+def test_a_relative_old_path_is_the_project_s(db):
+    from kith.infra.workspace import paths
+
+    base = paths.base_dir()
+    (base / "screens").mkdir(parents=True, exist_ok=True)
+    (base / "screens" / "x.html").write_text("<p>x</p>")
+    answer = tools.run_tool("show_canvas", {"files": ["screens/x.html"]}, db)
+    assert answer["ok"] is True, answer
+    assert [one["file"] for one in showing.current()["designs"]] == [
+        str((base / "screens" / "x.html").resolve())
+    ]
+
+
+def test_an_old_call_naming_a_missing_file_says_which(db, screens):
+    answer = tools.run_tool("show_canvas", {"files": [str(screens / "nope.html")]}, db)
+    assert answer["ok"] is False
+    assert "nope.html" in answer["error"]
+    assert showing.current() is None
+
+
+def test_files_open_a_temporary_view_even_with_a_title(db, screens):
+    """A translated old call carries a title (its note); it must never make a saved canvas."""
+    with session_context.working_in("c-7"):
+        result = run(db, "open", title="Looks", files=[str(screens / "a.html")])
+    assert result["temporary"] is True
+    assert _no_canvas_folders()
+
+
+# ---------------------------------------------------------------------------------- read
+
+
+def test_read_reports_frame_errors(db):
+    with session_context.working_in("c-8"):
+        opened = run(db, "open", title="Broken things")
+        slug = opened["canvas"]["slug"]
+        folder = Path(opened["canvas"]["folder"])
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        (folder / "A.dc.html").write_text("<x-dc>{{missing.hole}}</x-dc>")
+
+        # Nothing has drawn it yet: said once, with what to do instead.
+        before = run(db, "read")
+        assert before["frames"]["A.dc.html"]["rendered"] is False
+        assert "check_design.py" in before["window"]
+        # The whole shape, even with nothing in it: what he is looking at arrives with the view
+        # context, and until then is None.
+        assert before["looking_at"] is None
+        assert before["stickies_since"] == [] and before["tweaked"] == []
+
+        canvas = canvases.load(slug)
+        version = canvas_frames.file_versions(canvas)["A.dc.html"]
+        canvas_frames.report(
+            slug, "A.dc.html", version, [{"kind": "hole", "message": "missing.hole is unknown"}], True, 900
+        )
+        read = run(db, "read")
+        assert read["frames"]["A.dc.html"] == {
+            "rendered": True,
+            "errors": [{"kind": "hole", "message": "missing.hole is unknown"}],
+            "overflow": True,
+        }
+        assert "window" not in read
+
+        # Rewritten: the report is about the old file, so it has not drawn yet.
+        _bump(folder / "A.dc.html", "<x-dc><h1>fixed</h1></x-dc>")
+        stale = run(db, "read")
+        assert stale["frames"]["A.dc.html"]["rendered"] is False
+
+        fresh = canvas_frames.file_versions(canvases.load(slug))["A.dc.html"]
+        canvas_frames.report(slug, "A.dc.html", fresh, [], False, 900)
+        drawn = run(db, "read")
+    assert drawn["frames"]["A.dc.html"] == {"rendered": True, "errors": [], "overflow": False}
+
+
+def test_read_reports_his_stickies_once(db):
+    with session_context.working_in("c-9"):
+        opened = run(db, "open", title="Critique")
+        slug = opened["canvas"]["slug"]
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        # Kith's own sticky is not his.
+        run(db, "note", notes=[{"text": "why this row", "near": "A.dc.html", "kind": "sticky"}])
+
+        # As the window's PATCH writes it: stamped as his.
+        canvases.update(
+            slug,
+            lambda index: canvas_layout.notes(
+                index, [{"text": "too dense", "near": "A.dc.html", "by": "you"}]
+            ),
+        )
+        first = run(db, "read")
+        assert [one["text"] for one in first["stickies_since"]] == ["too dense"]
+        assert first["stickies_since"][0]["near"] == "A.dc.html"
+
+        second = run(db, "read")
+        assert not second.get("stickies_since")
+
+        mine = next(i for i, n in canvases.load(slug).index["notes"].items() if n.get("by") == "you")
+        canvases.update(
+            slug,
+            lambda index: canvas_layout.notes(index, [{"id": mine, "text": "far too dense", "by": "you"}]),
+        )
+        third = run(db, "read")
+    assert [one["text"] for one in third["stickies_since"]] == ["far too dense"]
+
+
+def test_read_reports_props_he_tweaked_but_not_kiths(db):
+    with session_context.working_in("c-10"):
+        opened = run(db, "open", title="Tweaks")
+        slug = opened["canvas"]["slug"]
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}, {"file": "B.dc.html", "title": "B"}])
+        run(db, "read")
+
+        run(db, "tweak", artboards=[{"file": "A.dc.html", "props": {"dense": True}}])
+        canvases.update(
+            slug,
+            lambda index: canvas_layout.tweak(index, [{"file": "B.dc.html", "props": {"accent": "teal"}}]),
+        )
+        read = run(db, "read")
+        assert read["tweaked"] == [{"file": "B.dc.html", "props": {"accent": "teal"}}]
+        assert not run(db, "read").get("tweaked")
+
+
+# ---------------------------------------------------------------------------------- remove
+
+
+def test_remove_keeps_files_unless_asked(db):
+    with session_context.working_in("c-11"):
+        opened = run(db, "open", title="Trim")
+        folder = Path(opened["canvas"]["folder"])
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}, {"file": "B.dc.html", "title": "B"}])
+        (folder / "A.dc.html").write_text("<x-dc>A</x-dc>")
+        (folder / "B.dc.html").write_text("<x-dc>B</x-dc>")
+
+        kept = run(db, "remove", files="A.dc.html")
+        assert _files(kept) == ["B.dc.html"]
+        assert (folder / "A.dc.html").is_file()
+        assert "delete" in kept["next"]
+        # Taken off on purpose, so the next call does not put it straight back.
+        after = run(db, "read")
+        assert _files(after) == ["B.dc.html"]
+        assert not after.get("adopted")
+
+        gone = run(db, "remove", files=["B.dc.html"], delete=True)
+        assert gone["deleted"] == ["B.dc.html"]
+        assert not (folder / "B.dc.html").exists()
+
+        # Added again, it is on the canvas again.
+        back = run(db, "add", artboards=[{"file": "A.dc.html", "title": "A again"}])
+    assert _files(back) == ["A.dc.html"]
+
+
+def test_remove_never_deletes_through_a_link(db, tmp_path):
+    outside = tmp_path / "keep-me.html"
+    outside.write_text("<p>keep</p>")
+    with session_context.working_in("c-12"):
+        opened = run(db, "open", title="Links")
+        folder = Path(opened["canvas"]["folder"])
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        (folder / "A.dc.html").write_text("<x-dc>A</x-dc>")
+        (folder / "B.dc.html").symlink_to(folder / "A.dc.html")
+        run(db, "add", artboards=[{"file": "B.dc.html", "title": "B"}])
+        result = run(db, "remove", files=["B.dc.html"], delete=True)
+    assert (folder / "A.dc.html").is_file()
+    assert not result.get("deleted")
+    assert outside.is_file()
+
+
+# ---------------------------------------------------------------------------------- adopt
+
+
+def test_stray_files_are_adopted_and_said(db):
+    with session_context.working_in("c-13"):
+        opened = run(db, "open", title="Strays")
+        folder = Path(opened["canvas"]["folder"])
+        (folder / "Stray.dc.html").write_text("<title>Stray screen</title><x-dc>s</x-dc>")
+        read = run(db, "read")
+        assert read["adopted"] == ["Stray.dc.html"]
+        assert "arrange" in read["next"]
+        assert [one["title"] for one in read["layout"]["artboards"]] == ["Stray screen"]
+        assert not run(db, "read").get("adopted")
+
+        # Written first and then added: the add's own title and size win, not adoption's.
+        (folder / "Second.dc.html").write_text("<title>Ignored</title><x-dc>2</x-dc>")
+        added = run(db, "add", artboards=[{"file": "Second.dc.html", "title": "Second", "size": "mobile"}])
+    second = next(one for one in added["layout"]["artboards"] if one["file"] == "Second.dc.html")
+    assert (second["title"], second["w"], second["h"]) == ("Second", 390, 844)
+    assert not added.get("adopted")
+
+
+# ---------------------------------------------------------------------------------- notes, rows, pages
+
+
+def test_a_row_title_is_named_so_the_next_add_can_use_it(db):
+    with session_context.working_in("c-14"):
+        run(db, "open", title="Rows")
+        made = run(db, "note", notes=[{"text": "1 · Getting in", "kind": "title1"}])
+        row = made["made"][0]
+        added = run(db, "add", artboards=[{"file": "A.dc.html", "title": "A", "row": row}])
+        board = added["layout"]["artboards"][0]
+        assert board["y"] == canvas_layout.TITLE_BAND
+
+        # A sticky at the end of a row, named by the row.
+        why = run(db, "note", notes=[{"text": "why", "kind": "sticky", "near": row, "fill": "teal"}])
+    sticky = next(one for one in why["layout"]["notes"] if one["id"] == why["made"][0])
+    assert sticky["x"] == board["x"] + board["w"] + canvas_layout.GAP
+    assert sticky["y"] == board["y"]
+    assert "kind" not in sticky
+    assert sticky["by"] == "kith"
+
+
+def test_pages(db):
+    with session_context.working_in("c-15"):
+        run(db, "open", title="Paged")
+        made = run(db, "pages", op="add", name="Round 2")
+        assert [p["name"] for p in made["layout"]["pages"]] == ["Round 2"]
+        page = made["layout"]["pages"][0]["id"]
+        renamed = run(db, "pages", op="rename", page=page, name="Round two")
+    assert renamed["layout"]["pages"][0]["name"] == "Round two"
+
+
+def test_focus_says_where_his_view_goes(db):
+    with session_context.working_in("c-16"):
+        run(db, "open", title="Focused")
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A", "interactive": True}])
+        result = run(db, "focus", file="A.dc.html", play=True)
+        assert result["shown"] is True
+        assert showing.current()["focus"] == {"file": "A.dc.html", "play": True}
+        error = refused(db, "focus", file="Nope.dc.html")
+    assert "A.dc.html" in error
+
+
+# ---------------------------------------------------------------------------------- errors
+
+
+def test_errors_are_sentences_he_can_act_on(db):
+    with session_context.working_in("c-17"):
+        nothing_open = refused(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        assert "open" in nothing_open
+        assert "title" in refused(db, "open")
+        run(db, "open", title="Errors")
+        assert "page" in refused(db, "add", artboards=[{"file": "A.dc.html", "title": "A", "page": "p9"}])
+        assert "artboards" in refused(db, "add")
+        assert "canvas" in refused(db, "read", slug="no-such-canvas")
+
+
+def test_a_canvas_that_keeps_changing_is_one_sentence(db, monkeypatch):
+    with session_context.working_in("c-18"):
+        run(db, "open", title="Busy")
+
+        def always(slug, change):
+            raise canvases.CanvasConflict(slug)
+
+        monkeypatch.setattr(canvases, "update", always)
+        error = refused(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+    assert "again" in error
+    assert "CanvasConflict" not in error
+
+
+def test_old_names_dispatch_as_canvas_open():
+    assert tools.dispatched("show_canvas", {"files": ["a.html"]}) == "canvas.open"
+    assert tools.dispatched("show_board", {"files": ["a.html"]}) == "canvas.open"
+    assert tools.dispatched("canvas", {"action": "read"}) == "canvas.read"

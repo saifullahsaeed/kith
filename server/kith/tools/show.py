@@ -6,8 +6,8 @@ a file in the panel beside the chat except the person clicking one. So: one verb
 this". Pictures are drawn in the chat, under his reply, where a click opens them full screen;
 every other file opens in the chat's Files panel, the way a click on a path does.
 
-The canvas (`design` show) and the browser (`browser` show) keep their own verbs: a design is laid
-out on a board, and the browser is driven, not shown.
+The canvas (`canvas`) and the browser (`browser` show) keep their own verbs: a design is laid out
+on a canvas, and the browser is driven, not shown.
 
 Pictures need no window: the reply draws them from this call's result whenever the chat is read.
 Opening a file beside the chat does — it goes through the same host queue as `browser` show, so a
@@ -41,8 +41,8 @@ _MOST = 12
         "have made or found something they should look at: a chart you drew, a screenshot, a "
         "file you wrote for them. Naming a path in a sentence makes them go and find it; this "
         "puts it on their screen. `full: true` opens the panel across the whole window. HTML "
-        "screen designs go on the canvas with `design` show instead; the browser comes "
-        "forward with `browser` show."
+        "screen designs go on a `canvas` instead; the browser comes forward with `browser` "
+        "show."
     ),
     {
         "files": {**LIST_STR, "description": "The files, by path — relative ones are in this project."},

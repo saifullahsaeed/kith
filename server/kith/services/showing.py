@@ -18,11 +18,19 @@ it means anything.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from threading import Lock
 
 from kith.infra.db.support import utc_now_iso
 from kith.kernel import changes, session_context
+
+#: What can be shown. `canvas` is a canvas: `board` is its slug, or `adhoc-<id>` for a temporary
+#: view of pages outside any canvas (`designs` then lists them). `board` is the derived design
+#: board of before 2026-12-20, kept for a window that still opens one.
+KINDS = ("canvas", "board")
+
+_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 @dataclass(frozen=True)
@@ -30,7 +38,8 @@ class Showing:
     """One thing he asked you to look at."""
 
     kind: str
-    #: Which board: `chat-<conversation id>`, or `task-<id>` for one made before tasks went.
+    #: Which canvas: a slug, or `adhoc-<id>`. For a `board`: `chat-<conversation id>`, or
+    #: `task-<id>` for one made before tasks went.
     board: str
     #: The designs on it, `{title, file}` each — carried here so opening it needs no lookup.
     designs: tuple
@@ -46,6 +55,9 @@ class Showing:
     #: The chat at the top of that conversation's tree. An agent's design belongs beside the chat
     #: the person is in — the root — not in a view of the agent they may never open.
     root: str = ""
+    #: Where on the canvas his view goes: `{"page"}`, or `{"file", "play"?}` to fit one artboard
+    #: (and play it). None leaves the view where the canvas opens it.
+    focus: dict | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -58,6 +70,7 @@ class Showing:
             "conversation": self.conversation,
             "full": self.full,
             "root": self.root or self.conversation,
+            "focus": dict(self.focus) if self.focus else None,
         }
 
 
@@ -72,9 +85,14 @@ def show(
     project_id: int | None = None,
     note: str = "",
     full: bool = False,
+    focus: dict | None = None,
 ) -> Showing:
     """Put something in front of them, and say so."""
     global _current
+    if kind not in KINDS:
+        raise ValueError(f"cannot show a {kind!r}: one of {', '.join(KINDS)}")
+    if kind == "canvas" and not _SLUG.fullmatch(str(board)):
+        raise ValueError(f"{board!r} is not a canvas slug or an adhoc-<id> view")
     asking = session_context.current()
     made = Showing(
         kind=kind,
@@ -88,6 +106,7 @@ def show(
         conversation=asking,
         full=bool(full),
         root=_root_of(asking),
+        focus=dict(focus) if focus else None,
     )
     with _lock:
         _current = made

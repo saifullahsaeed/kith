@@ -51,11 +51,8 @@ ALIASES: dict[str, str] = {
     "check_item": "tasks",
     "view_task": "tasks",
     # Deliverables went with the board. Most of what was attached was a design, and a design is
-    # now shown by naming its file.
-    "add_deliverable": "design",
-    # Renamed when the ```html fence was retired, and since 2026-12-06 it takes files rather than
-    # a task id, so the old call's `id` has nothing to become.
-    "show_board": "design",
+    # laid out on a canvas now.
+    "add_deliverable": "canvas",
     "google": "web_search",
     "bing": "web_search",
     "search_web": "web_search",
@@ -180,8 +177,29 @@ RETIRED: dict[str, Retired] = {
     "start_agents": Retired("agents", add={"action": "start"}),
     "design_system": Retired("design", add={"action": "read"}),
     "find_icons": Retired("design", add={"action": "icons"}),
-    "show_canvas": Retired("design", add={"action": "show"}),
+    # 2026-12-20: designs live on titled canvases. Every way of showing files that came before —
+    # `show_board` (whose task `id` has nothing to become), `show_canvas`, and `design` show
+    # (`tools/design.py` forwards that one, `design` itself being alive) — opens a temporary
+    # canvas of the files it names.
+    "show_board": Retired("canvas", add={"action": "open"}, convert=lambda a: show_as_canvas(a)),
+    "show_canvas": Retired("canvas", add={"action": "open"}, convert=lambda a: show_as_canvas(a)),
 }
+
+
+def show_as_canvas(args: dict) -> dict:
+    """An old show call, as `canvas` takes it: the ad-hoc form of `open`, never a saved canvas.
+
+    The files live outside any canvas folder, so they are shown where they are; the note it was
+    shown with becomes the view's title. `full` (the whole window) is dropped: a canvas opens
+    beside the chat and its own button widens it.
+    """
+    out: dict = {"action": "open"}
+    if args.get("files") is not None:
+        out["files"] = args["files"]
+    note = args.get("note")
+    if isinstance(note, str) and note.strip():
+        out["title"] = note
+    return out
 
 
 def _from_process(args: dict) -> dict:

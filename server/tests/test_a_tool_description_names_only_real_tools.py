@@ -72,7 +72,7 @@ def test_an_old_name_still_runs_as_its_merged_action(db):
     assert tools.dispatched("find_symbol", {"name": "f"}) == "search.definitions"
     assert tools.dispatched("symbols", {"name": "f"}) == "search.definitions"
     assert tools.dispatched("run_tests", {}) == "check.tests"
-    assert tools.dispatched("show_canvas", {"files": ["a.html"]}) == "design.show"
+    assert tools.dispatched("show_canvas", {"files": ["a.html"]}) == "canvas.open"
     assert tools.dispatched("start_agents", {"agents": []}) == "agents.start"
     answer = tools.run_tool("list_schedules", {}, db)
     assert answer["ok"] is True, answer

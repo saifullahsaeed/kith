@@ -16,6 +16,12 @@
  * Renaming a symbol went to `search` that morning, was never used there, and moved on to
  * `edit_files` with a `rename` object — read back by its arguments too.
  *
+ * On 2026-12-20 designs moved onto titled canvases, and `design` lost `show`. Every old way of
+ * showing files — `show_canvas`, `show_board`, `design` show — now runs as `canvas` open with
+ * `files` (a temporary canvas of them), whose result still carries `shown`, `board` and
+ * `designs`. So that call reads back as `show_canvas`, with the view's title as its `note`, and
+ * `design` show (which transcripts hold) keeps reading as it always did.
+ *
  * Every phrase, digest and card in the interface is keyed on the old names, and old transcripts
  * hold them forever. So rather than teach each of those tables a second spelling, a new-style
  * call is read back here as the old call it replaced — name, and arguments as the old tool spelled
@@ -94,6 +100,7 @@ const MERGED: Record<string, Family> = {
   },
   process: { actions: { start: "start_process", check: "check_process", stop: "stop_process" } },
   design_system: { fallback: "read", actions: { read: "read_design_system", update: "update_design_system" } },
+  // `show` left `design` on 2026-12-20; kept, because transcripts hold it.
   design: {
     actions: { read: "read_design_system", update: "update_design_system", icons: "find_icons", show: "show_canvas" },
   },
@@ -136,8 +143,22 @@ function editFilesCall(args: Args): Call | null {
   return { name: "rename_symbol", args: swap(given, "name", ["symbol", given.name]) };
 }
 
+/**
+ * `canvas` open with `files` is the old show call — `show_canvas` with its files and, as `note`,
+ * the title the view was given. Open by title (a saved canvas) and every other action are `canvas`.
+ */
+function canvasCall(args: Args): Call | null {
+  if (String(args.action ?? "").trim() !== "open" || !strings(args.files).length) return null;
+  const { files, title } = args;
+  return { name: "show_canvas", args: typeof title === "string" && title ? { files, note: title } : { files } };
+}
+
 /** Tools whose old self is told by their arguments, not by an `action`. */
-const MODES: Record<string, (args: Args) => Call | null> = { shell: shellCall, edit_files: editFilesCall };
+const MODES: Record<string, (args: Args) => Call | null> = {
+  shell: shellCall,
+  edit_files: editFilesCall,
+  canvas: canvasCall,
+};
 
 /**
  * A call as the tool it used to be: `("process", {action: "check", name: "dev"})` is

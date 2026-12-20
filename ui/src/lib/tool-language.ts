@@ -166,6 +166,9 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   // `design` took in the four above and `show_canvas` on 2026-12-06; each action reads as the old
   // tool it was (`tool-legacy.ts`). This is for a call whose action that table does not know.
   design: { verb: "worked on the design", group: "files" },
+  // A titled canvas of live screens, since 2026-12-20. `open` with `files` is the old show call
+  // and reads as `show_canvas` (`tool-legacy.ts`); every other action reads as this.
+  canvas: { verb: "worked on the canvas", group: "files" },
   read_file: { verb: "read", of: "paths", group: "files" },
   write_file: { verb: "wrote", of: "path", group: "files" },
   edit_file: { verb: "edited", of: "path", group: "files" },

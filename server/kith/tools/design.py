@@ -201,63 +201,23 @@ def find_icons(path: Path, args: dict) -> dict[str, Any]:
     }
 
 
-def show_canvas(path: Path, args: dict):
-    """Put the canvas in front of them.
-
-    It took a task id until 2026-12-06, and the designs were whatever HTML deliverables that task
-    carried — so showing a screen meant filing a task and attaching the file to it first. Now it
-    takes the files. One board per conversation (`chat-<id>`), so the arrangement a person drags
-    together stays with the conversation that made the designs; older boards stay `task-<id>`.
-
-    Returns what is actually on the board rather than an acknowledgement: a tool that answers
-    "ok" teaches him nothing, and the titles are what his next sentence needs to name.
-    """
-    from kith.infra.workspace import paths
-    from kith.kernel import session_context
-    from kith.services import project_binding, showing
-
-    given = args.get("files") or []
-    if isinstance(given, str):
-        given = [given]
-    designs, missing = [], []
-    for one in given:
-        full = Path(paths.resolve(str(one)))
-        if not full.is_file() or full.suffix.lower() not in (".html", ".htm"):
-            missing.append(str(one))
-            continue
-        designs.append({"title": full.stem.replace("-", " ").replace("_", " "), "file": str(full)})
-    if missing:
-        # Said plainly rather than opening a board with holes in it, which would look broken and
-        # be his fault in a way he could not see.
-        raise ValueError(f"not an HTML file that exists: {', '.join(missing)}")
-    if not designs:
-        raise ValueError("name at least one design file")
-
-    conversation = session_context.current()
-    board = f"chat-{conversation}" if conversation else "chat"
-    project_id = project_binding.bound_project(path)
-    full = bool(args.get("full"))
-    showing.show("board", board, designs, project_id, str(args.get("note") or ""), full=full)
-    where = "across their whole window" if full else "beside the chat"
-    return {"shown": True, "where": where, "board": board, "project_id": project_id, "designs": designs}
-
-
 _DS_ACTIONS = {
     "read": (read_design_system, ()),
     "update": (update_design_system, ()),
     "icons": (find_icons, ("names",)),
-    "show": (show_canvas, ("files",)),
 }
 actions.MERGED.add("design")
+
+#: What a `design` show call (before 2026-12-20) is told it ran as.
+_SHOW_NOTE = "`design` show is now `canvas` open — same job, so this ran as that."
 
 
 @tool(
     "design",
     (
-        "Designing screens. `show`: open the canvas beside the chat with the HTML designs you "
-        "name — use it the moment you finish one, and whenever they ask to see something you "
-        "made. `icons`: finished inline SVG icons for a screen, several at once by what each is "
-        "for. `read` / `update`: the project's design system.\n\n`read`: this project's design system — colours, type, spacing, "
+        "Designing screens. `read` / `update`: the project's design system. `icons`: finished "
+        "inline SVG icons for a screen, several at once by what each is for. The screens "
+        "themselves go on a `canvas`, beside the chat.\n\n`read`: this project's design system — colours, type, spacing, "
         "radii, fonts, the inventory of components, and its conventions; read it before drawing "
         "a screen, and compose from the inventory. `update`: when a value or part belongs to the "
         "product rather than one screen — a colour used three times, a card on a second screen. "
@@ -266,11 +226,7 @@ actions.MERGED.add("design")
         '"calendar", "inbox"] — and each comes back as the best match plus alternatives by '
         "name. One consistent set (Lucide), coloured by the surrounding text. Use these instead "
         "of Unicode symbols (⌂ ▦ ☰ ✚) or hand-written path data, which render in whatever font "
-        "the machine has and never match each other. `show`: open the canvas beside the chat — "
-        "the HTML designs you name, side by side, where they can look and compare; `full: true` "
-        "takes their whole window. Use it the moment you have finished a "
-        "design, and whenever they ask to see something you made: a paragraph describing four "
-        "screens is not showing them four screens."
+        "the machine has and never match each other."
     ),
     {
         "action": actions.action(_DS_ACTIONS, "What to do."),
@@ -312,20 +268,28 @@ actions.MERGED.add("design")
             **INT,
             "description": "icons: pixels. 16 in dense rows, 20 in buttons and nav (the default), 24 for a tab bar.",
         },
-        "files": {
-            **LIST_STR,
-            "description": "show: the design files (.html), relative to the project or absolute.",
-        },
-        "note": {
-            **STR,
-            "description": "show: one line to read beside them — what you want their eye on. Optional.",
-        },
-        "full": {
-            **BOOL,
-            "description": "show: open the canvas across their whole window instead of beside the chat.",
-        },
     },
     required=("action",),
 )
 def design(path: Path, args: dict):
+    if str(args.get("action") or "").strip() == "show":
+        return _show_on_a_canvas(path, args)
     return actions.dispatch("design", path, args, _DS_ACTIONS)
+
+
+def _show_on_a_canvas(path: Path, args: dict):
+    """`design` show, which transcripts hold and the persona once taught: the files it names,
+    as a temporary canvas (`aliases.show_as_canvas`).
+
+    Forwarded here rather than by `aliases.RETIRED`, which only redirects a name nothing is
+    registered under — and `design` still is, for `read`, `update` and `icons`.
+    """
+    from kith.tools import aliases, registry
+
+    try:
+        answer = registry.require("canvas").run(path, aliases.show_as_canvas(args))
+    except ValueError as refused:
+        raise ValueError(f"{refused} ({_SHOW_NOTE})") from None
+    if isinstance(answer, dict):
+        return {**answer, "note": " ".join(filter(None, (answer.get("note"), _SHOW_NOTE)))}
+    return answer

@@ -108,7 +108,7 @@ def test_unknown_tool_suggests_the_real_one(db: Path) -> None:
         ("plan_work", "tasks"),
         ("checklist", "tasks"),
         ("take_in_shared_tasks", "tasks"),
-        ("add_deliverable", "design"),
+        ("add_deliverable", "canvas"),
     ],
 )
 def test_a_board_tool_is_pointed_at_what_replaced_it(db: Path, gone: str, now: str) -> None:

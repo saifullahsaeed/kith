@@ -212,6 +212,17 @@ const TWINS: Record<string, Twin> = {
     old: ["show_canvas", { files: [".kith/screens/a.html"], note: "Two takes" }],
     result: ok({ shown: true, board: "chat-c1", designs: [{ title: "a", file: ".kith/screens/a.html" }] }),
   },
+  // `show` left `design` on 2026-12-20: shown files are a temporary canvas, read as the old call.
+  "canvas open with files": {
+    merged: ["canvas", { action: "open", files: [".kith/screens/a.html"], title: "Two takes" }],
+    old: ["show_canvas", { files: [".kith/screens/a.html"], note: "Two takes" }],
+    result: ok({
+      temporary: true,
+      shown: true,
+      board: "adhoc-0123456789abcdef",
+      designs: [{ title: "a", file: "/p/.kith/screens/a.html" }],
+    }),
+  },
   // `start` takes its list as `new` now; the old tool called it `agents`.
   "agents start": {
     merged: ["agents", { action: "start", new: [{ name: "api", task: "Build the routes" }, { name: "web", task: "The screen" }], wait: false }],
@@ -309,6 +320,23 @@ describe("a merged tool's call reads as its old twin", () => {
       legacyName("shell", { command: "npm run dev", background: true, name: "dev" }),
     ];
     expect(summariseRun(second).text).toBe(summariseRun(["grep", "rename_symbol", "start_process"]).text);
+  });
+});
+
+describe("a canvas call", () => {
+  it("is the canvas, unless it is the old show call", () => {
+    expect(legacyCall("canvas", { action: "open", title: "Sign-in flow" })).toEqual({
+      name: "canvas",
+      args: { action: "open", title: "Sign-in flow" },
+    });
+    expect(legacyCall("canvas", { action: "open", files: ["/p/a.html"] })).toEqual({
+      name: "show_canvas",
+      args: { files: ["/p/a.html"] },
+    });
+    expect(describeCall("canvas", { action: "add", artboards: [{ file: "A.dc.html" }] })).toMatchObject({
+      verb: "worked on the canvas",
+    });
+    expect(describeCall("canvas", { action: "open", files: ["/p/a.html"] })).toMatchObject({ verb: "opened the canvas" });
   });
 });
 

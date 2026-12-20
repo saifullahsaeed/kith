@@ -43,6 +43,10 @@ TITLE_BAND = 223
 SIZE_MIN, SIZE_MAX = 40, 10000
 
 FILLS = ("gray", "red", "orange", "green", "teal", "blue", "purple", "pink")
+#: An index key of Kith's: files taken off the canvas whose files were kept. A top-level `.html`
+#: in the folder that is not on the canvas is otherwise adopted on the next call, which would
+#: put a removed artboard straight back. Cleared for a file when it is added again.
+KEPT_OFF = "kept_off"
 NOTE_KINDS = ("title1",)
 #: How much room a note takes when it declares no size: the footprint a frame must clear.
 STICKY_SIZE = (240, 200)
@@ -391,7 +395,18 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
         new["order"].append(file)
         if text is None:
             drawing.append(file)
+    # Added again, a file kept off the canvas is on it like any other.
+    _back_on(new, [file for file in new["order"] if file not in (index.get("boards") or {})])
     return new, drawing
+
+
+def _back_on(index: dict, files: list[str]) -> None:
+    """These files are no longer kept off the canvas (see `KEPT_OFF`)."""
+    kept = [file for file in index.get(KEPT_OFF) or [] if file not in files]
+    if kept:
+        index[KEPT_OFF] = kept
+    else:
+        index.pop(KEPT_OFF, None)
 
 
 def arrange(index: dict, artboards: list[dict]) -> dict:
@@ -604,18 +619,22 @@ def tweak(index: dict, artboards: list[dict]) -> dict:
 # ---------------------------------------------------------------------------------- adopt
 
 
-def adopt_unlisted(index: dict, folder: Path) -> tuple[dict, list[str]]:
+def adopt_unlisted(index: dict, folder: Path, skip=()) -> tuple[dict, list[str]]:
     """Put files that landed in the folder without being added onto the current page.
 
     He (or a git checkout) drops screens into the folder; they should not stay invisible until
     somebody names them. Top level only — `ds/` holds the design system, not screens. A title
     comes from the file's `<title>`, else its name.
+
+    Not adopted: files taken off the canvas on purpose (`KEPT_OFF`), which would otherwise come
+    straight back on the next call, and `skip` — the files an `add` in hand is about to place
+    with its own title and size.
     """
     try:
         names = sorted(p.name for p in folder.iterdir() if p.is_file() and not p.is_symlink())
     except OSError:
         return _start(index), []
-    listed = (index.get("boards") or {}).keys()
+    listed = {*(index.get("boards") or {}), *(index.get(KEPT_OFF) or []), *skip}
     stray = [n for n in names if n.endswith(".html") and not n.startswith(".") and n not in listed]
     if not stray:
         return _start(index), []
