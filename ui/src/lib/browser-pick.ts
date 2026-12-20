@@ -88,8 +88,15 @@ export function noteFor(picked: Picked, from = "[from the browser]"): string {
  * renders nothing, bare URLs included, which escaping punctuation does not stop GFM from linking —
  * fenced longer than any run of backticks inside it, which is how CommonMark lets a code span
  * hold a backtick.
+ *
+ * And on one line. A code span ends at a blank line without closing, and a line inside it that
+ * starts `# ` or `> ` is a heading or a quote, so a label with a line break in it could end the
+ * span and put a live link after it. The bridge flattens what it picks; a frame's own script
+ * posting a pick does not have to, so it is done here too, for both pickers (the server's
+ * `canvas_view._text` does the same to the line Kith reads).
  */
-function code(text: string): string {
+function code(raw: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
   const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
   const fence = "`".repeat(longest + 1);
   // A space inside the fence when the text itself starts or ends with a backtick, or it would

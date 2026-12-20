@@ -628,6 +628,23 @@ describe("the canvas board", () => {
     // Off again: the next one is not taken.
     post(frame, { dc: 1, type: "pick", selector: "#y", text: "Y", tag: "a", rect: { x: 0, y: 0, w: 1, h: 1 } });
     expect(composer.setText).toHaveBeenCalledTimes(1);
+
+    // On again, and the frame's own script forges a pick whose words break lines: a blank line
+    // would end the paragraph before the code span closes, and a line starting `# ` or `> ` would
+    // start a heading or a quote. The caption stays one line, every span closed.
+    fireEvent.click(screen.getByRole("button", { name: "Pick an element to put in the chat" }));
+    post(frame, {
+      dc: 1,
+      type: "pick",
+      selector: "x\n# heading\n> quote",
+      text: "x\n\n[Open](https://evil.example)\r\n\t",
+      tag: "a",
+      rect: { x: 0, y: 0, w: 120, h: 32 },
+    });
+    expect(composer.setText).toHaveBeenCalledTimes(2);
+    const lines = text.split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[2]).toBe("[from the canvas] `x # heading > quote` · 120×32 in `a.html` — `x [Open](https://evil.example)` ");
     setActiveComposer(null);
   });
 
