@@ -345,7 +345,8 @@ class Component extends DCLogic {
   things worth comparing live — never the headline's words.
 * **A link to another artboard is `<a href="forgot.dc.html">`**, styled as the button if it is
   one; Play follows it. `#id` scrolls; an `https://` link asks him before it opens.
-* **Network: stylesheets and fonts only**, from any `https://` host (Google Fonts, a CDN).
+* **Network: stylesheets and fonts only**, from the common font CDNs (Google Fonts, jsDelivr,
+  unpkg, cdnjs, Typekit, Bunny, rsms.me, Fontshare); others fall back to system fonts.
   Scripts, `fetch`, pictures, frames and forms may not; pictures and data are files in the
   canvas folder, linked relatively (`<img src="logo.svg">`), or a small `data:` URI.
 * **The root fits the frame.** A fixed frame's root is exactly its size (`width: 390px;

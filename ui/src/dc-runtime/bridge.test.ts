@@ -631,7 +631,7 @@ describe("what a frame reports as the parent sizes it", () => {
     });
     const widths = () => of("size").map((m) => m.width);
 
-    it("rides on each size, and a page that grows wider is reported though it grew no taller", () => {
+    it("rides on each size, and a width that moves is reported though the height did not", () => {
       content(() => 900);
       begin();
       expect(of("size")).toEqual([{ dc: 1, type: "size", height: 900, width: 1440 }]);
@@ -639,17 +639,43 @@ describe("what a frame reports as the parent sizes it", () => {
       pageWidth = 1536;
       remeasure();
       expect(widths()).toEqual([1440, 1536]);
-      // Narrower, or within a rounding, is not: the canvas only ever widens.
+      // Narrower again is news too: the canvas widens to the latest width, not the widest (M4).
+      // Within a rounding is not.
       pageWidth = 1400;
       remeasure();
-      pageWidth = 1538;
+      pageWidth = 1401;
       remeasure();
-      expect(widths()).toEqual([1440, 1536]);
+      expect(widths()).toEqual([1440, 1536, 1400]);
       // The same in a followed frame.
       mode(true);
       pageWidth = 1600;
       remeasure();
       expect(widths().at(-1)).toBe(1600);
+    });
+
+    it("says nothing of a width alone once the frame has been widened", () => {
+      let frameWidth = 1440;
+      const original = Object.getOwnPropertyDescriptor(win, "innerWidth");
+      Object.defineProperty(win, "innerWidth", { configurable: true, get: () => frameWidth });
+      try {
+        content(() => 900);
+        pageWidth = 1536;
+        begin();
+        expect(widths()).toEqual([1536]);
+        // The canvas widens the frame to the page, which it does once.
+        frameWidth = 1536;
+        win.dispatchEvent(new win.Event("resize"));
+        pageWidth = 1700;
+        remeasure();
+        expect(widths()).toEqual([1536]);
+        // A height still goes, with the width it has now.
+        content(() => 1200);
+        remeasure();
+        expect(of("size").at(-1)).toEqual({ dc: 1, type: "size", height: 1200, width: 1700 });
+      } finally {
+        if (original) Object.defineProperty(win, "innerWidth", original);
+        else delete (win as { innerWidth?: number }).innerWidth;
+      }
     });
 
     it("a followed page that reflows shorter as it is widened once is followed, not bound", () => {

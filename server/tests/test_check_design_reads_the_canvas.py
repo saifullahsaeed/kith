@@ -241,8 +241,9 @@ def test_the_checker_seals_the_page_as_the_canvas_does(checker, tmp_path):
     missing = served("nope.css").answer
     assert missing["status"] == 404
     assert "Access-Control-Allow-Origin" not in (missing.get("headers") or {})
-    # Stylesheets and fonts from any https host go through, as the canvas's policy lets them;
+    # Stylesheets and fonts from the font CDNs go through, as the canvas's policy lets them;
     # anything else on the network does not.
+    assert checker._FONT_HOSTS == seal.FONT_HOSTS
     for url, kind in (
         ("https://fonts.googleapis.com/css2?family=Inter", "stylesheet"),
         ("https://cdn.jsdelivr.net/npm/@fontsource/urbanist/files/u.woff2", "font"),
@@ -254,7 +255,9 @@ def test_the_checker_seals_the_page_as_the_canvas_does(checker, tmp_path):
         ("https://example.com/x.png", "image"),
         ("https://cdn.jsdelivr.net/npm/x/x.js", "script"),
         ("https://example.com/api", "fetch"),
-        ("http://example.com/insecure.css", "stylesheet"),
+        ("https://example.com/look.css?secret=1", "stylesheet"),
+        ("https://evil.example/font.woff2", "font"),
+        ("http://fonts.googleapis.com/css2?family=Inter", "stylesheet"),
     ):
         elsewhere = _Route(url, kind)
         checker._serve(elsewhere, tmp_path, "a.dc.html", "", runtime)

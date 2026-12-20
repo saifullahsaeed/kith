@@ -7,9 +7,11 @@
  * with it:
  * - `w`: a page that declared no size (`widens`) widened to its content, once (F2). The artboards
  *   after it on its row move along by as much, so the row never overlaps.
- * - `h`: a page frame's rested height, so the board fits, and keeps running, the page it is. Left
- *   at its 900px default, a 5000px page leaves the board's idea of the view, and stops running,
- *   as soon as he scrolls down it.
+ * - `h`: a page frame's first rested height, so the board fits, and keeps running, the page it
+ *   is. Left at its 900px default, a 5000px page leaves the board's idea of the view, and stops
+ *   running, as soon as he scrolls down it. Kept once, as the width is (M5): the board refits to
+ *   what is kept, and a carousel resting at a new height every few seconds would re-zoom it
+ *   every time.
  *
  * Pure: no React.
  */
@@ -20,12 +22,12 @@ export interface Found {
   h?: number;
 }
 
-/** `found` merged into what was found before: a width only once, a height as it comes. */
+/** `found` merged into what was found before: a width once, and a height once. */
 export function remember(was: Readonly<Record<string, Found>>, file: string, now: Found): Record<string, Found> {
   const prior = was[file] ?? {};
   const next: Found = { ...prior };
   if (now.w !== undefined && prior.w === undefined) next.w = now.w;
-  if (now.h !== undefined) next.h = now.h;
+  if (now.h !== undefined && prior.h === undefined) next.h = now.h;
   if (next.w === prior.w && next.h === prior.h) return was as Record<string, Found>;
   return { ...was, [file]: next };
 }

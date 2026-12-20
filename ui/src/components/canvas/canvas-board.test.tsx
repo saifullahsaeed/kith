@@ -10,7 +10,7 @@ import { FileText } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
-import { WIDEN_AFTER } from "@/components/canvas/canvas-frame";
+import { REST_AFTER, SAVE_EVERY, WIDEN_AFTER } from "@/components/canvas/canvas-frame";
 import { CanvasPane } from "@/components/canvas/canvas-pane";
 import { withCompanions } from "@/components/shell/companions";
 import { fetchCanvas, patchCanvas, reportFrame, ticketFor, type CanvasData, type CanvasIndex } from "@/lib/canvas/api";
@@ -366,6 +366,42 @@ describe("the canvas board", () => {
     post(frame, { dc: 1, type: "size", height: 1350 });
     act(() => vi.advanceTimersByTime(5000));
     expect(patchCanvas).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_width_only_report_leaves_the_rest_timer_alone", () => {
+    vi.useFakeTimers();
+    const onFound = vi.fn();
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill", widens: true } });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug={null} version="" index={shown} files={{ "a.html": "" }} base={BASE} onFound={onFound} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 1100, width: 1440 });
+    act(() => vi.advanceTimersByTime(600));
+    // Only the width moved: the height's rest is still due a second after the height came.
+    post(frame, { dc: 1, type: "size", height: 1100, width: 1600 });
+    act(() => vi.advanceTimersByTime(REST_AFTER - 600 + 10));
+    expect(onFound.mock.calls).toEqual([["a.html", { h: 1100 }]]);
+    act(() => vi.advanceTimersByTime(WIDEN_AFTER));
+    expect(onFound.mock.calls).toEqual([
+      ["a.html", { h: 1100 }],
+      ["a.html", { w: 1600 }],
+    ]);
+  });
+
+  it("a_saved_canvas_fill_frame_reporting_wide_content_keeps_its_width_and_saves_nothing", () => {
+    vi.useFakeTimers();
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 900, width: 2000 });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1440px");
+    expect(patchCanvas).not.toHaveBeenCalled();
   });
 
   it("a_page_that_grows_on_its_own_clock_is_followed_not_held", () => {
@@ -878,6 +914,38 @@ describe("a temporary view's page that declared no size", () => {
     post(a, { dc: 1, type: "size", height: 900, width: 9000 });
     await rested();
     expect(iframeOf(container, "a.html")!.style.width).toBe(`${MAX_WIDTH}px`);
+  });
+
+  it("content_wide_for_a_moment_that_fits_again_is_not_widened", async () => {
+    const { container } = await openTemporary({ "a.html": defaulted(0) });
+    const a = iframeOf(container, "a.html")!;
+    fireEvent.load(a);
+    // A hero that animates in from the side: 2400 wide for a moment, then the page's own width.
+    post(a, { dc: 1, type: "size", height: 900, width: 2400 });
+    post(a, { dc: 1, type: "size", height: 900, width: 1440 });
+    await rested();
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1440px");
+  });
+
+  it("a_carousel_resting_at_new_heights_refits_the_view_once", async () => {
+    const { container } = await openTemporary({ "a.html": defaulted(0) });
+    const a = iframeOf(container, "a.html")!;
+    fireEvent.load(a);
+    vi.useFakeTimers();
+    const zoom = () => zoomOf(iframeOf(container, "a.html")!);
+    const before = zoom();
+    post(a, { dc: 1, type: "size", height: 3000 });
+    act(() => vi.advanceTimersByTime(REST_AFTER + 100));
+    const fitted = zoom();
+    expect(fitted).toBeLessThan(before);
+    // The next slide is taller, then shorter: the frame follows each, the view stays put.
+    for (const height of [3600, 2400, 3300]) {
+      post(a, { dc: 1, type: "size", height });
+      act(() => vi.advanceTimersByTime(SAVE_EVERY + REST_AFTER + 100));
+      expect(iframeOf(container, "a.html")!.style.height).toBe(`${height}px`);
+      expect(zoom()).toBe(fitted);
+    }
+    expect(patchCanvas).not.toHaveBeenCalled();
   });
 
   it("a_rested_height_is_kept_by_the_view_not_saved_and_the_view_fits_to_it", async () => {

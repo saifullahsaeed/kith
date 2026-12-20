@@ -14,9 +14,11 @@
  * **What he does by hand,** and the one write each makes: a drag saves the new positions once, on
  * release; a double-click on empty canvas starts a sticky, saved when he leaves it; a page
  * frame's height is saved once it rests (`canvas-frame.tsx`). A temporary view (no slug) is
- * read-only: there is nowhere to save it, so a rested height, and a page widened to its content,
- * go to its pane instead (`onFound`), which lays the view out again with them. While he has not
- * moved the view, it fits to those too: each happens once per page.
+ * read-only: there is nowhere to save it, so a page frame's first rested height, and a page
+ * widened to its content, go to its pane instead (`onFound`), which keeps each once and lays the
+ * view out again with them. While he has not moved the view, it fits to those too: at most once
+ * for a page's width and once for its height, so a carousel resting at a new height every few
+ * seconds does not re-zoom it.
  *
  * Zoom is about the pointer (`lib/canvas/geometry.ts`); ⌘/Ctrl + wheel (and a pinch) zooms, a
  * plain wheel or a drag on empty canvas pans. A double-click on an artboard opens it at 1:1
@@ -219,7 +221,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   const pageBoxes = useMemo(() => [...Object.values(boxes), ...notes.map(([, note]) => noteBox(note))], [boxes, notes]);
   // What fitting answers to: the page, and which artboards and rows are on it. Not heights or
   // positions (those change as pages grow and he drags) and not his own stickies. On a temporary
-  // view, sizes too: they change only when a frame finds its own (`onFound`), once each.
+  // view, sizes too: they change only when a frame finds its own (`onFound`), each kept once.
   const found = editable ? "" : onPage.map((file) => `${boxes[file].w}x${boxes[file].h}`).join(",");
   const fitKey = `${page}\n${onPage.join("\n")}\n${notes
     .filter(([, note]) => note.kind === "title1")

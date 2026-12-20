@@ -12,8 +12,10 @@ and come from an opaque origin. So it must be unguessable and scoped:
   else; `canvases.safe_path` decides what is inside.
 - *An ad-hoc ticket* is `adhoc-<id>.<mac>`, for pages that live outside any canvas (the old
   `show` calls). Its record, `ROOT()/.adhoc/<id>.json`, lists the pages, and the ticket opens
-  those and, under each listed page's folder, the pages and assets (`ADHOC_ASSET_SUFFIXES`) in
-  it and below it: a `<dc-import>`ed sibling, a font in `fonts/` (ruling F3). Only existing
+  those and the pages and assets (`ADHOC_ASSET_SUFFIXES`) beside them: a `<dc-import>`ed
+  sibling (ruling F3). Below a listed page's folder too (a font in `fonts/`), but only where work
+  lives, the workspace, a project or an agent's worktree, and never a folder that holds
+  everything (`_opens_below`, ruling I3). Only existing
   `.html` pages may be listed, never in a hidden folder but `.kith` or `.worktrees`, never in
   Kith's data folder outside the agents' worktrees: the paths come from the model, and a listed
   `api.token` would be served to anything that asks. Its MAC signs
@@ -177,30 +179,97 @@ def _same_folder(one: Path, other: Path, other_stat: os.stat_result | None) -> b
     return (seen.st_dev, seen.st_ino) == (other_stat.st_dev, other_stat.st_ino)
 
 
+def _stat_of(folder: Path) -> os.stat_result | None:
+    try:
+        return folder.stat()
+    except OSError:
+        return None
+
+
 def _in_data_folder(path: Path) -> bool:
-    """Whether `path` is in the closed part of Kith's data folder.
+    """Whether `path` is in the closed part of a Kith data folder.
 
     The data folder holds the API token, the databases and config, and is closed. The one open
     place in it is the agents' worktrees, `DATA_DIR/agents/<id>/…`, because agents design too;
     a file loose in `agents/` itself is not in a worktree and stays closed.
+
+    This process's data folder is not the only one (ruling I1). A checkout's `server/data` holds
+    the live data while this process was pointed elsewhere (`KITH_DATA_DIR`), and any folder with
+    an `api.token` in it is a data folder, whoever's it is. Each is closed, worktrees and all.
     """
     data = Path(settings.DATA_DIR).expanduser().resolve()
     agents = data / worktrees.WORKTREE_DIR
-
-    def stat_of(folder: Path) -> os.stat_result | None:
-        try:
-            return folder.stat()
-        except OSError:
-            return None
-
-    data_stat, agents_stat = stat_of(data), stat_of(agents)
+    checkout = Path(settings.SERVER_ROOT).expanduser().resolve() / "data"
+    data_stat, agents_stat, checkout_stat = _stat_of(data), _stat_of(agents), _stat_of(checkout)
     # Walked from the file up, so the agents folder, which is inside the data folder, is met first.
     for depth, folder in enumerate((path, *path.parents)):
         if _same_folder(folder, agents, agents_stat):
             return depth < 2  # the folder itself, or a file loose in it
-        if _same_folder(folder, data, data_stat):
+        if _same_folder(folder, data, data_stat) or _same_folder(folder, checkout, checkout_stat):
+            return True
+        if (folder / api_token.FILENAME).exists():
             return True
     return False
+
+
+#: Folders that hold everything, whose subtree a listed page never opens (I3). Compared as
+#: folders (`_same_folder`), so `/tmp` is `/private/tmp` and a name in other case is the same.
+def _everything_folders() -> list[Path]:
+    named = [Path("/"), Path.home(), Path("/tmp"), Path("/private/tmp"), Path("/var/folders"), Path(tempfile.gettempdir())]
+    return [one.resolve() if one.exists() else one for one in named]
+
+
+def _is_or_holds(folder: Path, target: Path) -> bool:
+    """Whether `folder` is `target` or one of the folders above it."""
+    seen = _stat_of(folder)
+    return any(_same_folder(one, folder, seen) for one in (target, *target.parents))
+
+
+def _opens_below(folder: Path) -> bool:
+    """Whether a listed page's folder opens what is below it, not only what is beside the page
+    (ruling I3).
+
+    Only where work lives: inside the workspace, inside a project's folder, or inside an agent's
+    worktree. And never a folder that holds everything: `/`, the home folder, a temp root, or
+    one that is or holds the workspace or a data folder. A page listed from `~/Downloads` or a
+    project's root would otherwise open every page, stylesheet and picture below it to frame
+    script. The cost: a page outside those places cannot `<dc-import>` from a subfolder.
+    """
+    seen = _stat_of(folder)
+    if seen is None or any(_same_folder(one, folder, seen) for one in _everything_folders()):
+        return False
+    from kith.infra.workspace import paths
+
+    data = Path(settings.DATA_DIR).expanduser().resolve()
+    try:
+        workspace = paths.configured_root().expanduser().resolve()
+    except OSError:
+        return False
+    if _is_or_holds(folder, workspace) or _is_or_holds(folder, data):
+        return False
+    workspace_stat = _stat_of(workspace)
+    if any(_same_folder(one, workspace, workspace_stat) for one in folder.parents):
+        return True
+    agents = data / worktrees.WORKTREE_DIR
+    agents_stat = _stat_of(agents)
+    if any(_same_folder(one, agents, agents_stat) for one in folder.parents):
+        return True
+    return design_system.project_of_folder(folder) is not None
+
+
+def _named_as_on_disk(home: Path, parts: tuple[str, ...]) -> bool:
+    """Whether each of `parts`, below `home`, is spelled as the folder holds it. A Mac's volume
+    finds `X.HTML` for `x.html`, and `resolve()` keeps the case it was asked in, so without this
+    one file answers to many names, and a name check made on one spelling misses another."""
+    here = home
+    for part in parts:
+        try:
+            if part not in os.listdir(here):
+                return False
+        except OSError:
+            return False
+        here = here / part
+    return True
 
 
 def _not_listable(path: Path) -> str | None:
@@ -354,21 +423,37 @@ def within(where: Scope, rel: str) -> Path | None:
                 return None
             # Checked again here, so a record written before these rules cannot serve other files.
             return listed if real == listed and _not_a_page(listed) is None else None
-    # A page or an asset in a listed page's folder or below it (F3): a sibling a `<dc-import>`
-    # fetches, a font in `fonts/`. Only under a listed file that is still a page, so an old record
-    # naming something else opens no folder; no dot-name anywhere below that folder (`.env`,
-    # `.git/`); no link anywhere on the way (the folders are resolved, so a path that resolves
-    # elsewhere went through one); never Kith's data folder, should it sit below.
+    # A page or an asset beside a listed page (F3): a sibling a `<dc-import>` fetches. Below its
+    # folder too (a font in `fonts/`) where that folder opens what is below it (I3). Only by a
+    # listed file that is still a page, so an old record naming something else opens no folder.
+    # Any listed page's folder that grants it will do (I2): two listed pages can share a parent
+    # above a dotted folder one of them is in.
     asked = where.parent / clean
-    homes = [listed.parent for listed in where.files if _not_a_page(listed) is None]
-    home = next((one for one in homes if asked.is_relative_to(one)), None)
-    if home is None or any(part.startswith(".") for part in asked.relative_to(home).parts):
-        return None
+    for listed in where.files:
+        home = listed.parent
+        if not asked.is_relative_to(home) or _not_a_page(listed) is not None:
+            continue
+        below = asked.relative_to(home).parts
+        # No dot-name below the folder (`.env`, `.git/`).
+        if any(part.startswith(".") for part in below):
+            continue
+        if len(below) > 1 and not _opens_below(home):
+            continue
+        found = _servable(asked, home, below)
+        if found is not None:
+            return found
+    return None
+
+
+def _servable(asked: Path, home: Path, below: tuple[str, ...]) -> Path | None:
+    """`asked`, below a listed page's folder `home`, if an ad-hoc view may serve it: a file,
+    named as the folder spells it, reached through no link (the folders are resolved, so a path
+    that resolves elsewhere went through one), in no data folder, and a page or an asset."""
     try:
         real = asked.resolve(strict=True)
     except OSError:
         return None
-    if real != asked or not real.is_file() or _in_data_folder(real):
+    if real != asked or not real.is_file() or not _named_as_on_disk(home, below) or _in_data_folder(real):
         return None
     suffix = real.suffix.lower()
     return real if suffix in PAGE_SUFFIXES or suffix in ADHOC_ASSET_SUFFIXES else None

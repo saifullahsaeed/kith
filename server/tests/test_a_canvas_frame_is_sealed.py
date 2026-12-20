@@ -68,6 +68,21 @@ def canvas():
     return made
 
 
+@pytest.fixture
+def places(tmp_path, monkeypatch):
+    """This test's own workspace and home folder: which folders open what is below a listed page
+    is decided by them (ruling I3)."""
+    from types import SimpleNamespace
+
+    workspace, home = tmp_path / "ws", tmp_path / "home"
+    workspace.mkdir()
+    home.mkdir()
+    monkeypatch.setenv("KITH_WORKSPACE", str(workspace))
+    monkeypatch.setattr(settings, "WORKSPACE_DIR", str(workspace))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    return SimpleNamespace(workspace=workspace, home=home)
+
+
 def _ticket(client, headers, **body) -> dict:
     answer = client.post("/api/canvas/ticket", json=body, headers=headers)
     assert answer.status_code == 200, answer.get_json()
@@ -83,13 +98,21 @@ def _base_in_policy(policy: str) -> str:
 # ------------------------------------------------------------------------------------ policy
 
 
+#: The font CDNs, as ruling F1' names them.
+CDNS = (
+    "https://fonts.googleapis.com https://fonts.gstatic.com https://cdn.jsdelivr.net https://unpkg.com "
+    "https://cdnjs.cloudflare.com https://use.typekit.net https://p.typekit.net https://fonts.bunny.net "
+    "https://rsms.me https://api.fontshare.com https://cdn.fontshare.com"
+)
+
+
 def test_the_policy_is_the_stated_string():
     base = "http://127.0.0.1:8611/api/canvas/frame/sealed.abc/"
     assert seal.canvas_policy(base) == (
         "default-src 'none'; "
         f"script-src {base} 'unsafe-inline'; "
-        f"style-src {base} 'unsafe-inline' https:; "
-        f"font-src {base} https: data:; "
+        f"style-src {base} 'unsafe-inline' {CDNS}; "
+        f"font-src {base} {CDNS} data:; "
         f"img-src {base} data: blob:; "
         f"media-src {base} data: blob:; "
         f"connect-src {base}; "
@@ -102,20 +125,26 @@ def _sources(policy: str) -> dict[str, list[str]]:
     return {d.split()[0]: d.split()[1:] for d in (one.strip() for one in policy.split(";")) if d}
 
 
-def test_stylesheets_and_fonts_may_come_from_the_web_and_nothing_else_may():
-    """A page that links its typeface from a CDN draws in it (ruling F1): `https:` for styles and
-    fonts. Scripts, fetches, images, frames and forms stay on the ticket, so a frame still cannot
-    load code from the web or talk to it."""
+def test_stylesheets_and_fonts_come_from_the_font_cdns_and_nothing_else_does():
+    """A page that links its typeface from a CDN draws in it (F1), but only from the font CDNs
+    (F1'): `https:` alone would be a channel out for whatever the frame read, since img-src and
+    connect-src are on the ticket. Scripts, fetches, images, frames and forms stay on the ticket."""
     base = "http://127.0.0.1:8611/api/canvas/frame/sealed.abc/"
-    sources = _sources(seal.canvas_policy(base))
+    policy = seal.canvas_policy(base)
+    sources = _sources(policy)
 
-    assert "https:" in sources["style-src"]
-    assert "https:" in sources["font-src"]
+    hosts = [f"https://{host}" for host in seal.FONT_HOSTS]
+    assert hosts == CDNS.split()
+    assert sources["style-src"] == [base, "'unsafe-inline'", *hosts]
+    assert sources["font-src"] == [base, *hosts, "data:"]
+    # Never the whole web, under any spelling.
+    for source in (one for values in sources.values() for one in values):
+        assert source not in ("https:", "http:", "*", "https://*", "http://*"), source
+        assert "*" not in source, source
     for directive in ("script-src", "connect-src", "img-src", "media-src"):
         assert sources[directive][0] == base, directive
-        web = [one for one in sources[directive] if one == "https:" or (one.startswith("http") and one != base)]
+        web = [one for one in sources[directive] if one.startswith("http") and one != base]
         assert not web, (directive, web)
-        assert "*" not in sources[directive], directive
     assert sources["default-src"] == ["'none'"]
     assert sources["frame-src"] == ["'none'"]
     assert sources["form-action"] == ["'none'"]
@@ -246,11 +275,12 @@ def test_a_ticket_survives_a_restart(client, canvas):
         importlib.reload(canvas_frames)
 
 
-def test_an_adhoc_ticket_serves_its_pages_folders_and_nothing_else(client, headers, tmp_path, canvas):
+def test_an_adhoc_ticket_serves_its_pages_folders_and_nothing_else(client, headers, places, canvas):
     """A listed page's folder, and below it, is what its page reaches for: a `<dc-import>`ed
-    sibling, a stylesheet, `fonts/` (ruling F3). Not dot-names, not links out, not `.json`/`.js`
-    (a page listed from a project's root sits above `package.json` and the source), and nothing
-    above the folder."""
+    sibling, a stylesheet, `fonts/` (ruling F3), here in the workspace (I3). Not dot-names, not
+    links out, not `.json`/`.js` (a page listed from a project's root sits above `package.json`
+    and the source), and nothing above the folder."""
+    tmp_path = places.workspace
     screens = tmp_path / "proj" / "screens"
     (screens / "sub").mkdir(parents=True)
     (screens / "fonts").mkdir()
@@ -298,6 +328,117 @@ def test_an_adhoc_ticket_serves_its_pages_folders_and_nothing_else(client, heade
     ):
         assert client.get(base + refused).status_code == 404, refused
         assert canvas_frames.resolve(ticket, refused) is None, refused
+
+
+def test_a_page_outside_where_work_lives_opens_only_what_is_beside_it(client, headers, places, canvas):
+    """A page in `~/Downloads` is beside its siblings, and opens nothing below its folder (I3):
+    listed from there, a subtree is whatever happens to be on the disk."""
+    loose = places.home / "Downloads" / "look"
+    (loose / "fonts").mkdir(parents=True)
+    (loose / "a.html").write_text('<x-dc><dc-import name="b"></dc-import></x-dc>')
+    (loose / "b.dc.html").write_text("<x-dc><p>b</p></x-dc>")
+    (loose / "style.css").write_text("p {}")
+    (loose / "fonts" / "u.woff2").write_bytes(b"wOF2")
+
+    base = _ticket(client, headers, files=[str(loose / "a.html")])["base"]
+    assert client.get(base + "style.css").status_code == 200
+    assert client.get(base + "b.dc.html").status_code == 200
+    assert client.get(base + "fonts/u.woff2").status_code == 404
+
+
+def test_a_page_in_the_workspace_or_a_project_opens_its_subtree(client, headers, places, tmp_path):
+    from kith.api.routes import workspace as workspace_routes
+    from kith.infra.db import repositories as repo
+
+    inside = places.workspace / "site"
+    project = tmp_path / "elsewhere" / "app"
+    for folder in (inside, project):
+        (folder / "fonts").mkdir(parents=True)
+        (folder / "a.html").write_text("<p>a</p>")
+        (folder / "fonts" / "u.woff2").write_bytes(b"wOF2")
+    # Not yet a project: beside only.
+    outside = _ticket(client, headers, files=[str(project / "a.html")])["base"]
+    assert client.get(outside + "fonts/u.woff2").status_code == 404
+    repo.projects.add_project(workspace_routes.AGENT_DB_PATH, "App", "", str(project.parent))
+
+    for folder in (inside, project):
+        base = _ticket(client, headers, files=[str(folder / "a.html")])["base"]
+        assert client.get(base + "fonts/u.woff2").status_code == 200, folder
+
+
+def test_a_page_in_a_folder_that_holds_everything_opens_only_what_is_beside_it(
+    client, headers, places, monkeypatch
+):
+    """Not the workspace's own root (it holds every project), and not a temp root, even one in
+    the workspace (I3)."""
+    import tempfile
+
+    temp = places.workspace / "tmp"
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(temp))
+    for folder in (places.workspace, temp):
+        (folder / "deep").mkdir(parents=True, exist_ok=True)
+        (folder / "page.html").write_text("<p>a</p>")
+        (folder / "beside.css").write_text("p {}")
+        (folder / "deep" / "x.css").write_text("p {}")
+        base = _ticket(client, headers, files=[str(folder / "page.html")])["base"]
+        assert client.get(base + "beside.css").status_code == 200, folder
+        assert client.get(base + "deep/x.css").status_code == 404, folder
+
+
+def test_a_data_folder_below_a_listed_page_stays_closed(client, headers, places, monkeypatch):
+    """A page listed above a data folder opens its subtree, but never the data folder in it: one
+    with an `api.token`, whoever's it is, or a checkout's `server/data` (I1), in any case."""
+    site = places.workspace / "site"
+    (site / "data" / "browser").mkdir(parents=True)
+    (site / "data" / "api.token").write_text("secret")
+    (site / "data" / "browser" / "x.png").write_bytes(b"PNG")
+    checkout = site / "server"
+    (checkout / "data" / "browser").mkdir(parents=True)
+    (checkout / "data" / "browser" / "y.png").write_bytes(b"PNG")
+    monkeypatch.setattr(settings, "SERVER_ROOT", checkout)
+    (site / "img").mkdir()
+    (site / "img" / "z.png").write_bytes(b"PNG")
+    (site / "a.html").write_text("<p>a</p>")
+
+    base = _ticket(client, headers, files=[str(site / "a.html")])["base"]
+    assert client.get(base + "img/z.png").status_code == 200
+    for refused in ("data/browser/x.png", "DATA/browser/x.png", "server/data/browser/y.png", "data/api.token"):
+        assert client.get(base + refused).status_code == 404, refused
+
+
+def test_any_listed_folder_that_grants_a_path_serves_it(client, headers, tmp_path):
+    """Two listed pages share a parent above a dotted folder one of them is in: the dotted one's
+    stylesheet is beside its own page, though the shared parent would not open it (I2)."""
+    w = tmp_path / "w"
+    screens = w / "app" / ".kith" / "screens"
+    screens.mkdir(parents=True)
+    (w / "about.html").write_text('<x-dc><dc-import name="legal"></dc-import></x-dc>')
+    (w / "legal.dc.html").write_text("<x-dc><p>terms</p></x-dc>")
+    (screens / "a.html").write_text('<link rel="stylesheet" href="style.css">')
+    (screens / "style.css").write_text("p {}")
+
+    base = _ticket(client, headers, files=[str(w / "about.html"), str(screens / "a.html")])["base"]
+    assert client.get(base + "app/.kith/screens/style.css").status_code == 200
+    assert client.get(base + "legal.dc.html").status_code == 200
+
+
+def test_odd_names_are_refused_over_http(client, headers, places, canvas):
+    """A name in other case (a Mac's volume finds `x.html` for it), a trailing `/`, and a NUL."""
+    site = places.workspace / "odd"
+    (site / "fonts").mkdir(parents=True)
+    (site / "a.html").write_text("<p>a</p>")
+    (site / "x.html").write_text("<p>x</p>")
+    (site / "fonts" / "u.woff2").write_bytes(b"wOF2")
+    base = _ticket(client, headers, files=[str(site / "a.html")])["base"]
+    assert client.get(base + "x.html").status_code == 200
+    assert client.get(base + "fonts/u.woff2").status_code == 200
+    for odd in ("x.HTML", "X.html", "FONTS/u.woff2", "x.html/", "fonts/", "a.html/", "x.html%00", "x.html%00.css", "a.html%00"):
+        answer = client.get(base + odd)
+        assert answer.status_code in (400, 404), odd
+        assert answer.headers.get("Access-Control-Allow-Origin") != "*", odd
+    sealed = _ticket(client, headers, slug=canvas.slug)["base"]
+    for odd in ("a.html/", "a.html%00", "a.html%00.css"):
+        assert client.get(sealed + odd).status_code in (400, 404), odd
 
 
 def test_a_sibling_component_is_served_as_a_canvas_serves_it(client, headers, tmp_path, canvas):

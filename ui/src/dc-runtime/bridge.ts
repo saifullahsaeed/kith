@@ -248,11 +248,15 @@ export function start(window_: Window, post?: Post): () => void {
   let lastHeight = -1;
   /**
    * The page's width at the last report. Reports carry it so the canvas can widen a page that
-   * declared no size to its content (F2); a width that grows past it is reported too, height or
-   * not, since a stylesheet that lands late can widen a page without making it taller. A width
-   * that shrinks is not news: the canvas only ever widens.
+   * declared no size to its content (F2). Until the frame has been widened, a width that moved
+   * by `NEAR` or more is reported too, height or not (M4): a stylesheet that lands late can widen
+   * a page without making it taller, and the canvas widens to the page's latest width, so one
+   * that narrows again must say so. Once the frame is wider than it started, the canvas has
+   * widened it, which it does once: a width alone is no longer news.
    */
   let lastWidth = -1;
+  /** The frame's own width at the first measure: a frame wider than this has been widened. */
+  let startWidth = -1;
   /** A size report; a width of 0 (nothing laid out to measure) says nothing, and is left out. */
   const sized = (height: number, width: number): Message => (width > 0 ? { type: "size", height, width } : { type: "size", height });
   /** Whether the parent sizes this frame to its reports. Only it knows; false until it says. */
@@ -309,13 +313,14 @@ export function start(window_: Window, post?: Post): () => void {
     if (doc.querySelector("style[data-dc-cloak]")) return;
     const height = contentHeight(win);
     const width = contentWidth(win);
-    const wider = width > lastWidth + NEAR;
+    if (startWidth < 0) startWidth = win.innerWidth;
+    const widthNews = win.innerWidth <= startWidth + NEAR && Math.abs(width - lastWidth) >= NEAR;
     const now = win.innerHeight;
     const before = measured;
     measured = height;
     if (!follow) {
       viewport = now;
-      if (!(height > 0) || (height === lastHeight && !wider)) return;
+      if (!(height > 0) || (height === lastHeight && !widthNews)) return;
       lastHeight = height;
       lastWidth = width;
       out(sized(height, width));
@@ -332,7 +337,7 @@ export function start(window_: Window, post?: Post): () => void {
     }
     if (awaiting) return;
     if (overshoots >= BOUND && height > lastHeight) return;
-    if (!(height > 0) || (Math.abs(height - lastHeight) <= NEAR && !wider)) return;
+    if (!(height > 0) || (Math.abs(height - lastHeight) <= NEAR && !widthNews)) return;
     lastHeight = height;
     lastWidth = width;
     out(sized(height, width));

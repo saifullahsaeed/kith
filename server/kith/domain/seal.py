@@ -56,20 +56,41 @@ DIRECTIVES = (
 POLICY = "; ".join(DIRECTIVES)
 
 
+#: Where a frame's stylesheets and fonts may come from besides its ticket (ruling F1'): the
+#: common font CDNs. Not `https:`, which would be a way out: `img-src` and `connect-src` stay on
+#: the ticket, so before F1 a frame had no outbound channel at all, and a stylesheet or font URL
+#: on any host can carry what the frame read. These hosts' logs are not readable by a page's
+#: author. A page that links a font from a host not here falls back to the system font; add hosts
+#: as they come up, and keep `check_design.py`'s copy equal.
+FONT_HOSTS = (
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+    "cdn.jsdelivr.net",
+    "unpkg.com",
+    "cdnjs.cloudflare.com",
+    "use.typekit.net",
+    "p.typekit.net",
+    "fonts.bunny.net",
+    "rsms.me",
+    "api.fontshare.com",
+    "cdn.fontshare.com",
+)
+
+
 def canvas_policy(ticket_base: str) -> str:
-    """What a canvas frame may do: the seal above, opened to its own ticket, and to the web for
-    stylesheets and fonts only.
+    """What a canvas frame may do: the seal above, opened to its own ticket, and to the common
+    font CDNs for stylesheets and fonts only.
 
     A canvas artboard is not a single inlined document like a plugin surface. It loads files
     beside it (stylesheets, images, fonts, our runtime as `./support.js`) and may `fetch` its own
     `.json`, all under the ticket URL that served it. So `ticket_base` is that absolute URL,
     `<origin>/api/canvas/frame/<ticket>/`, and it is the only place anything else may come from.
 
-    **Stylesheets and fonts may come from any `https:` host** (ruling F1): they are passive, and a
-    page that links its typeface from a CDN (jsdelivr, Google Fonts) must draw in it, or it is not
-    the page that was designed. Scripts, `fetch`, images, frames and forms stay on the ticket.
-    The cost, accepted: a frame can make outbound GETs for a stylesheet or a font, and a URL can
-    carry what the frame holds, which is the design and the files its ticket serves.
+    **Stylesheets and fonts may come from the font CDNs in `FONT_HOSTS`** (rulings F1, F1'): a
+    page that links its typeface from a CDN (jsDelivr, Google Fonts) must draw in it, or it is not
+    the page that was designed. Named hosts, never `https:`: any host would be a channel out for
+    whatever the frame can read, and these are hosts whose logs a page's author cannot read.
+    Scripts, `fetch`, images, frames and forms stay on the ticket.
 
     **Never `'self'`.** The frame's documents come from the API's origin, so `'self'` would name
     every route on it. A path-scoped source names only this ticket. No `'unsafe-eval'` either:
@@ -88,12 +109,13 @@ def canvas_policy(ticket_base: str) -> str:
     if not ticket_base or any(ch in ticket_base for ch in " \t\r\n;,'\""):
         raise ValueError(f"not a ticket URL: {ticket_base!r}")
     b = ticket_base
+    cdns = " ".join(f"https://{host}" for host in FONT_HOSTS)
     return "; ".join(
         (
             "default-src 'none'",
             f"script-src {b} 'unsafe-inline'",
-            f"style-src {b} 'unsafe-inline' https:",
-            f"font-src {b} https: data:",
+            f"style-src {b} 'unsafe-inline' {cdns}",
+            f"font-src {b} {cdns} data:",
             f"img-src {b} data: blob:",
             f"media-src {b} data: blob:",
             f"connect-src {b}",

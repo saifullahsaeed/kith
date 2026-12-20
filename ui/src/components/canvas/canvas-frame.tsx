@@ -24,9 +24,10 @@
  *
  * **Width** is the board's. A page that declared no size (`widens`, a temporary view's default)
  * and is laid out wider than its frame asks its host, once, to widen it to its content, up to
- * `MAX_WIDTH` (F2). It asks once its width has stopped growing for `WIDEN_AFTER`, with the widest
- * it reported: a page's first layout can come before its last stylesheet (talk-next reports 1450,
- * then 1536 a moment later), and asking at the first would leave it clipped for good. The host
+ * `MAX_WIDTH` (F2). It asks once its width has held still for `WIDEN_AFTER`, with the latest
+ * width, if that is still wider than the frame (M4): a page's first layout can come before its
+ * last stylesheet (talk-next reports 1450, then 1536 a moment later), and asking at the first
+ * would leave it clipped for good; one that was wide for a moment and fits now is not widened. The host
  * owns the width, since it lays out the row and the zoom: it answers with a wider board and no
  * `widens`. Asking touches no height state, so a widening never restarts the height's settle, and
  * a `100vw` page, exactly as wide as its frame, never asks.
@@ -56,7 +57,7 @@ export const REST_AFTER = 1000;
 export const SAVE_EVERY = 2000;
 /** Narrower than this on screen, the name strip keeps the name and the badges, not the size. */
 const ROOM_FOR_SIZE = 240;
-/** A page wider than its defaulted frame is widened once no wider report has come for this long. */
+/** A page wider than its defaulted frame is widened once its width has held still this long. */
 export const WIDEN_AFTER = 500;
 /** A report this soon after the frame was sized answers that resize (R37). */
 export const PROMPT = 200;
@@ -150,8 +151,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [loaded, setLoaded] = useState(false);
   const rest = useRef<number | undefined>(undefined);
-  /** The widening: the widest content reported, the timer that asks with it, and whether it has. */
-  const widen = useRef<{ widest: number; timer: number | undefined; asked: boolean }>({ widest: 0, timer: undefined, asked: false });
+  /** The widening: the page's latest width, the timer that asks with it, and whether it has. */
+  const widen = useRef<{ latest: number; timer: number | undefined; asked: boolean }>({ latest: 0, timer: undefined, asked: false });
   const s = st.current;
 
   const build = (): FrameReport => {
@@ -201,18 +202,24 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
       sendMode(el, follow);
     }
     now.measured = height;
-    // Wider than its frame, on a board whose size nobody chose: ask once its width has rested,
-    // and leave the height be.
+    // On a board whose size nobody chose: once the page's width has held still, ask to widen to
+    // it if it is wider than the frame. The height is left be.
     const { board: shownBoard, onWiden } = latest.current;
     const w = widen.current;
-    if (onWiden && shownBoard.widens && !w.asked && width !== undefined && width > Math.max(shownBoard.w, w.widest) + SLACK) {
-      w.widest = Math.min(MAX_WIDTH, Math.ceil(width));
+    const pageWidth = width === undefined ? null : Math.min(MAX_WIDTH, Math.ceil(width));
+    if (onWiden && shownBoard.widens && !w.asked && pageWidth !== null && pageWidth !== w.latest) {
+      w.latest = pageWidth;
       window.clearTimeout(w.timer);
-      w.timer = window.setTimeout(() => {
-        w.timer = undefined;
-        w.asked = true;
-        latest.current.onWiden?.(file, w.widest);
-      }, WIDEN_AFTER);
+      w.timer = undefined;
+      if (pageWidth > shownBoard.w + SLACK) {
+        w.timer = window.setTimeout(() => {
+          w.timer = undefined;
+          const { board: shown, onWiden: ask } = latest.current;
+          if (!shown.widens || w.latest <= shown.w + SLACK) return;
+          w.asked = true;
+          ask?.(file, w.latest);
+        }, WIDEN_AFTER);
+      }
     }
     let dirty = false;
     let resized = false;
