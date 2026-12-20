@@ -22,10 +22,13 @@ The 42 are scored apart from the three new cases, so they stay comparable with t
 baseline (`results_round2d.json`: shipped 178/210 = 84.8%, round2 177/210 = 84.3%, on his
 configured model, 5 samples, up to 5 moves).
 
-Run from kith/server with the real venv:
-    .venv/bin/python evals/tool_choice/eval_canvas.py snapshot after      # once, after the edits
-    .venv/bin/python evals/tool_choice/eval_canvas.py dry                 # checks, no API calls
-    .venv/bin/python evals/tool_choice/eval_canvas.py run 5 results_canvas.json
+Run from this checkout's server/, against a scratch data folder (importing `kith` syncs bundled
+skills into it; his live one would get this checkout's skill text), with his model and key in
+the environment — README.md has the exact lines:
+    KITH_DATA_DIR=<scratch> .venv/bin/python evals/tool_choice/eval_canvas.py snapshot after
+    KITH_DATA_DIR=<scratch> .venv/bin/python evals/tool_choice/eval_canvas.py dry
+    KITH_DATA_DIR=<scratch> KITH_MODEL=… KITH_BASE_URL=… KITH_API_KEY=… KITH_EFFORT=… \
+      .venv/bin/python evals/tool_choice/eval_canvas.py run 5 results_canvas.json
 """
 
 from __future__ import annotations
@@ -325,7 +328,7 @@ if __name__ == "__main__":
         dry()
     elif mode == "run":
         install()
-        assert E.CFG.api_key, "no API key: run with his configured data (KITH_DATA_DIR) or KITH_API_KEY"
+        assert E.CFG.api_key, "no API key: give KITH_MODEL / KITH_BASE_URL / KITH_API_KEY in the environment"
         assert E.CFG.model, "no model configured"
         K = int(sys.argv[2]) if len(sys.argv) > 2 else 5
         name = sys.argv[3] if len(sys.argv) > 3 else "results_canvas.json"

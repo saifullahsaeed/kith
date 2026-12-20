@@ -79,7 +79,15 @@ names). Two scoring changes for both arms: the settings-screen case also accepts
 `canvas` open with the file (`design` no longer advertises show), and `canvas` read / list are
 looks. The 42 are reported apart from the 3, against round2d's 178/210 = 84.8%.
 
-    cd kith/server && .venv/bin/python evals/tool_choice/eval_canvas.py dry    # no API calls
-    .venv/bin/python evals/tool_choice/eval_canvas.py run 5 results_canvas.json
+Importing `kith` syncs bundled skills into the data folder, so run it against a scratch one,
+never his live data (it would put this checkout's skill text into his running Kith), with the
+model and key given as environment:
 
-It needs his configured model and key (the run refuses without a key); the worktree has neither.
+    cd <this checkout>/server
+    export KITH_DATA_DIR="$(mktemp -d)"
+    .venv/bin/python -c "from kith import settings; from kith.infra.db import config_store; config_store.init(settings.CONFIG_DB_PATH)"
+    .venv/bin/python evals/tool_choice/eval_canvas.py dry      # no API calls
+    KITH_MODEL=… KITH_BASE_URL=… KITH_API_KEY=… KITH_EFFORT=… \
+      .venv/bin/python evals/tool_choice/eval_canvas.py run 5 results_canvas.json
+
+The run refuses without a key.
