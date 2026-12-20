@@ -35,11 +35,13 @@
  * Each is the canvas's own sealed frame (`CanvasFrame`) at thumbnail scale, so a screen looks here
  * as it does on the canvas. Inert — the click is the thumbnail's, and opens the canvas on that
  * artboard — and silent: only the canvas says what its frames did. A thread holds many turns, so
- * one strip runs at most four frames and says how many more there are.
+ * one strip runs at most four frames and says how many more there are, and runs them only while
+ * it is within about a screen of the chat's visible part; further off, they are drawn still.
  */
 import { Frame } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { CanvasFrame } from "@/components/canvas/canvas-frame";
 import { useShowCanvas } from "@/components/design/canvas-panel";
@@ -63,6 +65,8 @@ export interface Touched {
 
 /** How many frames one strip runs. */
 const LIVE = 4;
+/** The chat's scrolling box, which the strip's distance from view is measured in. */
+const THREAD = '[data-slot="aui_thread-viewport"]';
 /** A thumbnail's height, and the widest one may be. */
 const THUMB_H = 96;
 const THUMB_W = 176;
@@ -244,8 +248,29 @@ export function touchedBy(parts: readonly unknown[], fallback: number | null, ev
 
 // ---------------------------------------------------------------------------------- drawing
 
+/**
+ * Whether `box` is within about a screen of the chat's visible part — the one-screen margin on
+ * the chat's own scrolling box, since a margin on the window's would stop at the chat's edge.
+ * With no observer to ask, nothing can be said, so it is near, as it always was.
+ */
+function useNear(box: HTMLElement | null): boolean {
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!box || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+      root: box.closest(THREAD),
+      rootMargin: "100% 0px",
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [box]);
+  return near;
+}
+
 export function CanvasStrip() {
   const fallback = useConversationProject();
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  const near = useNear(box);
   /* One subscription returning one string, for the reason `ActivityRun` gives: the state selector
    * compares by identity, so building an array here would be a new array every render and
    * therefore a render every render, on a thread that re-renders per streamed chunk. Stringified
@@ -263,18 +288,18 @@ export function CanvasStrip() {
   // Four frames between them, in the order the turn touched them.
   let left = LIVE;
   return (
-    <div className="mt-3 flex flex-col gap-3">
+    <div ref={setBox} className="mt-3 flex flex-col gap-3">
       {touched.map((one) => {
         const live = Math.min(left, "adhoc" in one.canvas ? one.canvas.adhoc.files.length : one.files.length);
         left -= live;
-        return <Strip key={canvasKey(one.canvas)} touched={one} live={live} />;
+        return <Strip key={canvasKey(one.canvas)} touched={one} live={live} near={near} />;
       })}
     </div>
   );
 }
 
 /** One canvas: its title, which opens it, and the thumbnails, which open it on their artboard. */
-function Strip({ touched, live }: { touched: Touched; live: number }) {
+function Strip({ touched, live, near }: { touched: Touched; live: number; near: boolean }) {
   const show = useShowCanvas();
   const open = (file?: string) => show(touched.canvas, false, file ? { file } : undefined);
   const { canvas } = touched;
@@ -290,15 +315,24 @@ function Strip({ touched, live }: { touched: Touched; live: number }) {
         <span className="truncate">{touched.title}</span>
       </button>
       {"slug" in canvas ? (
-        touched.files.length ? <SavedThumbs slug={canvas.slug} files={touched.files} live={live} onOpen={open} /> : null
+        touched.files.length ? (
+          <SavedThumbs slug={canvas.slug} files={touched.files} live={live} near={near} onOpen={open} />
+        ) : null
       ) : (
-        <TemporaryThumbs adhoc={canvas.adhoc} live={live} onOpen={open} />
+        <TemporaryThumbs adhoc={canvas.adhoc} live={live} near={near} onOpen={open} />
       )}
     </div>
   );
 }
 
-function SavedThumbs({ slug, files, live, onOpen }: { slug: string; files: string[]; live: number; onOpen: (file?: string) => void }) {
+interface ThumbsOf {
+  live: number;
+  /** Whether the strip is near enough to view to run its frames. */
+  near: boolean;
+  onOpen: (file?: string) => void;
+}
+
+function SavedThumbs({ slug, files, live, near, onOpen }: ThumbsOf & { slug: string; files: string[] }) {
   const { data } = useQuery({ queryKey: keys.canvas(slug), queryFn: () => fetchCanvas(slug) });
   const { data: ticket } = useQuery({
     queryKey: keys.canvasTicket(slug),
@@ -312,10 +346,10 @@ function SavedThumbs({ slug, files, live, onOpen }: { slug: string; files: strin
   if (!data) return null;
   // An artboard taken off since is not one to show.
   const on = files.filter((file) => data.index.boards[file]);
-  return <Thumbs index={data.index} files={on} versions={data.files} base={ticket?.base ?? null} live={live} onOpen={onOpen} />;
+  return <Thumbs index={data.index} files={on} versions={data.files} base={ticket?.base ?? null} live={live} near={near} onOpen={onOpen} />;
 }
 
-function TemporaryThumbs({ adhoc, live, onOpen }: { adhoc: AdhocCanvas; live: number; onOpen: (file?: string) => void }) {
+function TemporaryThumbs({ adhoc, live, near, onOpen }: ThumbsOf & { adhoc: AdhocCanvas }) {
   const project = adhoc.project ?? null;
   const { data: ticket } = useQuery({
     queryKey: keys.canvasTicket(canvasKey({ adhoc }), project),
@@ -329,7 +363,15 @@ function TemporaryThumbs({ adhoc, live, onOpen }: { adhoc: AdhocCanvas; live: nu
   // its focus takes, so the thumbnails are read from it, never matched to the files by position.
   if (!ticket?.index) return null;
   return (
-    <Thumbs index={ticket.index} files={ticket.index.order} versions={presentIn(ticket.index)} base={ticket.base} live={live} onOpen={onOpen} />
+    <Thumbs
+      index={ticket.index}
+      files={ticket.index.order}
+      versions={presentIn(ticket.index)}
+      base={ticket.base}
+      live={live}
+      near={near}
+      onOpen={onOpen}
+    />
   );
 }
 
@@ -339,15 +381,14 @@ function Thumbs({
   versions,
   base,
   live,
+  near,
   onOpen,
-}: {
+}: ThumbsOf & {
   index: CanvasIndex;
   files: string[];
   /** The files' versions: a file with none is missing. */
   versions: Record<string, string>;
   base: string | null;
-  live: number;
-  onOpen: (file?: string) => void;
 }) {
   const running = files.slice(0, live);
   return (
@@ -359,6 +400,7 @@ function Thumbs({
           board={index.boards[file]}
           version={versions[file]}
           base={base}
+          running={near}
           onOpen={() => onOpen(file)}
         />
       ))}
@@ -393,12 +435,15 @@ function Thumb({
   board,
   version,
   base,
+  running,
   onOpen,
 }: {
   file: string;
   board: CanvasBoard;
   version: string | undefined;
   base: string | null;
+  /** Whether its frame runs; otherwise it is drawn still, in the same box. */
+  running: boolean;
   onOpen: () => void;
 }) {
   const zoom = Math.min(THUMB_H / board.h, THUMB_W / board.w);
@@ -422,8 +467,8 @@ function Thumb({
           at={ORIGIN}
           version={version}
           base={base}
-          live
-          visible
+          live={running}
+          visible={running}
           selected={false}
           through={false}
           pickOn={false}

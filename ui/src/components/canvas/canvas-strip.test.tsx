@@ -18,7 +18,7 @@ import { fetchCanvas, ticketFor, type CanvasData, type CanvasIndex } from "@/lib
 import { useBoardOverlay } from "@/lib/design/board-overlay";
 import { useCanvasPanel } from "@/lib/design/canvas-panel";
 import { FileHost } from "@/lib/file-panel";
-import { render, screen, waitFor } from "@/test/render";
+import { act, render, screen, waitFor } from "@/test/render";
 
 let parts: unknown[] = [];
 
@@ -242,6 +242,45 @@ describe("the canvas in a reply", () => {
     expect(more).toHaveTextContent("+2");
     more.click();
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({ slug: "sign-in-flow" });
+  });
+
+  it("runs no frame while the strip is far from the visible part of the chat", async () => {
+    // A long thread has a strip under every design turn: only those within about a screen of
+    // the visible part run their frames; the rest hold the same boxes, drawn still.
+    let seen: (near: boolean) => void = () => {};
+    let options: IntersectionObserverInit | undefined;
+    class Observer {
+      constructor(callback: IntersectionObserverCallback, given?: IntersectionObserverInit) {
+        options = given;
+        seen = (near) => callback([{ isIntersecting: near } as IntersectionObserverEntry], this as never);
+      }
+      observe() {
+        seen(false);
+      }
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal("IntersectionObserver", Observer);
+    try {
+      parts = [opened(), added(`${FOLDER}/Home.dc.html`, `${FOLDER}/Sign in.dc.html`)];
+      inChat(<CanvasStrip />);
+
+      expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
+      await waitFor(() => expect(ticketFor).toHaveBeenCalled());
+      expect(frames()).toHaveLength(0);
+      expect(document.querySelectorAll("[data-placeholder]")).toHaveLength(2);
+      expect(options?.rootMargin).toBe("100% 0px");
+
+      act(() => seen(true));
+      await waitFor(() => expect(frames()).toHaveLength(2));
+      act(() => seen(false));
+      expect(frames()).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("still names a canvas that can no longer be read", async () => {
