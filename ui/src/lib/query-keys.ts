@@ -27,9 +27,10 @@ export const keys = {
   canvas: (slug: string) => ["canvas", slug] as const,
   /** Every canvas, as the list answers. */
   canvases: () => ["canvases"] as const,
-  /** One artboard's `data-props` (Tweaks), at a version of its file. Under `["canvas"]`, so a
-   *  `canvas` change refetches it with the rest. */
-  canvasProps: (slug: string, file: string, version: string) => ["canvas", slug, "props", file, version] as const,
+  /** One artboard's `data-props` (Tweaks), at a version of its file. Not under `["canvas"]`: a
+   *  version's props cannot change, and a new version is a new key, so a `canvas` change (every
+   *  drag and every tweak saved) has nothing here to refetch. */
+  canvasProps: (slug: string, file: string, version: string) => ["canvasProps", slug, file, version] as const,
   /** The control panel's snapshot — everything `GET /api/brain` answers with. */
   brain: () => ["brain"] as const,
   /** Names and statuses only. The conversations panel groups by project and needs nothing else;

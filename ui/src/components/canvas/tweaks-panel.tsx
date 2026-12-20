@@ -21,6 +21,7 @@ import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { IconButton } from "@/components/ui/icon-button";
+import { inputClass } from "@/components/ui/input";
 import { defaultsOf, type DataProps, type PropSpec } from "@/dc-runtime/props";
 import { fetchDataProps, frameSrc, patchCanvas, type CanvasData } from "@/lib/canvas/api";
 import { send } from "@/lib/canvas/protocol";
@@ -72,13 +73,20 @@ export function controlsOf(declared: DataProps): Control[] {
 /** Only a component file has props to tweak. */
 export const tweakable = (file: string | null | undefined): file is string => !!file && /\.dc\.html$/i.test(file);
 
-/** An artboard's declared props, read once per version of its file. */
+/**
+ * An artboard's declared props, read once per version of its file. While a new version is read,
+ * the last one's stand in, for the same file only: the panel stays up, and he keeps his focus
+ * and a half-typed number, rather than the panel going for a moment every time the file is
+ * written.
+ */
 export function useDataProps(slug: string | null, base: string | null, file: string | null, version: string | undefined) {
+  const key = keys.canvasProps(slug ?? "", file ?? "", version ?? "");
   return useQuery({
-    queryKey: keys.canvasProps(slug ?? "", file ?? "", version ?? ""),
+    queryKey: key,
     queryFn: () => fetchDataProps(frameSrc(base ?? "", file ?? "", version ?? "")),
     enabled: !!slug && !!base && tweakable(file) && version !== undefined,
     staleTime: Infinity,
+    placeholderData: (previous, query) => (query?.queryKey[1] === key[1] && query.queryKey[2] === key[2] ? previous : undefined),
   });
 }
 
@@ -102,6 +110,8 @@ export function TweaksPanel({ host, slug, file, title, version, base, saved, fra
   const { data: declared, error } = useDataProps(slug, base, file, version);
   const [mine, setMine] = useState<Record<string, unknown>>({});
   const waiting = useRef<Record<string, unknown>>({});
+  /** How many saves of each key are on their way. */
+  const sending = useRef<Record<string, number>>({});
   const timer = useRef<number | undefined>(undefined);
 
   const save = useRef(() => {});
@@ -112,13 +122,44 @@ export function TweaksPanel({ host, slug, file, title, version, base, saved, fra
     waiting.current = {};
     if (!Object.keys(props).length) return;
     const version = client.getQueryData<CanvasData>(keys.canvas(slug))?.version ?? "";
+    for (const key of Object.keys(props)) sending.current[key] = (sending.current[key] ?? 0) + 1;
+    const sent = () => {
+      for (const key of Object.keys(props)) sending.current[key] -= 1;
+    };
     void patchCanvas(slug, version, [{ op: "tweak", artboards: [{ file, props }] }]).then(
-      (now) => client.setQueryData<CanvasData>(keys.canvas(slug), (old) => (old ? { ...old, index: now.index, version: now.version } : old)),
-      () => void client.invalidateQueries({ queryKey: keys.canvas(slug) }),
+      (now) => {
+        sent();
+        client.setQueryData<CanvasData>(keys.canvas(slug), (old) => (old ? { ...old, index: now.index, version: now.version } : old));
+      },
+      () => {
+        sent();
+        void client.invalidateQueries({ queryKey: keys.canvas(slug) });
+      },
     );
   };
   // Keyed by file where it is used, so this is also "another artboard".
   useEffect(() => () => save.current(), []);
+
+  /* A saved value that changed from outside (Kith's `canvas tweak`, another window) replaces what
+   * he set earlier for that key: shown over it, his older value would hide the change. Not a key
+   * he has changed and not yet seen saved: that is still his, and it is on its way. */
+  const savedKey = JSON.stringify(saved ?? {});
+  const savedWas = useRef(savedKey);
+  useEffect(() => {
+    const before = JSON.parse(savedWas.current) as Record<string, unknown>;
+    savedWas.current = savedKey;
+    const now = JSON.parse(savedKey) as Record<string, unknown>;
+    const moved = new Set(
+      [...Object.keys(before), ...Object.keys(now)].filter(
+        (key) => JSON.stringify(before[key]) !== JSON.stringify(now[key]) && !(key in waiting.current) && !sending.current[key],
+      ),
+    );
+    if (!moved.size) return;
+    setMine((was) => {
+      if (!Object.keys(was).some((key) => moved.has(key))) return was;
+      return Object.fromEntries(Object.entries(was).filter(([key]) => !moved.has(key)));
+    });
+  }, [savedKey]);
 
   const change = (key: string, value: unknown) => {
     setMine((was) => ({ ...was, [key]: value }));
@@ -171,8 +212,8 @@ export function TweaksPanel({ host, slug, file, title, version, base, saved, fra
   );
 }
 
-const field =
-  "border-border text-ui-sm h-6 w-28 rounded-md border bg-transparent px-1.5 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40";
+/** The app's one input look (`ui/input.tsx`), at the inspector's compact size. */
+const field = cn(inputClass, "border-border text-ui-sm h-6 w-28 px-1.5 py-0 shadow-none");
 
 /** `options` as `{value, label}`: a bare value is its own label. */
 function optionsOf(options: unknown): { value: unknown; label: string }[] {

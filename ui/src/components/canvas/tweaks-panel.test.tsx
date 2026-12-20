@@ -32,20 +32,19 @@ const EVERY_KIND: DataProps = {
   },
 };
 
+const PROPS = {
+  host: HOST,
+  slug: "cards",
+  file: "card.dc.html",
+  title: "Card",
+  version: "7",
+  base: BASE,
+  frames: () => [] as HTMLIFrameElement[],
+  onClose: () => {},
+};
+
 function panel(frames: () => HTMLIFrameElement[] = () => [], saved?: Record<string, unknown>) {
-  return render(
-    <TweaksPanel
-      host={HOST}
-      slug="cards"
-      file="card.dc.html"
-      title="Card"
-      version="7"
-      base={BASE}
-      saved={saved}
-      frames={frames}
-      onClose={() => {}}
-    />,
-  );
+  return render(<TweaksPanel {...PROPS} saved={saved} frames={frames} />);
 }
 
 beforeEach(() => {
@@ -160,6 +159,66 @@ describe("tweaks", () => {
     expect(columns).toHaveValue(5);
     expect(sent).toHaveBeenLastCalledWith({ dc: 1, type: "props", props: { columns: 5 } }, "*");
     frame.remove();
+  });
+
+  it("a_new_version_of_the_file_keeps_the_panel_and_what_he_is_typing", async () => {
+    vi.mocked(fetchDataProps).mockResolvedValueOnce(EVERY_KIND).mockReturnValueOnce(new Promise(() => {}));
+    const { rerender } = panel();
+    const columns = await screen.findByRole("spinbutton", { name: "columns" });
+    columns.focus();
+    fireEvent.change(columns, { target: { value: "" } });
+
+    // The file is written again (Kith, a save): its props are read again at the new version.
+    rerender(<TweaksPanel {...PROPS} version="8" />);
+
+    expect(fetchDataProps).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Reading its props…")).toBeNull();
+    expect(screen.getByRole("spinbutton", { name: "columns" })).toBe(columns);
+    expect(columns).toHaveFocus();
+    expect(columns).toHaveValue(null);
+  });
+
+  it("a_change_to_the_canvas_does_not_read_the_file_again", async () => {
+    vi.mocked(fetchDataProps).mockResolvedValue(EVERY_KIND);
+    const { client } = panel();
+    await screen.findByRole("spinbutton", { name: "columns" });
+
+    // A drag, a sticky, a tweak saved: every `canvas` change makes the canvas stale.
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["canvas"] });
+    });
+
+    expect(fetchDataProps).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_value_kith_changes_replaces_his_saved_one", async () => {
+    vi.mocked(fetchDataProps).mockResolvedValue(EVERY_KIND);
+    vi.mocked(patchCanvas).mockResolvedValue({ index: { title: "", pages: [], boards: {}, order: [], notes: {} }, version: "v2" });
+    const { rerender } = panel(() => [], { columns: 3 });
+    const columns = await screen.findByRole("spinbutton", { name: "columns" });
+    vi.useFakeTimers();
+    fireEvent.change(columns, { target: { value: "5" } });
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(patchCanvas).toHaveBeenCalledTimes(1);
+
+    // His own save comes back as the saved value.
+    rerender(<TweaksPanel {...PROPS} saved={{ columns: 5 }} />);
+    expect(columns).toHaveValue(5);
+
+    // Kith tweaks it: the panel shows Kith's value, not the one he typed a while ago.
+    rerender(<TweaksPanel {...PROPS} saved={{ columns: 8 }} />);
+    expect(columns).toHaveValue(8);
+
+    // But a change he has not saved yet is not taken from him.
+    fireEvent.change(columns, { target: { value: "6" } });
+    rerender(<TweaksPanel {...PROPS} saved={{ columns: 9 }} />);
+    expect(columns).toHaveValue(6);
+    await act(async () => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(vi.mocked(patchCanvas).mock.calls[1][2]).toEqual([{ op: "tweak", artboards: [{ file: "card.dc.html", props: { columns: 6 } }] }]);
   });
 
   it("a_change_still_waiting_is_saved_when_the_panel_goes", async () => {
