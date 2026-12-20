@@ -11,8 +11,8 @@ stylesheets the old renderer dropped, and the canvas drew it as unstyled text in
 the skill must make the right shape obvious: one artboard per file, and one shared stylesheet in
 the canvas folder that every artboard links.
 
-Its length is held under what it was before this rewrite (27,409), counted both as characters and
-as UTF-8 bytes, so the rewrite cannot quietly grow what every design turn pays to read.
+Its length is held under what it was before this rewrite (27,409 characters, as the brief counts
+it), so the rewrite cannot quietly grow what every design turn pays to read.
 """
 
 from __future__ import annotations
@@ -60,4 +60,19 @@ def test_nothing_of_the_editor_is_left():
 def test_it_is_no_longer_than_it_was():
     text = _text()
     assert len(text) < LIMIT, f"{len(text)} characters"
-    assert len(text.encode("utf-8")) < LIMIT, f"{len(text.encode('utf-8'))} bytes"
+
+
+def test_the_format_rules_are_the_ones_the_runtime_keeps():
+    """Four rules a review found the skill had wrong or missing, each of which Kith acts on."""
+    text = _text()
+    # The canvas adds the runtime tag when a file forgot it; the skill still teaches the tag.
+    assert '<script src="./support.js">' in text
+    assert re.search(r"canvas adds it", text), "the skill never says the canvas adds a missing runtime tag"
+    # Walking through a missing middle key is an error; only a missing last key renders empty.
+    assert re.search(r"middle key[^.]{0,80}error", text), (
+        "the skill never says a missing middle key is an error"
+    )
+    # A select's options are written out, since sc-for cannot sit in a <select>.
+    assert re.search(r"<select>[^.]{0,120}<option>", text), "the skill gives no <select> alternative"
+    # `$preview` sizes an add only when the file already exists; in the taught order, `size` does.
+    assert re.search(r"\$preview[^.]{0,160}already", text), "the skill oversells $preview"

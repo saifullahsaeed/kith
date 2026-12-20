@@ -309,13 +309,14 @@ class Component extends DCLogic {
 </html>
 ```
 
-* **The template** is what is inside `<x-dc>`; `<script src="./support.js">` in the head runs it.
+* **The template** is what is inside `<x-dc>`; `<script src="./support.js">` in the head runs it
+  (the canvas adds it if missing, but keep it).
 * **A hole is a lookup, never an expression.** `{{ user.name }}`, `{{ $index }}`, or a literal:
   `true`, `false`, a number, a quoted string. `{{ a + b }}` and calls are errors; anything
   computed comes from `renderVals()`. A name is looked up in the `sc-for` item, then
   `renderVals()`, then state, then props, then the component's own methods. A name found nowhere
-  is an error; a missing last key on a real object (`{{ row.badge }}` on rows where only some
-  have one) renders empty.
+  is an error. A null or missing middle key is an error too (`{{ row.badge.label }}` with no
+  badge); only a missing last key on a real object (`{{ row.badge }}`) renders empty.
 * **Attributes.** `x="text"` is a string, `x="{{ v }}"` the value itself, `x="a {{ v }} b"` text
   with it inserted. Events are camelCase, and the whole value is one hole naming a function:
   `onClick="{{ submit }}"`, `onChange`, `onInput`, `onDoubleClick`. `onChange` on a text field
@@ -323,7 +324,8 @@ class Component extends DCLogic {
 * **`<sc-if value="{{ x }}">` and `<sc-for list="{{ rows }}" as="row">`** branch and repeat, with
   `{{ $index }}` inside a loop. Set the hints, `hint-placeholder-val` and
   `hint-placeholder-count`. Neither may sit directly in a `<table>`, `<tr>` or `<select>`: the
-  HTML parser moves them out first. Draw a repeated table as a grid of divs.
+  HTML parser moves them out first. Draw a repeated table as a grid of divs, and write a
+  `<select>`'s options out as its own `<option>` children.
 * **`<dc-import name="legal">` mounts `legal.dc.html`** from beside this file; its other
   attributes become its props (`accent-color` arrives as `accentColor`). Never self-close it
   (`<dc-import />` swallows what follows) and never write a capitalised tag (`<Legal>`): HTML
@@ -337,7 +339,8 @@ class Component extends DCLogic {
   is `&amp;`. Each prop has an `editor` (text, color, int, float, range, boolean, enum with
   `options`), a `default` and a `section`. **A default never reaches `this.props`**, which holds
   only what he saved, so read every prop with its default in `renderVals()`, as `accent` above.
-  `"$preview": "mobile"` is the size `add` gives it when you name none.
+  `"$preview": "mobile"` sizes it only if the file already exists when it is added; in the order
+  above you `add` first, so give `size` there.
 * **Tweaks are levers, not copy, and few**: the accent, a density, which variant. Two or three
   things worth comparing live — never the headline's words.
 * **A link to another artboard is `<a href="forgot.dc.html">`**, styled as the button if it is
