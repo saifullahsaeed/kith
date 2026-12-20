@@ -19,9 +19,15 @@
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import { FileViewer } from "@/components/files";
+import { FileDocument, FileViewer } from "@/components/files";
 import type { Candidate } from "@/lib/backend/brain";
-import { render, screen } from "@/test/render";
+import { ticketFor } from "@/lib/canvas/api";
+import { render, screen, waitFor } from "@/test/render";
+
+vi.mock("@/lib/canvas/api", async (original) => ({
+  ...(await original<typeof import("@/lib/canvas/api")>()),
+  ticketFor: vi.fn(),
+}));
 
 function open(error: string, candidates?: Candidate[], onPick?: (path: string) => void) {
   return render(
@@ -91,5 +97,41 @@ describe("a name that matched several files", () => {
     const said = "there's more than one system.json: a, b — say which one";
     open(said);
     expect(screen.getByText(said)).toBeInTheDocument();
+  });
+});
+
+describe("a page", () => {
+  const page = (name: string) =>
+    render(<FileDocument variant="panel" name={name} content="<title>Home</title><p>home</p>" projectId={3} />);
+
+  it("is drawn in one sealed frame, from a temporary view of that file", async () => {
+    vi.mocked(ticketFor).mockResolvedValue({
+      ticket: "adhoc-1",
+      base: "/api/canvas/frame/adhoc-1/",
+      index: {
+        title: "Temporary view",
+        pages: [],
+        boards: { "home.html": { x: 0, y: 0, w: 1200, h: 900, title: "Home" } },
+        order: ["home.html"],
+        notes: {},
+      },
+    });
+    page("/w/screens/home.html");
+
+    await waitFor(() => expect(document.querySelectorAll("iframe")).toHaveLength(1));
+    const frame = document.querySelector("iframe")!;
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("src")).toMatch(/^\/api\/canvas\/frame\/adhoc-1\/home\.html\?v=/);
+    expect(ticketFor).toHaveBeenCalledWith({ files: ["/w/screens/home.html"], project: 3 });
+  });
+
+  it("falls back to its source when it may not be drawn, and says why", async () => {
+    vi.mocked(ticketFor).mockRejectedValue(new Error("/w/.secret/home.html is inside .secret, a hidden folder an ad-hoc view does not open"));
+    page("/w/.secret/home.html");
+
+    expect(await screen.findByText(/hidden folder/)).toBeInTheDocument();
+    expect(document.querySelector("iframe")).toBeNull();
+    // The source, highlighted, in its place.
+    expect(document.body.textContent).toContain("<p>home</p>");
   });
 });

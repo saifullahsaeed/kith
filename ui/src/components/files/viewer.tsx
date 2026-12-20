@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Download,
   FileAudio,
@@ -12,15 +13,17 @@ import {
 } from "lucide-react";
 import { AnimatedDiagram } from "@/components/assistant-ui/animated-diagram";
 import { MermaidDiagram } from "@/components/assistant-ui/mermaid-diagram";
+import { CanvasFrame } from "@/components/canvas/canvas-frame";
 import type { Candidate } from "@/lib/backend/brain";
+import { ticketFor } from "@/lib/canvas/api";
 import { copyText, formatSize } from "@/lib/files";
 import { hasFlowScript } from "@/lib/flow-script";
+import { keys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { Code } from "./code-block";
 import { IconAction } from "./icon-action";
 import { classify, looksBinary, looksMissing, looksTooBig, missingHint } from "./kinds";
 import type { Kind } from "./kinds";
-import { DesignView } from "@/components/design/design-view";
 import { Markdown } from "./markdown";
 import {
   AudioBody,
@@ -297,7 +300,7 @@ export function FileDocument({
         ) : content == null ? (
           <Loading label="Reading it…" />
         ) : (
-          <FileBody kind={kind} content={content} view={view} scroller={bodyRef} projectId={projectId} compact={panel} />
+          <FileBody name={name} kind={kind} content={content} view={view} scroller={bodyRef} projectId={projectId} compact={panel} />
         )}
       </div>
       {panel && stats ? (
@@ -312,6 +315,7 @@ export function FileDocument({
 }
 
 function FileBody({
+  name,
   kind,
   content,
   view,
@@ -319,6 +323,8 @@ function FileBody({
   projectId = null,
   compact = false,
 }: {
+  /** Its path: a page is drawn from the file itself, not from `content`. */
+  name: string;
   kind: Kind;
   content: string;
   view: "rendered" | "source";
@@ -350,18 +356,10 @@ function FileBody({
     );
   }
   if (kind.type === "markdown") return <Code code={content} language="markdown" numbered />;
-  // An .html file is a thing to look at, so it is drawn — by the same renderer the canvas (the
-  // board) and the design editor use, so a screen looks the same here as it does there. It used
-  // to run in a sealed frame instead; that renderer was retired with the ```html canvas, and a
-  // page's scripts no longer run in the app. The source is one toggle away.
+  // An .html file is a thing to look at, so it is drawn — in the canvas's own sealed frame, so a
+  // screen looks the same here as it does on a canvas. The source is one toggle away.
   if (kind.type === "page" && view === "rendered") {
-    return (
-      <div className={cn("mx-auto max-w-[68rem]", pad)}>
-        <div className="overflow-auto rounded-xl ring-1 ring-border/60">
-          <DesignView html={content} projectId={projectId} />
-        </div>
-      </div>
-    );
+    return <PageFrame path={name} content={content} projectId={projectId} compact={compact} />;
   }
   if (kind.type === "page") return <Code code={content} language="xml" numbered />;
   // A .mmd is a picture written down, so the picture is the default and the source is the
@@ -513,5 +511,102 @@ function Outline({
         ))}
       </ul>
     </nav>
+  );
+}
+
+/* ── A page ─────────────────────────────────────────────────────────────── */
+
+const ORIGIN = { x: 0, y: 0 };
+const nothing = () => {};
+
+/** A cheap fingerprint of the text: a page frame loads the file by URL, so an edit has to change
+ *  the URL for the frame to show it. */
+function versionOf(text: string): string {
+  let hash = 5381;
+  for (let at = 0; at < text.length; at++) hash = (hash * 33) ^ text.charCodeAt(at);
+  return `${text.length}.${(hash >>> 0).toString(36)}`;
+}
+
+/** The width a box has to draw in, kept current as the column is resized. */
+function useWidth(ref: RefObject<HTMLDivElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => setWidth(node.getBoundingClientRect().width);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [ref]);
+  return width;
+}
+
+/**
+ * A page, drawn the way the canvas draws it: one sealed frame (`CanvasFrame`), from a temporary
+ * view of this one file (an ad-hoc ticket), fitted to the column's width and as tall as the page.
+ * Its scripts run, inside the sandbox. A page an ad-hoc view may not open (in a hidden folder, or
+ * Kith's data folder) is shown as its source, with the reason.
+ */
+function PageFrame({ path, content, projectId, compact }: { path: string; content: string; projectId: number | null; compact: boolean }) {
+  const project = projectId ?? null;
+  const ticket = useQuery({
+    queryKey: keys.canvasTicket(`file:${path}`, project),
+    queryFn: () => ticketFor({ files: [path], project }),
+    staleTime: Infinity,
+  });
+  const box = useRef<HTMLDivElement | null>(null);
+  const width = useWidth(box);
+  // The frame grows to the page's height; it says so once that height has rested.
+  const [tall, setTall] = useState<number | null>(null);
+  const version = versionOf(content);
+  useEffect(() => setTall(null), [version]);
+
+  if (ticket.isError) {
+    return (
+      <div>
+        <p className="text-muted-foreground border-border border-b px-5 py-2 text-ui-xs">
+          This page can't be drawn here: {ticket.error instanceof Error ? ticket.error.message : String(ticket.error)}
+        </p>
+        <Code code={content} language="xml" numbered />
+      </div>
+    );
+  }
+  const file = ticket.data?.index?.order[0];
+  const board = file ? ticket.data?.index?.boards[file] : undefined;
+  // Fitted to the width, never past 1:1; as wide as it says until the column has been measured.
+  const zoom = board && width > 0 ? Math.min(1, width / board.w) : 1;
+  return (
+    // Room above for the frame's name strip, which says when the page did not draw.
+    <div className={cn("pt-9", compact ? "px-5 pb-4" : "px-6 pb-6")}>
+      <div ref={box}>
+        {ticket.data && file && board ? (
+          <div className="relative mx-auto" style={{ width: board.w * zoom, height: (tall ?? board.h) * zoom }}>
+            <CanvasFrame
+              key={version}
+              file={file}
+              board={{ ...board, expand: "fill" }}
+              zoom={zoom}
+              at={ORIGIN}
+              version={version}
+              base={ticket.data.base}
+              live
+              visible
+              selected={false}
+              // The page is his to use: no shield over it.
+              through
+              pickOn={false}
+              epoch={0}
+              onRest={(_, height) => setTall(height)}
+              onLink={nothing}
+              onPick={nothing}
+              onPointerDown={nothing}
+            />
+          </div>
+        ) : (
+          <Loading label="Drawing it…" />
+        )}
+      </div>
+    </div>
   );
 }
