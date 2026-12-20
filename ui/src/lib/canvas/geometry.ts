@@ -33,8 +33,11 @@ export interface Size {
   height: number;
 }
 
-/** How far the canvas zooms out and in. */
-export const ZOOM_RANGE = [0.08, 8] as const;
+/**
+ * How far the canvas zooms out and in. Out to 2%, as Figma does, so a row of desktop screens
+ * still fits the pane beside a chat.
+ */
+export const ZOOM_RANGE = [0.02, 8] as const;
 
 /** Space kept around a fitted page, in surface px: room for the name strips above the frames. */
 export const FIT_PADDING = 48;

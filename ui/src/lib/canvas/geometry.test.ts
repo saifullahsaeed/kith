@@ -51,6 +51,18 @@ describe("fit", () => {
     expect(left).toBeCloseTo(right, 6);
   });
 
+  it("fits four desktop artboards in a pane beside the chat", () => {
+    // A row of four 1440-wide screens is 6000 board px; the pane beside a chat is 424 px wide.
+    const boxes: Box[] = [0, 1520, 3040, 4560].map((x) => ({ x, y: 223, w: 1440, h: 900 }));
+    boxes.push({ x: 0, y: 0, w: 700, h: 72 });
+    const size = { width: 424, height: 989 };
+    const view = fit(boxes, size)!;
+    for (const box of boxes) {
+      expect(toScreen(view, { x: box.x, y: box.y }).x).toBeGreaterThanOrEqual(0);
+      expect(toScreen(view, { x: box.x + box.w, y: box.y }).x).toBeLessThanOrEqual(size.width);
+    }
+  });
+
   it("never blows a small board up past 1:1", () => {
     expect(fit([{ x: 0, y: 0, w: 390, h: 844 }], { width: 2000, height: 1600 })!.zoom).toBe(1);
   });
