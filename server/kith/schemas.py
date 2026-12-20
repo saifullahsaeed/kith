@@ -8,7 +8,7 @@ the API docs rather than for someone reading this file.
 from __future__ import annotations
 
 from apiflask import Schema
-from apiflask.fields import Boolean, Dict, Integer, List, Nested, String
+from apiflask.fields import Boolean, Dict, Integer, List, Nested, Raw, String
 from marshmallow import EXCLUDE
 
 from kith.infra.db.config_store import DEFAULT_SETTINGS
@@ -129,6 +129,18 @@ class ChatRequestSchema(Schema):
             "against until this request creates one — and the turn that most needs to know "
             "which project it is in is that first one. Ignored once the conversation is bound: "
             "a conversation keeps the project it picked.",
+        },
+    )
+    canvasView = Raw(
+        required=False,
+        allow_none=True,
+        metadata={
+            "description": "What the person is looking at on the canvas beside this chat, sent "
+            "while its Canvas tab is in front: `{canvas, page?, visible?, selected?, picked?: "
+            "{file, selector, text?}, notes?, tweaks?, errors?}`. Recorded beside the message, "
+            "not in it, and read by the model as one `[On the canvas …]` line ahead of the "
+            "person's words. Anything that is not such an object is ignored rather than refused: "
+            "the message matters more than the view.",
         },
     )
 

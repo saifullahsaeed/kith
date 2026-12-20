@@ -28,6 +28,7 @@ from kith.schemas import (
 )
 from kith.services import (
     agents,
+    canvas_view,
     conversations,
     history,
     host_costs,
@@ -1507,7 +1508,18 @@ def chat(payload):
         else:
             # An agent works where its handler put it; the project the window is showing is not its.
             _bind_to_project(conversation_id, payload.get("projectId"))
+        # What he was looking at on the canvas as he sent it, when the Canvas tab was in front.
+        # Kept beside his words, not in them: the transcript and the sidebar show what he wrote,
+        # and the model reads it as one line ahead of them (`canvas_view`).
+        view = canvas_view.parse(payload.get("canvasView"))
+        if view:
+            canvas_view.remember(conversation_id, view)
+            extra = {**(extra or {}), "canvas": view}
         conversations.record(AGENT_DB_PATH, conversation_id, "user", latest, extra=extra)
+        # The message as the model reads it. Made from the recorded words and the recorded view by
+        # the one function `conversations.full_messages` replays it with, so the next turn sends
+        # these same bytes and its cache holds.
+        sent = canvas_view.prefixed(view, latest) if view else latest
 
         # What this turn is being asked, resolved on the turn's own thread rather than here — see
         # `begin_turn`. The branch is the request's business: only a chat has a client copy of the
@@ -1518,11 +1530,14 @@ def chat(payload):
             # message just typed is ignored and the transcript rebuilds the real thing,
             # tool history included. What the typed message carries beyond its text — an
             # attachment, a refused-diagram note — is merged back onto the transcript's copy of
-            # it rather than added beside it; see `_history_for_turn`.
+            # it rather than added beside it; see `_history_for_turn`. Its text is `sent`, which
+            # is what the transcript's copy now reads back as.
             if resumed:
                 return _history_for_turn(
-                    conversation_id, latest_message or {"role": "user", "content": latest}
+                    conversation_id, {**(latest_message or {"role": "user"}), "content": sent}
                 )
+            if view:
+                return [{**one, "content": sent} if one is latest_message else one for one in client_history]
             return client_history
 
         # Where the message was typed, when a terminal typed it. Informational only — see

@@ -37,7 +37,7 @@ from typing import Any
 
 from kith.infra.db import repositories as repo
 from kith.kernel import live_turns
-from kith.services import questions
+from kith.services import canvas_view, questions
 
 #: Cap on a title. Long enough to recognise a conversation, short enough for a sidebar.
 TITLE_CHARS = 60
@@ -432,6 +432,11 @@ def full_messages(conversation_id: str) -> list[dict]:
             # first place two had arrived together. Nothing else records two in a row: a turn
             # writes its marker after the message that opened it.
             content = entry.get("content") or ""
+            # A message he sent with the canvas in front went out with what he was looking at
+            # ahead of his words, made from the view recorded beside them. Made again the same way,
+            # so this is the message that was sent (`canvas_view`).
+            if isinstance(entry.get("canvas"), dict):
+                content = canvas_view.prefixed(entry["canvas"], content)
             theirs = entry["role"] != "system"
             if follows is not None:
                 # Which part of a joined message the person wrote, when not all of it is: a fold

@@ -29,8 +29,6 @@ a temporary view of pages outside any canvas, never a saved one.
 from __future__ import annotations
 
 import hashlib
-import importlib
-import importlib.util
 import json
 import math
 from collections.abc import Callable
@@ -40,7 +38,7 @@ from threading import Lock
 
 from kith.infra.db.support import utc_now_iso
 from kith.kernel import changes, session_context
-from kith.services import agents, canvas_frames, canvas_layout, canvases, showing
+from kith.services import agents, canvas_frames, canvas_layout, canvas_view, canvases, showing
 from kith.tools import actions
 from kith.tools.params import BOOL, INT, LIST_STR, STR
 from kith.tools.registry import tool
@@ -390,13 +388,9 @@ def _nearest(index: dict, note: dict) -> str | None:
 
 
 def _looking_at(conversation: str):
-    """What he is looking at on the canvas, from the view his last message carried.
-
-    `services/canvas_view` arrives with the view context; until it exists this is None.
-    """
-    if importlib.util.find_spec("kith.services.canvas_view") is None:
-        return None
-    return importlib.import_module("kith.services.canvas_view").latest(conversation)
+    """What he is looking at on the canvas, from the view his last message carried; None before
+    he has sent one with the Canvas tab in front."""
+    return canvas_view.latest(conversation)
 
 
 # ---------------------------------------------------------------------------------- actions
