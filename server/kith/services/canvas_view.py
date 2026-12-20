@@ -34,6 +34,11 @@ from collections import OrderedDict
 from threading import Lock
 from typing import Any
 
+# `line()` is a replay format, not only a display one. A recorded message keeps its view, and
+# `conversations.full_messages` rebuilds the line from it on every later turn. Changing these
+# limits, or the line's wording or order, changes the bytes of every old message that carried a
+# view. The next turn of each such conversation then misses the prompt cache from that message
+# on. Change them only on purpose.
 #: The longest the line may be.
 LIMIT = 600
 #: The longest one value from the window is kept, before it is fenced.
