@@ -137,6 +137,16 @@ def test_a_file_in_the_folder_but_not_on_the_canvas_is_drawn_as_the_canvas_will_
     # The canvas's tablet (a frame, 834x1194), not the checker's old viewport (834x1112).
     assert (checker._frame_for(framed, text)["w"], checker._frame_for(framed, text)["h"]) == (834, 1194)
 
+    # Only a top-level page never taken off is adopted by the next call; the rest wait for `add`.
+    index = json.loads((folder / "canvas.json").read_text())
+    (folder / "canvas.json").write_text(json.dumps({**index, "kept_off": ["about.html"]}))
+    assert checker._frame_for(plain, PLAIN)["name"] == "unlisted"
+    deeper = folder / "round-2" / "x.dc.html"
+    deeper.parent.mkdir()
+    deeper.write_text(COMPONENT, encoding="utf-8")
+    assert checker._frame_for(deeper, COMPONENT)["name"] == "unlisted"
+    assert checker._frame_for(page, COMPONENT)["name"] == "unplaced"
+
 
 def test_the_canvas_names_its_project_s_design_system(checker, tmp_path, monkeypatch):
     """A canvas folder sits in `~/Kith/canvases/`, nowhere near its project, so walking up from
@@ -240,9 +250,12 @@ def test_the_checker_seals_the_page_as_the_canvas_does(checker, tmp_path):
     assert elsewhere.answer == {"aborted": True}
 
 
-def test_a_sealed_page_that_reaches_for_local_storage_is_a_runtime_error(checker, tmp_path, capsys):
+def test_a_sealed_page_that_reaches_for_local_storage_is_a_runtime_error(
+    checker, tmp_path, capsys, monkeypatch
+):
     """Drawn for real, where Playwright is installed (the suite's venv has none)."""
     pytest.importorskip("playwright.sync_api")
+    monkeypatch.setattr(checker, "SHOTS", tmp_path / "shots")
     page = tmp_path / "saved.html"
     page.write_text(
         "<!doctype html><html><head><title>S</title></head><body><main>x</main>"

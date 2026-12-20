@@ -214,8 +214,9 @@ def _frame_for(path: Path, source: str) -> dict:
 
     On a canvas, its board: the `w`×`h` and saved `props` in the folder's `canvas.json`, and
     `fill` when the board is a page (`expand: "fill"`) rather than a frame that clips at `h`. In a
-    canvas folder but not on the canvas yet, the fixed frame the next `canvas` call will adopt it
-    as (`name` "unplaced"). Off a canvas, what the file declares, drawn whole, as it always was; a
+    canvas folder but not on the canvas, the fixed frame it will be placed as: by the next
+    `canvas` call (`name` "unplaced"), or, for one in a subfolder or taken off, by an `add`
+    ("unlisted"). Off a canvas, what the file declares, drawn whole, as it always was; a
     component is sized the way `canvas add` would place it. `root` is the folder its relative
     links resolve in: the canvas folder, or the file's own. `system` is the design-system file
     the canvas recorded for its project, or None.
@@ -241,10 +242,14 @@ def _frame_for(path: Path, source: str) -> dict:
                     "system": system,
                 }
         w, h = _placed(path.name, source)
+        # The next `canvas` call adopts a top-level page that was never taken off
+        # (`canvas_layout.adopt_unlisted`); anything else waits for an `add`.
+        kept_off = index.get("kept_off") if isinstance(index.get("kept_off"), list) else []
+        adopted = "/" not in rel and rel.endswith(".html") and rel not in kept_off
         return {
             "w": w,
             "h": h,
-            "name": "unplaced",
+            "name": "unplaced" if adopted else "unlisted",
             "fill": False,
             "props": {},
             "root": root,
@@ -1317,10 +1322,11 @@ def check(path: Path) -> int:
     if frame_name == "canvas":
         kind = "a page, growing with its content" if not fixed else f"a fixed frame, clipped at {frame_h}px"
         print(f"frame    canvas · {wide_px}\u00d7{frame_h} · {kind}")
-    elif frame_name == "unplaced":
+    elif frame_name in ("unplaced", "unlisted"):
+        when = "the next `canvas` call" if frame_name == "unplaced" else "an `add` with no size"
         print(
-            f"frame    not on the canvas yet · {wide_px}\u00d7{frame_h} · a fixed frame, as the next `canvas` "
-            "call will place it (`add` it with a size or `fill: true` to choose)"
+            f"frame    not on the canvas · {wide_px}\u00d7{frame_h} · a fixed frame, as {when} will place it "
+            "(`add` it with a size or `fill: true` to choose)"
         )
     else:
         print(
