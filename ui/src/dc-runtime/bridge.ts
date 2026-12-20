@@ -106,30 +106,88 @@ function fromRoot(win: Frame, href: string): string {
 const NOT_CONTENT = new Set(["script", "style", "link", "meta", "template", "noscript", "base", "title"]);
 const XLINK = "http://www.w3.org/1999/xlink";
 
+/** How deep `marginBelow` follows a margin collapsing out through last children. */
+const MARGIN_DEPTH = 8;
+
+const px = (value: string) => parseFloat(value) || 0;
+
+/** Two adjoining margins as CSS collapses them: the largest positive plus the most negative. */
+const collapse = (a: number, b: number) => Math.max(0, a, b) + Math.min(0, a, b);
+
+/**
+ * Whether a box's last child's bottom margin comes out through the box's bottom, as CSS collapses
+ * it: nothing in between (no bottom padding or border) and no formatting context of the box's own
+ * (flex, grid, inline-block, a scroller, a float, an absolute box). An empty value is jsdom's
+ * default, which is the plain block.
+ */
+function opensAtBottom(style: CSSStyleDeclaration): boolean {
+  const { display, overflow, position, cssFloat } = style;
+  return (
+    (!display || display === "block" || display === "list-item") &&
+    (!overflow || overflow === "visible" || overflow === "clip") &&
+    (!position || position === "static" || position === "relative") &&
+    (!cssFloat || cssFloat === "none") &&
+    px(style.paddingBottom) === 0 &&
+    px(style.borderBottomWidth) === 0
+  );
+}
+
+/** The last child of `element` that is laid out in its flow: shown, not floated, not taken out. */
+function lastInFlow(win: Frame, element: Element): { child: Element; style: CSSStyleDeclaration } | null {
+  const children = element.children;
+  for (let i = children.length - 1; i >= 0; i--) {
+    const child = children[i];
+    if (NOT_CONTENT.has(child.localName)) continue;
+    const style = win.getComputedStyle(child);
+    if (style.display === "none" || style.position === "absolute" || style.position === "fixed") continue;
+    if (style.cssFloat && style.cssFloat !== "none") continue;
+    return { child, style };
+  }
+  return null;
+}
+
+/**
+ * The margin below `element`'s border box: its own bottom margin, collapsed with its last child's
+ * when that one comes out through it. A `<div>` ending in a `<p>` carries the `<p>`'s margin below
+ * itself, and a `.dc.html` page is always `<body>` › the runtime's root `<div>` › the component, so
+ * reading only the body's children's own margins would come up short on nearly every page. Followed
+ * only while the child's bottom really is the box's: a set height or trailing text puts space between.
+ */
+function marginBelow(win: Frame, element: Element, style: CSSStyleDeclaration, depth = 0): number {
+  const own = px(style.marginBottom);
+  if (depth >= MARGIN_DEPTH || !opensAtBottom(style)) return own;
+  const last = lastInFlow(win, element);
+  if (!last || Math.abs(last.child.getBoundingClientRect().bottom - element.getBoundingClientRect().bottom) > 0.5) return own;
+  return collapse(own, marginBelow(win, last.child, last.style, depth + 1));
+}
+
 /**
  * The page's content height, not the viewport's. `documentElement.offsetHeight` and
  * `body.scrollHeight` never go below the frame's own height (`min-height: 100vh`, `height: 100%`,
  * quirks mode), and the canvas sizes the frame to the last report, so measuring them can only
  * grow: a frame would never shrink, and `body{min-height:100vh}` plus a margin would climb every
- * round to the cap. So: the lowest edge among the body's own element children (not fixed, not
- * hidden), plus the body's bottom padding, border and margin. A body with no such child falls
- * back to the old measure.
+ * round to the cap. So: the lowest margin edge among the body's own element children (not fixed,
+ * not hidden), then the body's bottom padding, border and margin. With no bottom padding or border
+ * between them the last child's margin and the body's collapse into one, as the browser lays them
+ * out. A body with no such child falls back to the old measure.
  */
 export function contentHeight(window_: Window): number {
   const win = window_ as Frame;
   const { body, documentElement } = win.document;
   if (!body) return Math.ceil(documentElement.offsetHeight);
+  const own = win.getComputedStyle(body);
+  const through = opensAtBottom(own);
   let bottom = -1;
   for (const child of Array.from(body.children)) {
     if (NOT_CONTENT.has(child.localName)) continue;
     const style = win.getComputedStyle(child);
     if (style.display === "none" || style.position === "fixed") continue;
-    bottom = Math.max(bottom, child.getBoundingClientRect().bottom + (win.scrollY || 0));
+    const edge = child.getBoundingClientRect().bottom + (win.scrollY || 0);
+    const below = marginBelow(win, child, style);
+    bottom = Math.max(bottom, edge + (through ? collapse(below, px(own.marginBottom)) : below));
   }
   if (bottom < 0) return Math.ceil(Math.max(documentElement.offsetHeight, body.scrollHeight));
-  const own = win.getComputedStyle(body);
-  const px = (value: string) => parseFloat(value) || 0;
-  return Math.ceil(bottom + px(own.paddingBottom) + px(own.borderBottomWidth) + px(own.marginBottom));
+  return Math.ceil(through ? bottom : bottom + px(own.paddingBottom) + px(own.borderBottomWidth) + px(own.marginBottom));
 }
 
 /** The link element at or above `element`, HTML or SVG, and where it points. */
@@ -177,16 +235,44 @@ export function start(window_: Window, post?: Post): () => void {
     out({ type: "size", height });
   };
   let observer: ResizeObserver | undefined;
+  let children: MutationObserver | undefined;
+  let watched: HTMLElement | null = null;
+  const content = (node: Node): node is Element => node.nodeType === 1 && !NOT_CONTENT.has((node as Element).localName);
+  /**
+   * What can change the height: `<html>`, `<body>`, and the body's own children. The two alone are
+   * not enough. A page frame is sized to its content, so under `body{min-height:100vh}` the body is
+   * exactly as tall as the frame, and a block hidden inside it resizes neither: no report, and the
+   * frame never shrinks. A child of the body does resize. Children come and go, so the body's child
+   * list is watched too: each newcomer is observed, and the height is measured again, since
+   * removing one resizes nothing that is still observed.
+   */
   const observe = () => {
-    if (!observer) return;
-    observer.observe(doc.documentElement);
-    if (doc.body) observer.observe(doc.body);
+    const { body } = doc;
+    if (observer) {
+      observer.observe(doc.documentElement);
+      if (body) {
+        observer.observe(body);
+        for (const child of Array.from(body.children)) if (content(child)) observer.observe(child);
+      }
+    }
+    if (!body || body === watched || typeof win.MutationObserver !== "function") return;
+    watched = body;
+    children?.disconnect();
+    children = new win.MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of Array.from(record.removedNodes)) if (content(node)) observer?.unobserve(node);
+        for (const node of Array.from(record.addedNodes)) if (content(node)) observer?.observe(node);
+      }
+      reportSize();
+    });
+    children.observe(body, { childList: true });
   };
-  if (typeof win.ResizeObserver === "function") {
-    observer = new win.ResizeObserver(reportSize);
-    observe();
-    undo.push(() => observer?.disconnect());
-  }
+  if (typeof win.ResizeObserver === "function") observer = new win.ResizeObserver(reportSize);
+  observe();
+  undo.push(() => {
+    observer?.disconnect();
+    children?.disconnect();
+  });
 
   // ---- errors
   const seen = new Set<string>();

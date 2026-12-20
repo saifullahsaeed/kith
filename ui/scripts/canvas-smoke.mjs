@@ -1,0 +1,679 @@
+/**
+ * The sealed canvas frame in real Chromium: what jsdom and Flask's test client can't show.
+ *
+ * jsdom enforces no content policy, has no sandbox and no opaque origin, and the test client has
+ * no Vite proxy in front of it. So the frame's policy (`seal.canvas_policy`), its sandbox, the
+ * no-eval compile of a component's logic, the bridge's reports, and the server's refusal of
+ * cross-site `/api` requests are only proven here. One line per check, PASS or FAIL; it exits 1
+ * if any check failed.
+ *
+ * It starts nothing. It needs:
+ *
+ *   KITH_SMOKE_URL       a scratch Kith server, e.g. http://127.0.0.1:8741
+ *   KITH_SMOKE_TOKEN     that server's token (<KITH_DATA_DIR>/api.token); never printed
+ *   KITH_SMOKE_SLUG      the seeded canvas (default `smoke`)
+ *   KITH_SMOKE_VITE_URL  optional: a Vite dev server from this ui/ whose proxy points at
+ *                        KITH_SMOKE_URL and reads the same KITH_DATA_DIR. Its checks are skipped,
+ *                        with a note, when unset.
+ *
+ * Everything in scratch folders under $S, never the real data folder. Build the runtime
+ * (`npm run build:runtime`), then seed. The canvas is made before its files are written, so its
+ * folder is `smoke` (a folder already there with no index would push it to `smoke-2`):
+ *
+ *   cd server && export KITH_DATA_DIR=$S/data KITH_WORKSPACE=$S/workspace
+ *   .venv/bin/python -c "from kith.services import canvases; canvases.open_or_create('smoke')"
+ *   (cd ../ui && node scripts/canvas-smoke.mjs --write-fixtures $S/workspace/canvases/smoke)
+ *   .venv/bin/python -c "from kith.services import canvases, canvas_layout as L
+ *   c = canvases.load('smoke')
+ *   canvases.update('smoke', lambda i: L.add(i, [{'file': 'Home.dc.html'}, {'file': 'Card.dc.html'},
+ *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}], c.folder)[0])"
+ *
+ * Serve it with Werkzeug, as `./run dev` does (waitress drops the X-Forwarded-* the Vite leg needs),
+ * and, for the Vite leg, a dev server from ui/ pointed at it:
+ *
+ *   KITH_DC_RUNTIME=$PWD/../ui/dist-dc KITH_NO_BACKGROUND=1 .venv/bin/python -c \
+ *     "import app; app.app.run(host='127.0.0.1', port=8741, threaded=True)"
+ *   cd ui && KITH_API_TARGET=http://127.0.0.1:8741 KITH_DATA_DIR=$S/data npx vite --port 8742 --strictPort
+ *
+ * Then, from `ui/` (Playwright is this package's dev dependency):
+ *
+ *   KITH_SMOKE_URL=http://127.0.0.1:8741 KITH_SMOKE_TOKEN="$(cat $S/data/api.token)" \
+ *     KITH_SMOKE_VITE_URL=http://127.0.0.1:8742 node scripts/canvas-smoke.mjs
+ */
+
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "playwright";
+
+// ------------------------------------------------------------------------------- the fixtures
+
+const FIXTURES = {
+  // A hole, an `sc-for`, a `dc-import`, an onClick that changes state, a stylesheet beside it,
+  // and two links the bridge must catch.
+  "Home.dc.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Home</title>
+<link rel="stylesheet" href="./shared.css">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+  <h1 id="hole">{{greeting}}</h1>
+  <ul id="rows"><sc-for list="{{rows}}" as="row"><li class="row">{{row.name}}</li></sc-for></ul>
+  <section id="card"><dc-import name="Card" label="from home"></dc-import></section>
+  <button id="btn" type="button" onClick="{{bump}}">{{label}}</button>
+  <p id="styled" class="styled">Styled by shared.css</p>
+  <p><a id="rel" href="./Other.html">another page</a> <a id="ext" href="https://example.invalid/away">elsewhere</a></p>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = { n: 0 };
+  renderVals() {
+    return {
+      greeting: "Hello from a hole",
+      rows: [{ name: "one" }, { name: "two" }, { name: "three" }],
+      label: "Clicked " + this.state.n,
+      bump: () => this.setState({ n: this.state.n + 1 }),
+    };
+  }
+}
+</script>
+</body>
+</html>
+`,
+  "Card.dc.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Card</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+  <div class="card"><h2 id="card-title">Card says hi</h2><p id="card-label">{{shout}}</p></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  renderVals() { return { shout: String(this.props.label).toUpperCase() }; }
+}
+</script>
+</body>
+</html>
+`,
+  "shared.css": `.styled { color: rgb(12, 34, 56); }
+`,
+  "data.json": `{"smoke": true, "rows": 3}
+`,
+  // A page frame: min-height 100vh, content shorter than the frame, a last child with a bottom
+  // margin, and a block the page itself can hide. Its natural height is 100 + 400 + 20 + 40 = 560.
+  "Fill.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Fill</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  body { min-height: 100vh; font: 16px/20px sans-serif; }
+  #top { height: 100px; }
+  #block { height: 400px; background: #ddd; }
+  #last { margin: 0 0 40px; }
+</style>
+</head>
+<body>
+<div id="top"><button id="toggle" type="button">toggle the block</button></div>
+<div id="block">a block that comes and goes</div>
+<p id="last">The page ends in a paragraph with a bottom margin.</p>
+<script>
+  document.getElementById("toggle").addEventListener("click", function () {
+    var block = document.getElementById("block");
+    block.style.display = block.style.display === "none" ? "" : "none";
+  });
+</script>
+</body>
+</html>
+`,
+  // Logic that does not parse, under a template with no holes: one script error, and it draws.
+  "Broken.dc.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Broken</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+  <h1 id="still">Still drawn</h1>
+  <p>The logic below does not parse; the template draws anyway.</p>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  renderVals() { return { a: 1;; }; }
+}
+</script>
+</body>
+</html>
+`,
+};
+
+const argv = process.argv.slice(2);
+if (argv[0] === "--write-fixtures") {
+  const folder = argv[1];
+  if (!folder || !path.isAbsolute(folder)) {
+    console.error("--write-fixtures needs the canvas folder, as an absolute path");
+    process.exit(2);
+  }
+  await mkdir(folder, { recursive: true });
+  for (const [name, text] of Object.entries(FIXTURES)) await writeFile(path.join(folder, name), text);
+  console.log(`wrote ${Object.keys(FIXTURES).join(", ")} to ${folder}`);
+  process.exit(0);
+}
+
+// ------------------------------------------------------------------------------- the run
+
+const SERVER = (process.env.KITH_SMOKE_URL ?? "").replace(/\/+$/, "");
+const TOKEN = (process.env.KITH_SMOKE_TOKEN ?? "").trim();
+const SLUG = process.env.KITH_SMOKE_SLUG || "smoke";
+const VITE = (process.env.KITH_SMOKE_VITE_URL ?? "").replace(/\/+$/, "");
+if (!SERVER || !TOKEN) {
+  console.error("Set KITH_SMOKE_URL and KITH_SMOKE_TOKEN (and seed the canvas first; see the header).");
+  process.exit(2);
+}
+
+/** What the browser prints when the policy refuses something. */
+const POLICY_LINE = /Content Security Policy|Refused/i;
+
+const results = [];
+function record(id, ok, detail) {
+  results.push({ id, ok });
+  console.log(`${ok ? "PASS" : "FAIL"} ${id}: ${detail}`);
+}
+/** Runs one check; a throw is that check's failure, not the run's. */
+async function check(id, body) {
+  try {
+    const [ok, detail] = await body();
+    record(id, ok, detail);
+  } catch (error) {
+    record(id, false, `threw: ${String(error?.message ?? error).split("\n")[0]}`);
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(what, probe, timeout = 10_000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await probe();
+      if (last) return last;
+    } catch (error) {
+      last = error;
+    }
+    await sleep(50);
+  }
+  throw new Error(`timed out waiting for ${what}${last instanceof Error ? ` (${last.message.split("\n")[0]})` : ""}`);
+}
+
+/** The ticket, asked for the way the window asks: an authenticated POST. */
+async function ticket() {
+  const response = await fetch(`${SERVER}/api/canvas/ticket`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Kith-Token": TOKEN },
+    body: JSON.stringify({ slug: SLUG }),
+  });
+  if (!response.ok) throw new Error(`POST /api/canvas/ticket answered ${response.status}: ${await response.text()}`);
+  return response.json();
+}
+
+/**
+ * A parent page holding sealed frames, collecting every message they post, tagged with the
+ * iframe that sent it. A frame in `follow` is sized to its last `size` report, as the canvas
+ * sizes a page frame; `window.__follow` can be changed mid-run.
+ */
+function parentPage(frames) {
+  const tags = frames
+    .map(
+      (f) =>
+        `<iframe id="${f.id}" sandbox="allow-scripts" src="${f.src}" style="display:block;border:0;width:${f.w}px;height:${f.h}px"></iframe>`,
+    )
+    .join("\n");
+  const follow = frames.filter((f) => f.follow).map((f) => f.id);
+  return `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">
+<script>
+  window.__msgs = [];
+  window.__follow = new Set(${JSON.stringify(follow)});
+  addEventListener("message", (event) => {
+    const frame = Array.from(document.querySelectorAll("iframe")).find((f) => f.contentWindow === event.source);
+    const id = frame ? frame.id : null;
+    window.__msgs.push({ id, data: event.data, at: Math.round(performance.now()) });
+    const data = event.data;
+    if (frame && window.__follow.has(id) && data && data.dc === 1 && data.type === "size") frame.style.height = data.height + "px";
+  });
+</script>
+${tags}
+</body></html>`;
+}
+
+/**
+ * Opens a parent page on `origin`, as the window lives on the origin its frames come from (the
+ * server's own in the app, Vite's in dev). Not `about:blank`: Chromium's Local Network Access
+ * refuses a frame from loopback inside a page with no address space of its own, so nothing would
+ * load at all. The JSON at `/api/health` is replaced wholesale; only its origin is kept.
+ */
+async function openParent(page, origin, frames) {
+  await page.goto(`${origin}/api/health`);
+  await page.setContent(parentPage(frames));
+}
+
+/** Console lines, page errors and requests of one page, each stamped with the phase it came in. */
+function watch(page, log) {
+  page.on("console", (message) =>
+    log.console.push({ phase: log.phase, type: message.type(), text: message.text(), url: message.location()?.url ?? "" }),
+  );
+  page.on("pageerror", (error) => log.console.push({ phase: log.phase, type: "pageerror", text: error.message }));
+  page.on("request", (request) => log.requests.push({ phase: log.phase, url: request.url(), nav: request.isNavigationRequest() }));
+}
+
+const messages = (page) => page.evaluate(() => window.__msgs);
+const fromFrame = async (page, id, type) =>
+  (await messages(page)).filter((m) => m.id === id && m.data && m.data.dc === 1 && (!type || m.data.type === type)).map((m) => m.data);
+
+async function frameOf(page, id) {
+  const handle = await page.$(`#${id}`);
+  return until(`the #${id} frame`, () => handle.contentFrame());
+}
+
+/** Waits for `support.js` to install `__dc` and finish its first draw. */
+const drawn = (frame) =>
+  frame.evaluate(async () => {
+    const start = Date.now();
+    while (!window.__dc && Date.now() - start < 10_000) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (!window.__dc) return false;
+    await window.__dc.ready;
+    return true;
+  });
+
+/** `fetch(url)` inside the frame: its status, or why it failed. */
+const fetchIn = (frame, url) =>
+  frame.evaluate(
+    (target) =>
+      fetch(target).then(
+        async (response) => ({ status: response.status, text: (await response.text()).slice(0, 200) }),
+        (error) => ({ failed: `${error.name}: ${error.message}` }),
+      ),
+    url,
+  );
+
+/**
+ * The frame navigates itself to `/api/canvases`. The policy does not govern navigation, so this
+ * request does reach the server (or the proxy): its answer is the server's own refusal.
+ */
+async function navigateToApi(page, frame, origin) {
+  const target = `${origin}/api/canvases`;
+  const answered = page.waitForResponse((response) => response.url() === target, { timeout: 10_000 });
+  await frame.evaluate(() => {
+    setTimeout(() => {
+      location.href = "/api/canvases";
+    }, 0);
+  });
+  const response = await answered;
+  const headers = await response.request().allHeaders();
+  let body = "";
+  try {
+    body = (await response.text()).slice(0, 120).replace(/\s+/g, " ");
+  } catch {
+    body = "(body unread)";
+  }
+  return { status: response.status(), site: headers["sec-fetch-site"] ?? "(none)", origin: headers.origin ?? "(none)", body };
+}
+
+const policyLines = (log, phase) => log.console.filter((line) => line.phase === phase && POLICY_LINE.test(line.text));
+const short = (text) => (text.length > 160 ? `${text.slice(0, 160)}…` : text);
+
+// ------------------------------------------------------------------------------- checks
+
+const { base: BASE } = await ticket();
+const frameBase = `${SERVER}${BASE}`;
+console.log(`server ${SERVER}, canvas ${SLUG}, frames under ${BASE.replace(/\.[A-Za-z0-9_-]+\/$/, ".<mac>/")}`);
+
+let browser;
+try {
+  browser = await chromium.launch({ channel: "chromium" });
+} catch {
+  browser = await chromium.launch();
+}
+console.log(`chromium ${browser.version()}`);
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+
+  // ---- the frames, served straight from the server
+  const log = { phase: "load", console: [], requests: [] };
+  const page = await context.newPage();
+  watch(page, log);
+  await openParent(page, SERVER, [
+    { id: "home", src: `${frameBase}Home.dc.html`, w: 1200, h: 800 },
+    { id: "fill", src: `${frameBase}Fill.html`, w: 800, h: 900, follow: true },
+    { id: "broken", src: `${frameBase}Broken.dc.html`, w: 800, h: 400 },
+  ]);
+  const home = await frameOf(page, "home");
+  const fill = await frameOf(page, "fill");
+  const broken = await frameOf(page, "broken");
+
+  await check("a  the frame draws: hole, three sc-for rows, the imported Card", async () => {
+    if (!(await drawn(home))) return [false, "window.__dc never appeared (support.js did not run)"];
+    const seen = await home.evaluate(() => ({
+      hole: document.querySelector("[data-dc-root] #hole")?.textContent,
+      rows: Array.from(document.querySelectorAll("[data-dc-root] #rows li.row"), (li) => li.textContent),
+      card: document.querySelector("#card #card-title")?.textContent,
+      label: document.querySelector("#card #card-label")?.textContent,
+      template: !!document.querySelector("x-dc"),
+      errors: window.__dc.errors,
+    }));
+    const ok =
+      seen.hole === "Hello from a hole" &&
+      JSON.stringify(seen.rows) === JSON.stringify(["one", "two", "three"]) &&
+      seen.card === "Card says hi" &&
+      seen.label === "FROM HOME" &&
+      !seen.template &&
+      seen.errors.length === 0;
+    return [ok, JSON.stringify(seen)];
+  });
+
+  await check("b  clicking the button changes the text (onClick -> setState)", async () => {
+    const before = await home.textContent("#btn");
+    await home.click("#btn");
+    const after = await until("the label to change", async () => {
+      const text = await home.textContent("#btn");
+      return text !== before ? text : null;
+    }, 3000);
+    return [before === "Clicked 0" && after === "Clicked 1", `${JSON.stringify(before)} -> ${JSON.stringify(after)}`];
+  });
+
+  await check("c  a size message arrived with a height above 0", async () => {
+    const sizes = await until("a size message", async () => {
+      const found = await fromFrame(page, "home", "size");
+      return found.length ? found : null;
+    }, 5000);
+    const heights = sizes.map((m) => m.height);
+    return [heights.every((h) => typeof h === "number" && h > 0), `heights ${JSON.stringify(heights)}`];
+  });
+
+  await check("e  inside the frame, fetch('./data.json') resolves 200", async () => {
+    const got = await fetchIn(home, "./data.json");
+    return [got.status === 200 && /"smoke": true/.test(got.text ?? ""), JSON.stringify(got)];
+  });
+
+  await check("g  the rule from shared.css is applied", async () => {
+    const color = await home.evaluate(() => getComputedStyle(document.querySelector("#styled")).color);
+    return [color === "rgb(12, 34, 56)", `#styled color ${color}`];
+  });
+
+  await check("l  links post a link message and the frame does not navigate", async () => {
+    const before = await home.evaluate(() => location.href);
+    const navBefore = log.requests.filter((r) => r.nav).length;
+    await home.click("#rel");
+    await home.click("#ext");
+    await sleep(500);
+    const after = await home.evaluate(() => location.href);
+    const links = (await fromFrame(page, "home", "link")).map((m) => m.href);
+    const strayNavs = log.requests.slice().filter((r) => r.nav).length - navBefore;
+    const ok =
+      before === after &&
+      strayNavs === 0 &&
+      links.includes("Other.html") &&
+      links.includes("https://example.invalid/away");
+    return [ok, `links ${JSON.stringify(links)}; location ${before === after ? "unchanged" : `changed to ${after}`}; navigations ${strayNavs}`];
+  });
+
+  await check("j  a logic syntax error posts exactly one script error, and the template draws", async () => {
+    await drawn(broken);
+    await sleep(500); // the bridge reports a window error a tick later
+    const errors = await fromFrame(page, "broken", "error");
+    const still = await broken.evaluate(() => document.querySelector("[data-dc-root] #still")?.textContent);
+    const scripts = errors.filter((e) => e.kind === "script");
+    const ok = scripts.length === 1 && errors.length === 1 && still === "Still drawn";
+    return [ok, `drew ${JSON.stringify(still)}; errors ${JSON.stringify(errors)}`];
+  });
+
+  // (h): the parent follows the frame's reports, as the canvas sizes a page frame.
+  const fillSizes = async () => (await fromFrame(page, "fill", "size")).map((m) => m.height);
+  const setFill = (height) => page.evaluate((h) => (document.querySelector("#fill").style.height = `${h}px`), height);
+  const following = (on) => page.evaluate((v) => (v ? window.__follow.add("fill") : window.__follow.delete("fill")), on);
+  /** The page's natural height: its scroll height in a frame far shorter than its content. */
+  const natural = async () => {
+    await following(false);
+    const was = await page.evaluate(() => document.querySelector("#fill").style.height);
+    await setFill(40);
+    await sleep(250);
+    const height = await fill.evaluate(() => document.documentElement.scrollHeight);
+    await page.evaluate((h) => (document.querySelector("#fill").style.height = h), was);
+    await sleep(250);
+    await following(true);
+    return height;
+  };
+
+  let settled = 0;
+  await check("h1 a min-height:100vh page reports its content height, not the viewport", async () => {
+    await until("a size from the page frame", async () => (await fillSizes()).length > 0, 5000);
+    await sleep(400);
+    const reports = await fillSizes();
+    settled = reports.at(-1);
+    const oracle = await natural();
+    const ok = Math.abs(settled - oracle) <= 1 && settled < 900;
+    return [ok, `reported ${settled}, natural height ${oracle} (viewport was 900); reports ${JSON.stringify(reports)}`];
+  });
+
+  await check("h2 shrinking and growing the frame never changes the reported height (no ratchet)", async () => {
+    const before = (await fillSizes()).length;
+    await following(false);
+    for (const height of [300, 1500, 450, 1200, 120, 2000]) {
+      await setFill(height);
+      await sleep(150);
+    }
+    await following(true);
+    await setFill(settled);
+    await sleep(500);
+    const later = (await fillSizes()).slice(before);
+    const distinct = [...new Set(await fillSizes())];
+    return [later.length === 0 && distinct.length === 1, `reports since: ${JSON.stringify(later)}; distinct overall ${JSON.stringify(distinct)}`];
+  });
+
+  await check("h3 hiding a block in the page reports a smaller height", async () => {
+    const before = await fillSizes();
+    await fill.click("#toggle");
+    let reported;
+    try {
+      reported = await until("a smaller size", async () => {
+        const now = await fillSizes();
+        return now.length > before.length && now.at(-1) < settled ? now.at(-1) : null;
+      }, 2000);
+    } catch {
+      reported = null;
+    }
+    const oracle = await natural();
+    const ok = reported !== null && Math.abs(reported - oracle) <= 1;
+    return [ok, `reported ${reported ?? "nothing new"} after the hide, natural height now ${oracle}; reports ${JSON.stringify(await fillSizes())}`];
+  });
+
+  await check("h4 showing it again reports the full height again", async () => {
+    const before = await fillSizes();
+    await fill.click("#toggle");
+    let reported;
+    try {
+      reported = await until("a larger size", async () => {
+        const now = await fillSizes();
+        return now.length > before.length && now.at(-1) > before.at(-1) ? now.at(-1) : null;
+      }, 2000);
+    } catch {
+      reported = null;
+    }
+    return [reported === settled, `reported ${reported ?? "nothing new"}, expected ${settled}`];
+  });
+
+  // (d) before any deliberate violation: everything above is the frame's ordinary life.
+  await check("d  no console line mentions the Content Security Policy or Refused", async () => {
+    const lines = policyLines(log, "load");
+    const others = log.console.filter((l) => l.phase === "load" && (l.type === "error" || l.type === "pageerror"));
+    return [
+      lines.length === 0,
+      lines.length
+        ? lines.map((l) => short(l.text)).join(" | ")
+        : `none (${log.console.length} console lines; errors: ${others.map((l) => short(`${l.text}${l.url ? ` [${l.url.replace(/\.[A-Za-z0-9_-]{32}\//, ".<mac>/")}]` : ""}`)).join(" | ") || "none"})`,
+    ];
+  });
+
+  // ---- deliberate violations from here on
+  log.phase = "probe";
+
+  await check("i  logic compiled with no eval; eval itself is refused in the frame", async () => {
+    // Not straight from `evaluate`: DevTools' own evaluation is exempt from the eval block
+    // (`allowUnsafeEvalBlockedByCSP`), so `eval` there says nothing about the frame. The probe
+    // runs as the page's own inline script, from a timer, after the evaluation has returned.
+    await home.evaluate(() => {
+      setTimeout(() => {
+        const script = document.createElement("script");
+        script.textContent = `(() => {
+          const out = {};
+          try { eval("1 + 1"); out.eval = "allowed"; } catch (error) { out.eval = error.name; }
+          try { new Function("return 1")(); out.newFunction = "allowed"; } catch (error) { out.newFunction = error.name; }
+          window.__evalProbe = out;
+        })();`;
+        document.head.appendChild(script);
+        script.remove();
+      }, 0);
+    });
+    const probe = await until("the eval probe to run", () => home.evaluate(() => window.__evalProbe), 3000);
+    // (a) and (b) ran the component's logic under this same policy, so it compiled without eval.
+    return [probe.eval === "EvalError" && probe.newFunction === "EvalError", `${JSON.stringify(probe)}; logic ran in (a)/(b)`];
+  });
+
+  await check("f  fetch('/api/canvases') from the frame fails or answers 403 (server)", async () => {
+    const sentBefore = log.requests.filter((r) => r.url.endsWith("/api/canvases")).length;
+    const got = await fetchIn(home, "/api/canvases");
+    await sleep(200);
+    const sent = log.requests.filter((r) => r.url.endsWith("/api/canvases")).length - sentBefore;
+    const ok = Boolean(got.failed) || got.status === 403;
+    return [ok, `${JSON.stringify(got)}; ${sent ? "the request left the browser" : "refused in the browser (no request sent)"}`];
+  });
+
+  await check("d' control: the browser's own refusal does show up as a policy line", async () => {
+    const lines = policyLines(log, "probe");
+    return [lines.length > 0, lines.length ? short(lines[0].text) : "no policy line seen: (d) could not have seen one either"];
+  });
+
+  await check("f' the frame navigating itself to /api/canvases is refused 403 by the server", async () => {
+    const got = await navigateToApi(page, broken, SERVER);
+    return [got.status === 403, `status ${got.status}, sec-fetch-site ${got.site}, origin ${got.origin}, body ${got.body}`];
+  });
+
+  // ---- (k) the frame's URL opened as a page of its own
+  await check("k  opened top-level, the document has an opaque origin and cannot reach the API", async () => {
+    const top = await context.newPage();
+    const topLog = { phase: "top", console: [], requests: [] };
+    watch(top, topLog);
+    await top.goto(`${frameBase}Home.dc.html`);
+    const origin = await top.evaluate(() => window.origin);
+    const got = await top.evaluate(() =>
+      fetch("/api/canvases").then(
+        (response) => ({ status: response.status }),
+        (error) => ({ failed: `${error.name}: ${error.message}` }),
+      ),
+    );
+    await top.close();
+    return [origin === "null" && (Boolean(got.failed) || got.status === 403), `window.origin ${JSON.stringify(origin)}; fetch ${JSON.stringify(got)}`];
+  });
+
+  // ---- (m) Kith's own window is not refused
+  await check("m  a same-origin page with the token can PATCH the canvas (200)", async () => {
+    const own = await context.newPage();
+    await own.goto(`${SERVER}/api/health`);
+    const got = await own.evaluate(
+      async ({ slug, token }) => {
+        const headers = { "X-Kith-Token": token, "Content-Type": "application/json" };
+        const read = await fetch(`/api/canvas/${slug}`, { headers });
+        if (!read.ok) return { read: read.status };
+        const { version, index } = await read.json();
+        const title = index.boards["Home.dc.html"]?.title ?? "Home";
+        const write = await fetch(`/api/canvas/${slug}`, {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({ version, ops: [{ op: "arrange", artboards: [{ file: "Home.dc.html", title }] }] }),
+        });
+        return { read: read.status, write: write.status };
+      },
+      { slug: SLUG, token: TOKEN },
+    );
+    await own.close();
+    return [got.read === 200 && got.write === 200, `GET ${got.read}, PATCH ${got.write ?? "not sent"}`];
+  });
+
+  await page.close();
+
+  // ---- through the Vite dev server, whose proxy adds the token to every /api request
+  if (!VITE) {
+    console.log("NOTE (f) through Vite skipped: KITH_SMOKE_VITE_URL is not set");
+  } else {
+    await check("f@vite control: a same-origin page on Vite gets /api/canvases with no token of its own (200)", async () => {
+      const own = await context.newPage();
+      await own.goto(`${VITE}/api/health`);
+      const got = await own.evaluate((slug) =>
+        fetch("/api/canvases").then(async (r) => ({ status: r.status, listed: r.ok && (await r.json()).some((c) => c.slug === slug) })),
+      SLUG);
+      await own.close();
+      return [got.status === 200 && got.listed, `status ${got.status}, lists ${SLUG}: ${got.listed}`];
+    });
+
+    const vlog = { phase: "load", console: [], requests: [] };
+    const vpage = await context.newPage();
+    watch(vpage, vlog);
+    await openParent(vpage, VITE, [
+      { id: "home", src: `${VITE}${BASE}Home.dc.html`, w: 1200, h: 800 },
+      { id: "probe", src: `${VITE}${BASE}Broken.dc.html`, w: 800, h: 300 },
+    ]);
+    const vhome = await frameOf(vpage, "home");
+    const vprobe = await frameOf(vpage, "probe");
+
+    await check("a@vite the frame draws through the proxy (policy built from X-Forwarded-Host)", async () => {
+      if (!(await drawn(vhome))) return [false, "window.__dc never appeared (support.js refused or missing)"];
+      const seen = await vhome.evaluate(() => ({
+        hole: document.querySelector("[data-dc-root] #hole")?.textContent,
+        rows: document.querySelectorAll("[data-dc-root] #rows li.row").length,
+        card: document.querySelector("#card #card-title")?.textContent,
+        color: getComputedStyle(document.querySelector("#styled")).color,
+      }));
+      const ok = seen.hole === "Hello from a hole" && seen.rows === 3 && seen.card === "Card says hi" && seen.color === "rgb(12, 34, 56)";
+      return [ok, JSON.stringify(seen)];
+    });
+
+    await check("e@vite inside the frame, fetch('./data.json') resolves 200 through the proxy", async () => {
+      const got = await fetchIn(vhome, "./data.json");
+      return [got.status === 200, JSON.stringify(got)];
+    });
+
+    await check("d@vite no console line mentions the Content Security Policy or Refused", async () => {
+      await drawn(vprobe);
+      const lines = policyLines(vlog, "load");
+      return [lines.length === 0, lines.length ? lines.map((l) => short(l.text)).join(" | ") : "none"];
+    });
+
+    vlog.phase = "probe";
+    await check("f@vite fetch('/api/canvases') from the frame fails or answers 403 (Vite)", async () => {
+      const got = await fetchIn(vhome, "/api/canvases");
+      return [Boolean(got.failed) || got.status === 403, JSON.stringify(got)];
+    });
+
+    await check("f'@vite the frame navigating itself to /api/canvases is refused 403 through the proxy", async () => {
+      const got = await navigateToApi(vpage, vprobe, VITE);
+      return [got.status === 403, `status ${got.status}, sec-fetch-site ${got.site}, origin ${got.origin}, body ${got.body}`];
+    });
+    await vpage.close();
+  }
+} finally {
+  await browser.close();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`${results.length - failed.length} passed, ${failed.length} failed${failed.length ? `: ${failed.map((r) => r.id.split(" ")[0]).join(", ")}` : ""}`);
+process.exit(failed.length ? 1 : 0);

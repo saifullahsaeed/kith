@@ -18,11 +18,14 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 let stop: () => void;
 let height = 0;
 const resizers: (() => void)[] = [];
+/** What the bridge's ResizeObserver is watching right now. */
+const observed = new Set<Element>();
 
 beforeEach(() => {
   sent.length = 0;
   height = 640;
   resizers.length = 0;
+  observed.clear();
   delete win.__dc;
   doc.head.innerHTML = "";
   doc.body.innerHTML = "";
@@ -31,8 +34,15 @@ beforeEach(() => {
     constructor(callback: () => void) {
       resizers.push(callback);
     }
-    observe() {}
-    disconnect() {}
+    observe(target: Element) {
+      observed.add(target);
+    }
+    unobserve(target: Element) {
+      observed.delete(target);
+    }
+    disconnect() {
+      observed.clear();
+    }
   };
 });
 
@@ -197,6 +207,80 @@ describe("contentHeight", () => {
     page([150], "margin: 8px; min-height: 100vh");
     resizers.forEach((fire) => fire());
     expect(of("size").at(-1)!.height).toBe(158);
+  });
+
+  // The numbers below are Chromium's own: `documentElement.scrollHeight` of each page in a frame
+  // far shorter than it, measured while this was written (the canvas smoke test checks it live).
+  it("counts the last child's bottom margin, collapsed with the body's as the browser lays it out", () => {
+    // A page ending in a <p>: its margin is below its border box, and still the page's.
+    page([300], "margin: 0");
+    doc.body.querySelector("div")!.setAttribute("style", "margin-bottom: 40px");
+    expect(contentHeight(win)).toBe(340);
+    // Touching the body's own margin, the two collapse into the larger (8 and 40 make 40, not 48)…
+    doc.body.setAttribute("style", "margin: 8px");
+    expect(contentHeight(win)).toBe(340);
+    doc.body.setAttribute("style", "margin: 50px");
+    expect(contentHeight(win)).toBe(350);
+    // …and a negative one takes away from it.
+    doc.body.setAttribute("style", "margin: 8px");
+    doc.body.querySelector("div")!.setAttribute("style", "margin-bottom: -10px");
+    expect(contentHeight(win)).toBe(298);
+    // Bottom padding sits between them: then each counts in full.
+    doc.body.querySelector("div")!.setAttribute("style", "margin-bottom: 40px");
+    doc.body.setAttribute("style", "margin: 8px; padding-bottom: 10px");
+    expect(contentHeight(win)).toBe(300 + 40 + 10 + 8);
+    // A flex body is a formatting context of its own: nothing collapses through it.
+    doc.body.setAttribute("style", "margin: 8px; display: flex");
+    expect(contentHeight(win)).toBe(300 + 40 + 8);
+  });
+
+  it("follows a margin out through the last children it collapses through", () => {
+    // <body> › <div> › <section> › <p style="margin-bottom: 40px">, all ending at 300: the shape
+    // of every .dc.html page (<body> › the runtime's root <div> › the component).
+    page([300], "margin: 0");
+    const outer = doc.body.querySelector("div")!;
+    outer.innerHTML = `<section><p style="margin-bottom: 40px">last</p></section><script></script>`;
+    for (const element of [outer.querySelector("section")!, outer.querySelector("p")!]) {
+      element.getBoundingClientRect = () => ({ bottom: 300 }) as DOMRect;
+    }
+    expect(contentHeight(win)).toBe(340);
+    // Bottom padding on the way stops it: the margin stays inside that box.
+    outer.querySelector("section")!.setAttribute("style", "padding-bottom: 0.5px");
+    expect(contentHeight(win)).toBe(300);
+    outer.querySelector("section")!.removeAttribute("style");
+    // So does a child that does not end where its parent does (a set height, trailing text).
+    outer.querySelector("p")!.getBoundingClientRect = () => ({ bottom: 280 }) as DOMRect;
+    expect(contentHeight(win)).toBe(300);
+  });
+
+  it("watches the body's children, so a block hidden inside a min-height:100vh body still reports", async () => {
+    page([100, 500], "margin: 0; min-height: 100vh");
+    stop = start(win, post);
+    const [top, block] = Array.from(doc.body.querySelectorAll("div"));
+    expect(observed).toContain(doc.documentElement);
+    expect(observed).toContain(doc.body);
+    expect(observed).toContain(top);
+    expect(observed).toContain(block);
+    expect(of("size").at(-1)).toEqual({ dc: 1, type: "size", height: 500 });
+
+    // A child added later is watched too; one taken away is not, and the height is measured again
+    // at once, since nothing still watched changes size when it goes.
+    const added = doc.createElement("div");
+    added.getBoundingClientRect = () => ({ bottom: 700 }) as DOMRect;
+    doc.body.appendChild(added);
+    await tick();
+    expect(observed).toContain(added);
+    expect(of("size").at(-1)!.height).toBe(700);
+    added.remove();
+    block.remove();
+    await tick();
+    expect(observed).not.toContain(added);
+    expect(observed).not.toContain(block);
+    expect(of("size").at(-1)!.height).toBe(100);
+    // A script or style the page adds is not content.
+    doc.body.appendChild(doc.createElement("script"));
+    await tick();
+    expect(Array.from(observed).some((element) => element.localName === "script")).toBe(false);
   });
 });
 
