@@ -325,6 +325,31 @@ def test_read_reports_frame_errors(db):
     assert drawn["frames"]["A.dc.html"] == {"rendered": True, "errors": [], "overflow": False}
 
 
+def test_a_frame_that_did_not_render_is_not_rendered(db):
+    # The window says a frame didn't draw (no size within 5s of loading) the only way a report
+    # can: no height, and a `render` error. That is a report for this version, and it is not one
+    # that says the file drew.
+    with session_context.working_in("c-9"):
+        opened = run(db, "open", title="Silent things")
+        slug = opened["canvas"]["slug"]
+        folder = Path(opened["canvas"]["folder"])
+        run(db, "add", artboards=[{"file": "A.html", "title": "A"}])
+        (folder / "A.html").write_text("<p>a</p>")
+        version = canvas_frames.file_versions(canvases.load(slug))["A.html"]
+        silent = {"kind": "render", "message": "It didn't render: no size within 5s of loading."}
+
+        canvas_frames.report(slug, "A.html", version, [silent], False, None)
+        read = run(db, "read")
+        assert read["frames"]["A.html"] == {"rendered": False, "errors": [silent], "overflow": False}
+        # It did report: the window has it open.
+        assert "window" not in read
+
+        # Then it drew after all.
+        canvas_frames.report(slug, "A.html", version, [], False, 640)
+        drawn = run(db, "read")
+    assert drawn["frames"]["A.html"] == {"rendered": True, "errors": [], "overflow": False}
+
+
 def test_read_reports_his_stickies_once(db):
     with session_context.working_in("c-9"):
         opened = run(db, "open", title="Critique")

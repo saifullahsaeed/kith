@@ -755,8 +755,15 @@ def _read(path: Path, args: dict):
     for file in order:
         held = reports.get(file)
         current = bool(held and versions.get(file) and held.get("file_version") == versions[file])
+        # The window's "it didn't render" (no size within 5s of loading) is a report for this
+        # version too: no height, and a `render` error. It says the file did not draw.
+        failed = bool(
+            current
+            and held.get("height") is None
+            and any(one.get("kind") == "render" for one in held.get("errors") or [])
+        )
         frames[file] = {
-            "rendered": current,
+            "rendered": current and not failed,
             "errors": list(held.get("errors") or []) if current and held else [],
             "overflow": bool(held.get("overflow")) if current and held else False,
         }
