@@ -7,6 +7,7 @@ import type {
 import type { TurnUsage } from "@/components/assistant-ui/turn-usage";
 import type { Usage } from "@/lib/tokens";
 
+import { canvasView, viewSent } from "@/lib/canvas/view";
 import { foldNow, stopTurn } from "@/lib/commands";
 import { servedBy } from "@/lib/served-by";
 import { readEvents, toWireMessages } from "./stream";
@@ -246,6 +247,11 @@ export function createBackendAdapter(conversation?: {
       const startingIn = conversation?.project?.() ?? null;
       // Taken before the request, which is when the person's wait begins.
       const startedAt = Date.now();
+      /* What he is looking at on the canvas, when its tab is the one in front of this chat: the
+       * "this" in "make this denser". The server reads it to Kith as one line ahead of his words
+       * and keeps it off the transcript. See `lib/canvas/view.ts`. */
+      const canvasHost = conversation?.get() ? `chat:${conversation.get()}` : "";
+      const looking = canvasHost ? canvasView(canvasHost) : null;
       const body = JSON.stringify({
         messages: toWireMessages(messages, conversation?.get() ?? ""),
         // Omitted on the first turn; the server opens one and tells us which.
@@ -253,7 +259,10 @@ export function createBackendAdapter(conversation?: {
         // Sent on that same first turn, so the conversation it creates is bound before its
         // prompt is built. Harmless afterwards: the server refuses to move a binding.
         ...(startingIn ? { projectId: startingIn } : {}),
+        ...(looking ? { canvasView: looking } : {}),
       });
+      // Said once: the stickies, tweaks and pick it carried are not new on the next message.
+      if (looking) viewSent(canvasHost);
 
       /* Stopping is said, and it is not said from here.
        *
