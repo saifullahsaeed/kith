@@ -16,7 +16,8 @@ import { fetchCanvas, patchCanvas, reportFrame, ticketFor, type CanvasData, type
 import { useCanvas } from "@/lib/canvas/store";
 import { useColumnWiden } from "@/lib/column";
 import { useCanvasPanel } from "@/lib/design/canvas-panel";
-import { act, fireEvent, render, screen, waitFor } from "@/test/render";
+import { keys } from "@/lib/query-keys";
+import { act, fireEvent, render, screen, testQueryClient, waitFor, within } from "@/test/render";
 
 vi.mock("@/lib/canvas/api", async (original) => ({
   ...(await original<typeof import("@/lib/canvas/api")>()),
@@ -48,7 +49,7 @@ beforeEach(() => {
     bottom: SURFACE.height,
     toJSON: () => ({}),
   } as DOMRect);
-  useCanvas.setState({ byHost: {} });
+  useCanvas.setState({ byHost: {}, cameras: {} });
   useCanvasPanel.setState({ hosts: {} });
   useColumnWiden.setState({ wide: {} });
   vi.mocked(patchCanvas).mockReset();
@@ -511,6 +512,49 @@ describe("the canvas board", () => {
     expect(moved[0].x / moved[0].y).toBeCloseTo(100 / 60, 1);
     await waitFor(() => expect(useCanvas.getState().byHost["chat:c1"]?.selected).toEqual(["a.html"]));
     expect(patchCanvas).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_failed_refetch_keeps_the_canvas_it_has", async () => {
+    const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
+    vi.mocked(fetchCanvas).mockResolvedValueOnce(data).mockRejectedValue(new Error("the server went away"));
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const client = testQueryClient();
+    const { container } = render(<CanvasPane host="chat:c1" />, { client });
+    await screen.findByText("Sign in");
+
+    await act(() => client.refetchQueries({ queryKey: keys.canvas("sign-in") }));
+    await waitFor(() => expect(client.getQueryState(keys.canvas("sign-in"))?.status).toBe("error"));
+
+    expect(screen.queryByText(/can't be opened/)).toBeNull();
+    expect(frameOf(container, "a.html")).not.toBeNull();
+  });
+
+  it("a_tab_switch_keeps_the_camera", async () => {
+    // The canvas tab's body goes when another tab is picked, and comes back new.
+    const data: CanvasData = {
+      index: index({ "a.html": screen1440(0), "b.html": screen1440(1520) }),
+      version: "v1",
+      files: { "a.html": "1", "b.html": "1" },
+    };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const first = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    const world = () => first.container.querySelector<HTMLElement>("[data-world]")!;
+    const fitted = world().style.transform;
+    fireEvent.wheel(world().parentElement!, { deltaX: 300, deltaY: 120 });
+    fireEvent.wheel(world().parentElement!, { ctrlKey: true, deltaY: -120, clientX: 400, clientY: 200 });
+    const moved = world().style.transform;
+    const zoom = within(first.container).getByText(/^\d+%$/).textContent;
+    expect(moved).not.toBe(fitted);
+    first.unmount();
+
+    const again = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    expect(again.container.querySelector<HTMLElement>("[data-world]")!.style.transform).toBe(moved);
+    expect(within(again.container).getByText(/^\d+%$/).textContent).toBe(zoom);
   });
 
   it("escape_leaves_full_window_but_does_not_close", async () => {

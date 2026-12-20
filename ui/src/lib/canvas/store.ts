@@ -3,14 +3,16 @@
  *
  * Keyed by the same `chat:<id>` host as `lib/design/canvas-panel.ts`, which holds *which* canvas
  * a column shows (and is kept across a relaunch). This is the live half, held in memory: the page
- * tab, the selection, an element picked inside a frame, Play or focus, and the last link a frame
- * asked to follow. Full width is the column's (`lib/column.ts`), not this.
+ * tab, the selection, an element picked inside a frame, Play or focus, the last link a frame
+ * asked to follow, and where the camera was. Full width is the column's (`lib/column.ts`), not
+ * this.
  *
  * The bridge's `pick` and `link` messages land here for Play and pick (Task 10) to act on: a frame
  * never navigates, and nothing opens without his click.
  */
 import { create } from "zustand";
 
+import type { View } from "@/lib/canvas/geometry";
 import type { Rect } from "@/lib/canvas/protocol";
 
 export type CanvasMode = "canvas" | "focus" | "play";
@@ -46,8 +48,21 @@ export interface CanvasView {
 
 const EMPTY: CanvasView = { page: "", selected: [], mode: "canvas", pickOn: false };
 
+/** Where the board's camera was on a page, and whether he put it there (else it keeps fitting). */
+export interface Camera {
+  /** The page it was on (null: a canvas with no pages). */
+  page: string | null;
+  view: View;
+  touched: boolean;
+}
+
 type CanvasState = {
   byHost: Record<string, CanvasView>;
+  /** Apart from `byHost`, so a pan does not redraw everything that reads the view. Read once,
+   *  when a board mounts: picking another tab takes the board away, and coming back to it should
+   *  find the canvas where he left it. */
+  cameras: Record<string, Camera>;
+  keepCamera: (host: string, camera: Camera) => void;
   setPage: (host: string, page: string) => void;
   /** Select exactly these artboards. */
   select: (host: string, files: string[]) => void;
@@ -69,6 +84,8 @@ export const useCanvas = create<CanvasState>((set) => {
     });
   return {
     byHost: {},
+    cameras: {},
+    keepCamera: (host, camera) => set((state) => ({ cameras: { ...state.cameras, [host]: camera } })),
     // A new page has its own artboards: the selection was on the old one.
     setPage: (host, page) => change(host, (view) => (view.page === page ? {} : { page, selected: [] })),
     select: (host, files) => change(host, () => ({ selected: files })),
@@ -83,8 +100,10 @@ export const useCanvas = create<CanvasState>((set) => {
     reset: (host) =>
       set((state) => {
         const { [host]: _gone, ...rest } = state.byHost;
+        const { [host]: _camera, ...cameras } = state.cameras;
         void _gone;
-        return { byHost: rest };
+        void _camera;
+        return { byHost: rest, cameras };
       }),
   };
 });

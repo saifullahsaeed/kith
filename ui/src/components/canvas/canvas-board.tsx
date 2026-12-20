@@ -167,9 +167,14 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   const editable = slug !== null;
   const surface = useRef<HTMLDivElement | null>(null);
   const size = useSurface(surface);
-  const [camera, setCamera] = useState<View | null>(null);
+  // Where he left it on this page, if the board was here before (another tab, then back).
+  const [kept] = useState(() => {
+    const was = useCanvas.getState().cameras[host];
+    return was && was.page === page ? was : null;
+  });
+  const [camera, setCamera] = useState<View | null>(kept?.view ?? null);
   const cam = camera ?? START;
-  const touched = useRef(false);
+  const touched = useRef(kept?.touched ?? false);
   const [moving, setMoving] = useState<Moving | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<(Point & { text?: string }) | null>(null);
@@ -230,6 +235,10 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   useEffect(() => {
     onZoom?.(cam.zoom);
   }, [cam.zoom, onZoom]);
+
+  useEffect(() => {
+    if (camera) useCanvas.getState().keepCamera(host, { page, view: camera, touched: touched.current });
+  }, [camera, host, page]);
 
   /* Bound by hand, not through React's `onWheel`: React's is passive, and without
    * `preventDefault` ⌘+wheel reaches Chromium's own page zoom and a two-finger scroll moves the

@@ -78,7 +78,10 @@ interface ShownProps {
 function SavedCanvas({ host, slug, asked, focus }: ShownProps & { slug: string }) {
   const { data, error } = useQuery({ queryKey: keys.canvas(slug), queryFn: () => fetchCanvas(slug) });
   const { ticket, error: refused } = useTicket(() => ticketFor(slug));
-  if (error || refused) return <Unavailable host={host} slug={slug} message={`This canvas can't be opened: ${(error as Error | null)?.message ?? refused}`} />;
+  // A refetch that fails keeps the canvas it has: only a canvas never had, or no ticket for its
+  // frames, is one that can't be opened.
+  if (refused || (error && !data))
+    return <Unavailable host={host} slug={slug} message={`This canvas can't be opened: ${refused ?? (error as Error).message}`} />;
   if (!data) return <Unavailable host={host} slug={slug} message="Opening the canvas…" />;
   return (
     <Shown
