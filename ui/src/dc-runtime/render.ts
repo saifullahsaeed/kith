@@ -8,7 +8,9 @@
  *
  * **Attributes.** `class` becomes `className` and `for` becomes `htmlFor`. An `on*` attribute
  * (`onClick`, which HTML spells `onclick`) binds a handler: its value must be a hole that names a
- * function. A literal boolean attribute (`<button disabled>`) keeps its HTML meaning.
+ * function. A literal boolean attribute (`<button disabled>`) keeps its HTML meaning. A literal
+ * `value` or `checked` on an `<input>` is its starting value, not a controlled one: Preact
+ * re-applies `value`/`checked` on every redraw, which would undo what he typed or ticked.
  */
 import { Component, Fragment, h, type ComponentChild, type ComponentChildren } from "preact";
 import { DCLogic, describe, hostOf, type LogicClass, type Props, type State } from "./component";
@@ -25,6 +27,8 @@ export interface Def {
   url: string;
   nodes: TNode[];
   Logic: LogicClass;
+  /** The props its `data-props` declares: known to the template by name even before they have a value. */
+  declared: string[];
 }
 
 /** What the renderer needs from the frame's runtime. */
@@ -88,7 +92,10 @@ const fileOf = (url: string) => decodeURIComponent(new URL(url).pathname.split("
 
 const camel = (name: string) => name.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
-function elementProps(attrs: Attr[], scope: Scope, ctx: Ctx): Record<string, unknown> {
+/** Literal attributes that are an `<input>`'s starting state, under the name that leaves it his. */
+const INPUT_DEFAULTS: Record<string, string> = { value: "defaultValue", checked: "defaultChecked" };
+
+function elementProps(tag: string, attrs: Attr[], scope: Scope, ctx: Ctx): Record<string, unknown> {
   const holeReport = (message: string) => ctx.report("hole", message);
   const props: Record<string, unknown> = {};
   for (const { name, value } of attrs) {
@@ -103,8 +110,10 @@ function elementProps(attrs: Attr[], scope: Scope, ctx: Ctx): Record<string, unk
       else if (handler !== undefined && handler !== null) holeReport(`${name}="${value}" is a ${typeof handler}, not a function`);
       continue;
     }
-    const bound = BOOLEAN.has(name) && !hasHole(value) ? true : bind(value, scope, holeReport);
-    props[PROP_NAMES[name] ?? name] = bound;
+    const literal = !hasHole(value);
+    const bound = BOOLEAN.has(name) && literal ? true : bind(value, scope, holeReport);
+    const prop = (literal && tag === "input" && INPUT_DEFAULTS[name]) || PROP_NAMES[name] || name;
+    props[prop] = bound;
   }
   return props;
 }
@@ -172,7 +181,7 @@ export function toVNodes(nodes: TNode[], scope: Scope, ctx: Ctx): ComponentChild
         out.push(interpolate(node.text, scope, (m) => ctx.report("hole", m)));
         break;
       case "el":
-        out.push(h(node.tag, elementProps(node.attrs, scope, ctx), ...toVNodes(node.children, scope, ctx)));
+        out.push(h(node.tag, elementProps(node.tag, node.attrs, scope, ctx), ...toVNodes(node.children, scope, ctx)));
         break;
       case "if":
         out.push(bind(node.value, scope, (m) => ctx.report("hole", m)) ? h(Fragment, null, ...toVNodes(node.children, scope, ctx)) : null);
@@ -300,7 +309,9 @@ export class DCHost extends Component<HostProps> {
     this.call("renderVals()", () => {
       vals = typeof logic.renderVals === "function" ? logic.renderVals() : {};
     });
-    const scope = Object.assign(Object.create(null) as Scope, logic.props, logic.state, isRecord(vals) ? vals : {});
+    const scope = Object.create(null) as Scope;
+    for (const key of def.declared) scope[key] = undefined;
+    Object.assign(scope, logic.props, logic.state, isRecord(vals) ? vals : {});
     scope[SELF] = logic;
     return h(Fragment, null, ...toVNodes(def.nodes, scope, ctx));
   }

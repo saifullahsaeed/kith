@@ -428,6 +428,53 @@ describe("the .dc.html runtime", () => {
     expect((doc.querySelector("#p") as HTMLElement).style.color).toBe("blue");
   });
 
+  it("knows a declared prop by name before it has a value, here and in an import", async () => {
+    serve({
+      "Badge.dc.html": `<x-dc><b id="badge" style="color: {{tone}}">{{text}}</b></x-dc>
+        ${logic(`class Component extends DCLogic {}`, `{"tone":{"editor":"color","default":"red"}}`)}`,
+    });
+    load(`
+      <x-dc><p id="p" style="color: {{color}}">hi</p><dc-import name="Badge" text="new"></dc-import></x-dc>
+      ${logic(`class Component extends DCLogic {}`, `{"color":{"editor":"color","default":"green"},"$preview":"mobile"}`)}`);
+    const dc = boot();
+    await dc.ready;
+    // Declared but not yet given: empty, and not "unknown" (defaults are the Tweaks editor's only).
+    expect((doc.querySelector("#p") as HTMLElement).style.color).toBe("");
+    expect(text("#badge")).toBe("new");
+    expect(dc.errors).toEqual([]);
+
+    dc.setProps({ color: "blue" });
+    await settle();
+    expect((doc.querySelector("#p") as HTMLElement).style.color).toBe("blue");
+  });
+
+  it("leaves what he types in a field written with a literal value, across a redraw", async () => {
+    load(`
+      <x-dc>
+        <input id="email" value="jane@example.com"><input id="agree" type="checkbox" checked>
+        <button id="b" onClick="{{bump}}">{{n}}</button>
+      </x-dc>
+      ${logic(`class Component extends DCLogic {
+        state = { n: 0 };
+        renderVals() { return { n: this.state.n, bump: () => this.setState({ n: this.state.n + 1 }) }; }
+      }`)}`);
+    const dc = boot();
+    await dc.ready;
+    const email = doc.querySelector("#email") as HTMLInputElement;
+    const agree = doc.querySelector("#agree") as HTMLInputElement;
+    expect(email.value).toBe("jane@example.com");
+    expect(agree.checked).toBe(true);
+
+    email.value = "sara@example.com";
+    agree.checked = false;
+    (doc.querySelector("#b") as HTMLButtonElement).click();
+    await settle();
+    expect(text("#b")).toBe("1");
+    expect(email.value).toBe("sara@example.com");
+    expect(agree.checked).toBe(false);
+    expect(dc.errors).toEqual([]);
+  });
+
   it("test_helmet_moves_to_head", async () => {
     load(`
       <x-dc>

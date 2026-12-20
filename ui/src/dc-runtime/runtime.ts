@@ -119,12 +119,14 @@ function logicOf(frame: Frame, name: string, parts: ComponentParts): LogicClass 
   }
 }
 
-function checkProps(frame: Frame, name: string, parts: ComponentParts, root: boolean) {
+/** The props a component declares, reporting `data-props` that don't parse. */
+function declaredProps(frame: Frame, name: string, parts: ComponentParts, root: boolean): string[] {
   try {
-    parseDataProps(dataPropsOf(parts));
+    return Object.keys(parseDataProps(dataPropsOf(parts)).props);
   } catch (error) {
     const message = error instanceof PropsError ? error.message : describe(error);
     report(frame, "props", root ? message : `${name}.dc.html: ${message}`);
+    return [];
   }
 }
 
@@ -145,8 +147,8 @@ async function fetchDef(frame: Frame, url: string, name: string): Promise<Def> {
   const parts = findComponent(doc);
   if (!parts) throw new Error(`${shown}: ${file} has no <x-dc> template`);
   hoistHelmets(parts.root, win.document.head);
-  checkProps(frame, name, parts, false);
-  return { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts) };
+  const declared = declaredProps(frame, name, parts, false);
+  return { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts), declared };
 }
 
 function runtimeOf(frame: Frame): Runtime {
@@ -201,8 +203,8 @@ export function start(window: Window): DCApi {
     const name = stem(url);
 
     hoistHelmets(parts.root, doc.head);
-    checkProps(frame, name, parts, true);
-    const def: Def = { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts) };
+    const declared = declaredProps(frame, name, parts, true);
+    const def: Def = { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts), declared };
 
     const mount = doc.createElement("div");
     mount.setAttribute("data-dc-root", "");
