@@ -434,8 +434,8 @@ def arrange(index: dict, artboards: list[dict], make_room: bool = False) -> dict
     """Move, resize, retitle or re-page artboards already on the canvas.
 
     `make_room` is the window's: it saves a page frame's height once the frame has grown to its
-    content, and a frame made taller than its row was pushes the rows under it down by the
-    difference, as `add` does, so it never runs into the next row. A shorter one moves nothing.
+    content, and a frame made taller than it was pushes the next row down by however far it now
+    reaches into the gap above that row, so it never runs into it. A shorter one moves nothing.
     """
     new = _start(index)
     for entry in artboards or []:
@@ -473,22 +473,34 @@ def arrange(index: dict, artboards: list[dict], make_room: bool = False) -> dict
 
 
 def _room_below(index: dict, file: str, was: int) -> dict:
-    """Push the rows under `file` down by however far it now reaches past its row's old bottom."""
+    """Push the rows under `file` down by however far it now reaches into the gap above the next.
+
+    Room is the layout's gap: the next row's frames sit `ROW_GAP` under this frame's bottom, its
+    title `TITLE_BAND` above them. Measured against that, not against the row's old bottom, the
+    same height asked again moves nothing, so a page written shorter and then taller again (or a
+    slow carousel) does not walk every row below down for good.
+    """
     board = index["boards"][file]
     page = _page_of(index, board)
     grown = board["h"]
-    # The row as it was, this frame at its old height: another frame may already reach further.
+    # The rows as they were, this frame at its old height: grown, it may reach into the next.
     board["h"] = was
-    top, bottom = _band_at(index, page, board["y"])
-    tallest = max(
-        (b["y"] + b["h"] for b in _boards_on(index, page) if b["y"] < bottom and b["y"] + b["h"] > top),
-        default=board["y"] + was,
-    )
+    _top, bottom = _band_at(index, page, board["y"])
+    below = [band for band in _bands(index, page) if band[0] >= bottom]
     board["h"] = grown
-    overflow = board["y"] + grown - tallest
+    if not below:
+        return index
+    row_top, row_bottom = below[0]
+    reach = board["y"] + grown + ROW_GAP
+    # Where the next row starts, its title included: the frames' row, or its title's top.
+    tops = [(row_top, reach)]
+    for title in _titles_on(index, page):
+        if row_top <= title["y"] + TITLE_BAND < row_bottom:
+            tops.append((title["y"], reach - TITLE_BAND))
+    overflow = max(needs - top for top, needs in tops)
     if overflow <= 0:
         return index
-    return push_rows_below(index, page, max(tallest + STICKY_DROP, board["y"]), overflow)
+    return push_rows_below(index, page, min(top for top, _needs in tops) - 1, overflow)
 
 
 def remove(index: dict, files: list[str]) -> dict:

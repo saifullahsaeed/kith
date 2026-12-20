@@ -708,9 +708,23 @@ def test_a_page_frame_that_grows_pushes_the_rows_below_it_down(client, headers):
     assert height(a["h"] + 600)["boards"]["B.html"]["y"] == b["y"] + 600
     assert height(a["h"])["boards"]["B.html"]["y"] == b["y"] + 600
 
-    # Taller than it was but not past its row's tallest frame: there is room already.
-    canvases.update(board.slug, lambda i: canvas_layout.arrange(i, [{"file": "C.html", "h": a["h"] + 900}]))
-    assert height(a["h"] + 800)["boards"]["B.html"]["y"] == b["y"] + 600
+    # Room is the gap to the next row, not the row's old bottom: grown back to a height the rows
+    # below already make room for, nothing moves. Kith writing a page shorter, then taller, or a
+    # slow carousel, would otherwise walk every row below down for good, 500px a cycle.
+    for _ in range(3):
+        assert height(a["h"] + 600)["boards"]["B.html"]["y"] == b["y"] + 600
+        assert height(a["h"] + 100)["boards"]["B.html"]["y"] == b["y"] + 600
+    again = height(a["h"] + 600)
+    assert again["boards"]["B.html"]["y"] == b["y"] + 600
+    assert again["notes"]["t2"]["y"] == before["notes"]["t2"]["y"] + 600
+
+    # Past that room, the rows move by only as much as it now reaches past it.
+    assert height(a["h"] + 750)["boards"]["B.html"]["y"] == b["y"] + 750
+
+    # Its own reach is what counts: another frame in its row reaching further (Kith's arrange
+    # never makes room, R38) does not stand in for the gap under this one.
+    canvases.update(board.slug, lambda i: canvas_layout.arrange(i, [{"file": "C.html", "h": a["h"] + 1100}]))
+    assert height(a["h"] + 900)["boards"]["B.html"]["y"] == b["y"] + 900
 
 
 def test_every_note_the_window_writes_is_his(client, headers):
