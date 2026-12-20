@@ -56,6 +56,16 @@ CONFLICT = (
     "The canvas kept changing while this ran (he is probably moving things in the window), so "
     "nothing was changed: run it again."
 )
+#: Every change refused, in an agent started to read (`session_context.reads_only`), the way the
+#: permission gate refuses its file writes. Looking (`list`, `read`, opening one that exists) is not
+#: a change.
+READ_ONLY = (
+    "You were started to read, so no canvas is changed or made from here: put what should change "
+    "in your report — the one who started you decides."
+)
+#: What `read` compares to say a sticky is new: what he wrote, not where it is. Kith's own layout
+#: moves his stickies (a taller frame pushes the rows below it down), and that is not news.
+_NOTE_SAID = ("text", "fill", "kind", "page")
 
 _lock = Lock()
 #: When this process last put each canvas in front of him, by slug. A frame report older than that
@@ -91,6 +101,16 @@ def _objects(value) -> list:
 def _fingerprint(value) -> str:
     text = json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _said(note: dict) -> str:
+    """A sticky's fingerprint over what he wrote (`_NOTE_SAID`), not where it sits."""
+    return _fingerprint({key: note.get(key) for key in _NOTE_SAID})
+
+
+def _same_title(one: str, other: str) -> bool:
+    """Titles as `canvases.open_or_create` matches them: trimmed, any case."""
+    return one.strip().casefold() == other.strip().casefold()
 
 
 def _project(path: Path, args: dict) -> int | None:
@@ -202,6 +222,8 @@ def _write(
     function of the index it is given, and what adoption found is taken from the run that saved.
     `skip` is the files an `add` is about to place itself, with its own title and size.
     """
+    if session_context.reads_only():
+        raise ValueError(READ_ONLY)
     held: dict = {}
 
     def change(index: dict) -> dict:
@@ -221,7 +243,10 @@ def _write(
 
 
 def _settled(canvas: canvases.Canvas) -> tuple[canvases.Canvas, list[str]]:
-    """The canvas with stray files adopted; written only when there were some."""
+    """The canvas with stray files adopted; written only when there were some, and never by an
+    agent started to read (it looks at the canvas as it is)."""
+    if session_context.reads_only():
+        return canvas, []
     _, stray = canvas_layout.adopt_unlisted(canvas.index, canvas.folder)
     if not stray:
         return canvas, []
@@ -400,6 +425,10 @@ def _open(path: Path, args: dict):
     if slug:
         canvas = _load(slug)
     else:
+        if session_context.reads_only() and not any(
+            _same_title(row["title"], title) for row in canvases.list_all()
+        ):
+            raise ValueError(READ_ONLY)
         try:
             canvas = canvases.open_or_create(title, project)
         except OSError as failed:
@@ -409,13 +438,25 @@ def _open(path: Path, args: dict):
     canvas, adopted = _settled(canvas)
     if args.get("project") not in (None, "") and canvas.index.get("project") != project:
         canvas, _ = _write(canvas, lambda index: {**index, "project": project})
-    focus = {"page": _page_id(canvas, args["page"])} if args.get("page") not in (None, "") else None
+    # The page is looked up after the canvas is this chat's and in front of him: a page it lacks
+    # must not leave the next call (`pages` op add, most likely) on the canvas before it.
+    focus, no_page = None, ""
+    if args.get("page") not in (None, ""):
+        try:
+            focus = {"page": _page_id(canvas, args["page"])}
+        except ValueError as missing:
+            no_page = str(missing)
 
     canvases.set_current(session_context.current(), canvas.slug)
     shown = _put_in_front(canvas.slug, [], canvas.index.get("project"), "", focus)
     if shown["shown"]:
         with _lock:
             _opened[canvas.slug] = datetime.fromisoformat(utc_now_iso())
+    if no_page:
+        named = str(canvas.index.get("title") or canvas.slug)
+        raise ValueError(
+            f"The canvas {named!r} ({canvas.slug}) is open now, but {no_page[:1].lower()}{no_page[1:]}"
+        )
 
     if not canvas.index.get("boards"):
         then = (
@@ -526,39 +567,73 @@ def _remove(path: Path, args: dict):
 
     def apply(index: dict) -> dict:
         new = canvas_layout.remove(index, files)
-        if not delete:
-            # Kept, so kept off: otherwise the next call adopts it straight back.
-            kept = list(new.get(canvas_layout.KEPT_OFF) or [])
-            new[canvas_layout.KEPT_OFF] = kept + [file for file in files if file not in kept]
+        # Kept off until the file is gone: one that stays (kept, or a delete refused) would
+        # otherwise be adopted straight back by the next call.
+        kept = list(new.get(canvas_layout.KEPT_OFF) or [])
+        new[canvas_layout.KEPT_OFF] = kept + [file for file in files if file not in kept]
         return new
 
     saved, adopted = _write(canvas, apply)
-    deleted: list[str] = []
-    refused: list[str] = []
-    if delete:
-        for rel in files:
-            link = saved.folder / rel
-            target = canvases.safe_path(saved, rel)
-            if target is not None and not link.exists() and not link.is_symlink():
-                continue  # never written: nothing to delete
-            # Only a plain file inside the folder. Never through a link: unlinking what a link
-            # resolves to would delete a different file than the one named.
-            if target is None or not target.is_absolute() or link.is_symlink() or not target.is_file():
-                refused.append(rel)
-                continue
-            try:
-                target.unlink()
-            except OSError:
-                refused.append(rel)
-                continue
-            deleted.append(rel)
+    deleted, gone, refused = _delete(saved, files) if delete else ([], [], [])
+    if gone:
+        saved = _no_longer_kept(saved, gone)
     if not delete:
         then = f"Taken off the canvas; the files are still in {saved.folder} and stay off it. Pass delete: true to delete them."
     elif refused:
-        then = f"Taken off the canvas, but not deleted (a link, or not a plain file in the folder): {', '.join(refused)}."
+        then = f"Taken off the canvas, but not deleted: {'; '.join(refused)}."
+    elif deleted:
+        then = f"In the Trash now: {', '.join(deleted)}."
     else:
         then = ""
     return _result(saved, adopted, removed=files, deleted=deleted or None, then=then)
+
+
+def _delete(canvas: canvases.Canvas, files: list[str]) -> tuple[list[str], list[str], list[str]]:
+    """Delete artboard files the way every delete of his is: `workspace.remove`, which is the
+    Trash, a checkpoint first, and the permission gate (an agent started to read is refused there
+    too). Returns what was deleted, what is gone (deleted, or never written), and why each other
+    one was not, as `file: reason`.
+    """
+    from kith.infra import permissions
+    from kith.infra import workspace as sandbox
+
+    deleted: list[str] = []
+    gone: list[str] = []
+    refused: list[str] = []
+    for rel in files:
+        link = canvas.folder / rel
+        target = canvases.safe_path(canvas, rel)
+        if target is not None and not link.exists() and not link.is_symlink():
+            gone.append(rel)  # never written: nothing to delete
+            continue
+        # Only a plain file inside the folder. Never through a link: removing what a link
+        # resolves to would delete a different file than the one named.
+        if target is None or not target.is_absolute() or link.is_symlink() or not target.is_file():
+            refused.append(f"{rel}: a link, or not a plain file in the folder")
+            continue
+        try:
+            sandbox.remove(str(target))
+        except (permissions.Denied, sandbox.WorkspaceError, OSError) as failed:
+            refused.append(f"{rel}: {_sentence(str(failed)).rstrip('.')}")
+            continue
+        deleted.append(rel)
+        gone.append(rel)
+    return deleted, gone, refused
+
+
+def _no_longer_kept(canvas: canvases.Canvas, files: list[str]) -> canvases.Canvas:
+    """Files that are gone stop being kept off, so a new file by that name is adopted again.
+    Best effort: a name left kept off only stops a same-named file turning up by itself."""
+
+    def change(index: dict) -> dict:
+        kept = [file for file in index.get(canvas_layout.KEPT_OFF) or [] if file not in files]
+        new = {key: value for key, value in index.items() if key != canvas_layout.KEPT_OFF}
+        return {**new, canvas_layout.KEPT_OFF: kept} if kept else new
+
+    try:
+        return canvases.update(canvas.slug, change)
+    except (canvases.CanvasConflict, canvases.CanvasMissing):
+        return canvas
 
 
 def _pages(path: Path, args: dict):
@@ -702,7 +777,7 @@ def _read(path: Path, args: dict):
     his = _his_notes(index)
     stickies = []
     for note_id, note in his.items():
-        if seen_notes.get(note_id) == _fingerprint(note):
+        if seen_notes.get(note_id) == _said(note):
             continue
         one = {"id": note_id, "text": note.get("text", ""), "near": _nearest(index, note)}
         for key in ("kind", "fill", "page"):
@@ -718,7 +793,7 @@ def _read(path: Path, args: dict):
     _remember(
         conversation,
         canvas.slug,
-        lambda _seen_before: {"notes": {i: _fingerprint(n) for i, n in his.items()}, "props": props},
+        lambda _seen_before: {"notes": {i: _said(n) for i, n in his.items()}, "props": props},
     )
 
     return _result(
@@ -845,7 +920,7 @@ _NOTE = {
         },
         "delete": {
             **BOOL,
-            "description": "remove: delete the files too. Without it they stay in the folder, off the canvas.",
+            "description": "remove: put the files in the Trash too. Without it they stay in the folder, off the canvas.",
         },
         "artboards": {
             "type": "array",

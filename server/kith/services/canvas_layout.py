@@ -71,25 +71,44 @@ def _number(value, what: str) -> int:
     return int(value)
 
 
+#: The size form every error names: the tool's schema takes `size` as a string (a union type
+#: trips some providers), so `{w, h}`, still accepted, is not what a refusal teaches.
+_SIZE_LIKE = 'a size like "600x800"'
+
+
 def _dimensions(w, h, what: str) -> tuple[int, int]:
     try:
         width, height = _number(w, what), _number(h, what)
     except LayoutError:
-        raise LayoutError(f'{what} needs a whole-number w and h, e.g. {{"w": 600, "h": 800}}.') from None
+        raise LayoutError(f"{what} needs a whole-number width and height: {_SIZE_LIKE}.") from None
     if not (SIZE_MIN <= width <= SIZE_MAX and SIZE_MIN <= height <= SIZE_MAX):
-        raise LayoutError(f"{what} must be between {SIZE_MIN} and {SIZE_MAX}px each way.")
+        raise LayoutError(
+            f"{what} must be between {SIZE_MIN} and {SIZE_MAX}px each way ({width}x{height} is not): "
+            f"{_SIZE_LIKE}."
+        )
     return width, height
 
 
 def _named_size(text: str) -> tuple[int, int] | None:
-    """A preset name or `WIDTHxHEIGHT`, the two ways a string can declare a size."""
+    """A preset name or `WIDTHxHEIGHT`, the two ways a string can declare a size.
+
+    None when it is neither; a `WIDTHxHEIGHT` out of range is refused like any other size.
+    """
     declared = text.strip().lower()
     if declared in PRESETS:
         return PRESETS[declared]
     exact = re.fullmatch(r"(\d{2,5})\s*[x\u00d7]\s*(\d{2,5})", declared)
     if exact:
-        return int(exact.group(1)), int(exact.group(2))
+        return _dimensions(int(exact.group(1)), int(exact.group(2)), "size")
     return None
+
+
+def _declared(text: str) -> tuple[int, int] | None:
+    """A size a file declares: one it cannot have is no size, and the default applies."""
+    try:
+        return _named_size(text)
+    except LayoutError:
+        return None
 
 
 def _preview_size(file_text: str) -> tuple[int, int] | None:
@@ -102,7 +121,7 @@ def _preview_size(file_text: str) -> tuple[int, int] | None:
         preview = props.get("$preview") if isinstance(props, dict) else None
         found = None
         if isinstance(preview, str):
-            found = _named_size(preview)
+            found = _declared(preview)
         elif isinstance(preview, dict):
             found = (preview.get("w", preview.get("width")), preview.get("h", preview.get("height")))
         elif isinstance(preview, list) and len(preview) == 2:
@@ -117,7 +136,7 @@ def _preview_size(file_text: str) -> tuple[int, int] | None:
 
 def _frame_size(file_text: str) -> tuple[int, int] | None:
     hit = re.search(r"""data-k-frame\s*=\s*["']([^"']{1,40})["']""", file_text, re.I)
-    return _named_size(hit.group(1)) if hit else None
+    return _declared(hit.group(1)) if hit else None
 
 
 def size_of(size: str | dict | None, file_text: str | None, file: str = "") -> tuple[int, int]:
@@ -132,12 +151,10 @@ def size_of(size: str | dict | None, file_text: str | None, file: str = "") -> t
     if isinstance(size, str):
         named = _named_size(size)
         if named is None:
-            raise LayoutError(
-                f'Unknown size {size!r}: use one of {", ".join(PRESETS)}, or {{"w": 600, "h": 800}}.'
-            )
+            raise LayoutError(f"Unknown size {size!r}: use a preset ({', '.join(PRESETS)}) or {_SIZE_LIKE}.")
         return named
     if size is not None:
-        raise LayoutError("size must be a preset name or {w, h}.")
+        raise LayoutError(f"size must be a preset name ({', '.join(PRESETS)}) or {_SIZE_LIKE}.")
     if file_text:
         declared = _preview_size(file_text) or _frame_size(file_text)
         if declared:

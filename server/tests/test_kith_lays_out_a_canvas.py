@@ -391,9 +391,18 @@ def test_a_preview_can_name_a_preset():
 
 
 def test_a_size_that_is_not_a_size_is_refused():
-    for bad in ("huge", {"w": 0, "h": 10}, {"w": "a", "h": 1}, {"w": 1}):
-        with pytest.raises(layout.LayoutError, match="size"):
+    for bad in ("huge", "10x99999", "30x30", {"w": 0, "h": 10}, {"w": "a", "h": 1}, {"w": 1}):
+        with pytest.raises(layout.LayoutError, match="size") as refused:
             layout.size_of(bad, None)
+        # The string form is the one the tool's schema takes, so that is the one named.
+        assert '"600x800"' in str(refused.value) and '{"w"' not in str(refused.value)
+
+
+def test_a_file_declaring_an_impossible_size_gets_the_default():
+    text = '<x-dc data-props=\'{"$preview": "10x99999"}\'></x-dc>'
+    assert layout.size_of(None, text) == layout.DEFAULT_COMPONENT
+    framed = '<body data-k-frame="99999x10"></body>'
+    assert layout.size_of(None, framed) == layout.DEFAULT_COMPONENT
 
 
 def test_a_page_with_artboards_cannot_be_removed(tmp_path):

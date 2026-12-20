@@ -36,6 +36,26 @@ def nothing_held_over():
     canvas_frames.reports.clear()
 
 
+@pytest.fixture(autouse=True)
+def trash(monkeypatch) -> list[Path]:
+    """A delete goes through the workspace's remove, which puts the file in the Trash. Not his
+    Trash, from a test: what reached it is recorded here and the file is unlinked instead."""
+    from kith.infra import permissions
+    from kith.infra.workspace import files
+
+    went: list[Path] = []
+
+    def to_trash(target: Path) -> str:
+        went.append(target)
+        target.unlink()
+        return "the Trash"
+
+    monkeypatch.setattr(files, "trash_path", to_trash)
+    # The gate itself is tested in `test_a_gate_nobody_is_at.py`; here it would park the thread.
+    monkeypatch.setattr(permissions, "mode", lambda: permissions.Mode.BYPASS)
+    return went
+
+
 @pytest.fixture
 def published(monkeypatch) -> list[tuple]:
     said: list[tuple] = []
@@ -336,6 +356,32 @@ def test_read_reports_his_stickies_once(db):
     assert [one["text"] for one in third["stickies_since"]] == ["far too dense"]
 
 
+def test_a_sticky_kith_s_layout_moved_is_not_new(db):
+    """`add` pushes the rows below a taller frame down, his stickies with them. That is Kith's
+    move, not something he wrote, so the next read has nothing new."""
+    with session_context.working_in("c-9b"):
+        opened = run(db, "open", title="Moved")
+        slug = opened["canvas"]["slug"]
+        one = run(db, "note", notes=[{"text": "1 · One", "kind": "title1"}])["made"][0]
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        two = run(db, "note", notes=[{"text": "2 · Two", "kind": "title1"}])["made"][0]
+        run(db, "add", artboards=[{"file": "C.dc.html", "title": "C", "row": two}])
+        canvases.update(
+            slug,
+            lambda index: canvas_layout.notes(
+                index, [{"text": "why so wide", "near": "C.dc.html", "by": "you"}]
+            ),
+        )
+        assert [n["text"] for n in run(db, "read")["stickies_since"]] == ["why so wide"]
+        mine = next(i for i, n in canvases.load(slug).index["notes"].items() if n.get("by") == "you")
+        before = canvases.load(slug).index["notes"][mine]["y"]
+
+        run(db, "add", artboards=[{"file": "Tall.dc.html", "title": "Tall", "size": "600x2000", "row": one}])
+        assert canvases.load(slug).index["notes"][mine]["y"] > before  # it did move
+        after = run(db, "read")
+    assert after["stickies_since"] == []
+
+
 def test_read_reports_props_he_tweaked_but_not_kiths(db):
     with session_context.working_in("c-10"):
         opened = run(db, "open", title="Tweaks")
@@ -356,7 +402,7 @@ def test_read_reports_props_he_tweaked_but_not_kiths(db):
 # ---------------------------------------------------------------------------------- remove
 
 
-def test_remove_keeps_files_unless_asked(db):
+def test_remove_keeps_files_unless_asked(db, trash):
     with session_context.working_in("c-11"):
         opened = run(db, "open", title="Trim")
         folder = Path(opened["canvas"]["folder"])
@@ -391,6 +437,9 @@ def test_remove_keeps_files_unless_asked(db):
         gone = run(db, "remove", files=["B.dc.html"], delete=True)
         assert gone["deleted"] == ["B.dc.html"]
         assert not (folder / "B.dc.html").exists()
+        # Through the workspace's remove (the Trash, a checkpoint, the permission gate), never
+        # a bare unlink.
+        assert [one.name for one in trash] == ["B.dc.html"]
 
         # Added again, it is on the canvas again.
         back = run(db, "add", artboards=[{"file": "A.dc.html", "title": "A again"}])
@@ -411,6 +460,54 @@ def test_remove_never_deletes_through_a_link(db, tmp_path):
     assert (folder / "A.dc.html").is_file()
     assert not result.get("deleted")
     assert outside.is_file()
+
+
+def test_a_refused_delete_keeps_the_file_off_the_canvas(db, monkeypatch, trash):
+    """The gate can say no. The file stays, said in one sentence, and is not adopted back."""
+    from kith.infra import permissions
+
+    def no(kind, target, root):
+        raise permissions.Denied(permissions.Decision(False, reason=f"He said no to deleting {target.name}."))
+
+    with session_context.working_in("c-12b"):
+        opened = run(db, "open", title="Refused")
+        folder = Path(opened["canvas"]["folder"])
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}, {"file": "B.dc.html", "title": "B"}])
+        (folder / "A.dc.html").write_text("<x-dc>A</x-dc>")
+        monkeypatch.setattr(permissions, "require_path", no)
+        result = run(db, "remove", files=["A.dc.html"], delete=True)
+        after = run(db, "read")
+    assert (folder / "A.dc.html").is_file() and not trash
+    assert not result.get("deleted")
+    assert "He said no to deleting A.dc.html" in result["next"] and "\n" not in result["next"]
+    assert _files(after) == ["B.dc.html"] and not after.get("adopted")
+
+
+def test_an_agent_started_to_read_changes_no_canvas(db, trash):
+    with session_context.working_in("c-12c"):
+        opened = run(db, "open", title="Look only")
+        folder = Path(opened["canvas"]["folder"])
+        run(db, "add", artboards=[{"file": "A.dc.html", "title": "A"}])
+        (folder / "A.dc.html").write_text("<x-dc>A</x-dc>")
+        (folder / "Stray.html").write_text("<p>stray</p>")
+        with session_context.reading_only():
+            for action, args in (
+                ("add", {"artboards": [{"file": "B.dc.html", "title": "B"}]}),
+                ("remove", {"files": ["A.dc.html"], "delete": True}),
+                ("note", {"notes": [{"text": "x", "near": "A.dc.html"}]}),
+                ("arrange", {"artboards": [{"file": "A.dc.html", "x": 5}]}),
+                ("open", {"title": "A new one"}),
+            ):
+                error = refused(db, action, **args)
+                assert "read" in error, error
+            # Looking still works, and a stray file is not written into the index on the way.
+            read = run(db, "read")
+            again = run(db, "open", title="Look only")
+    assert (folder / "A.dc.html").is_file() and not trash
+    assert _files(read) == ["A.dc.html"] and not read.get("adopted")
+    assert again["canvas"]["slug"] == opened["canvas"]["slug"]
+    assert "Stray.html" not in canvases.load(opened["canvas"]["slug"]).index["boards"]
+    assert [row["title"] for row in canvases.list_all()] == ["Look only"]
 
 
 # ---------------------------------------------------------------------------------- adopt
@@ -514,6 +611,31 @@ def test_errors_are_sentences_he_can_act_on(db):
         assert "page" in refused(db, "add", artboards=[{"file": "A.dc.html", "title": "A", "page": "p9"}])
         assert "artboards" in refused(db, "add")
         assert "canvas" in refused(db, "read", slug="no-such-canvas")
+
+
+def test_a_bad_size_says_how_to_write_one(db):
+    with session_context.working_in("c-16b"):
+        run(db, "open", title="Sizes")
+        for size in ("10x99999", "huge", "30x30"):
+            error = refused(db, "add", artboards=[{"file": "A.dc.html", "title": "A", "size": size}])
+            assert '"600x800"' in error and '{"w"' not in error, error
+        out_of_range = refused(db, "arrange", artboards=[{"file": "A.dc.html", "size": "99999x10"}])
+        added = run(db, "add", artboards=[{"file": "A.dc.html", "title": "A", "size": "600x800"}])
+    assert "40" in out_of_range and "10000" in out_of_range
+    assert (added["layout"]["artboards"][0]["w"], added["layout"]["artboards"][0]["h"]) == (600, 800)
+
+
+def test_open_with_a_page_it_lacks_still_opens_the_canvas(db):
+    """The next call (`pages` op add, most likely) must land on this canvas, not the last one."""
+    with session_context.working_in("c-16c"):
+        run(db, "open", title="Before")
+        error = refused(db, "open", title="Paged later", page="Flows")
+        assert canvases.current("c-16c") == "paged-later"
+        assert showing.current()["board"] == "paged-later"
+        made = run(db, "pages", op="add", name="Flows")
+    assert "Paged later" in error and "Flows" in error
+    assert made["canvas"]["slug"] == "paged-later"
+    assert [p["name"] for p in made["layout"]["pages"]] == ["Flows"]
 
 
 def test_a_canvas_that_keeps_changing_is_one_sentence(db, monkeypatch):
