@@ -1189,13 +1189,7 @@ def check(path: Path) -> int:
     else:
         print(
             f"frame    {frame_name} · {wide_px}\u00d7{frame_h}"
-            + (
-                " (not on a canvas: `canvas` add gives it its size)"
-                if component and frame_name == "default"
-                else " (not declared — say `data-k-frame` on <body>)"
-                if frame_name == "default"
-                else ""
-            )
+            + (" (not on a canvas: `canvas` add gives it its size)" if frame_name == "default" else "")
         )
     if narrow_px:
         print(f"height   {wide}px at {wide_px}, {narrow}px at {narrow_px}")
