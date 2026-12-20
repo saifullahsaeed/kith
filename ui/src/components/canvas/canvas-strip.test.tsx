@@ -171,6 +171,44 @@ describe("the canvas in a reply", () => {
     expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
   });
 
+  it("shows an artboard the turn changed on a canvas it opened", async () => {
+    parts = [opened(), call("write_file", { path: `${FOLDER}/Old.html`, content: "<p>new</p>" }, { path: `${FOLDER}/Old.html` })];
+    inChat(<CanvasStrip />);
+
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    expect(frames()[0].getAttribute("src")).toContain("Old.html");
+  });
+
+  it("counts a change made before the canvas call, by any spelling of its folder, and a tweak", async () => {
+    const all = ["Old.html", "Home.dc.html", "Sign in.dc.html"];
+    parts = [
+      // macOS's /private in front of the folder, and a path relative to the workspace.
+      call("edit_files", { edits: [{ path: `/private${FOLDER}/Home.dc.html`, old: "a", new: "b" }] }, { edited: 1 }),
+      call("write_file", { path: "canvases/sign-in-flow/data.json", content: "{}" }, { path: "data.json" }),
+      call("canvas", { action: "read", canvas: "sign-in-flow" }, canvasResult(all)),
+      call("canvas", { action: "tweak", artboards: [{ file: "Sign in.dc.html", props: {} }] }, canvasResult(all)),
+      // A failed write changed nothing.
+      { type: "tool-call", toolName: "write_file", args: { path: `${FOLDER}/Old.html` }, result: { ok: false, error: "no" } },
+    ];
+    inChat(<CanvasStrip />);
+
+    expect(screen.getByRole("button", { name: "Sign-in flow" })).toBeInTheDocument();
+    await waitFor(() => expect(frames()).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Home" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Old" })).toBeNull();
+  });
+
+  it("is not there for a turn that changed a canvas's files with no canvas call, or only read it", () => {
+    parts = [call("write_file", { path: `${FOLDER}/Old.html`, content: "x" }, { path: `${FOLDER}/Old.html` })];
+    const { container, rerender } = render(<CanvasStrip />);
+    expect(container.firstChild).toBeNull();
+
+    parts = [call("canvas", { action: "read", canvas: "sign-in-flow" }, canvasResult(["Old.html"]))];
+    rerender(<CanvasStrip />);
+    expect(container.firstChild).toBeNull();
+  });
+
   it("click_attaches_canvas_surface_and_focuses_file", async () => {
     parts = [opened(), added("Home.dc.html", "Sign in.dc.html")];
     inChat(<CanvasStrip />);

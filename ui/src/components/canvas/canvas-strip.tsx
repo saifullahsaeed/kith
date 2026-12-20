@@ -1,6 +1,6 @@
 /**
  * The canvas in a reply: one quiet row under a turn that touched a canvas — its title, and small
- * live thumbnails of the artboards the turn added.
+ * live thumbnails of the artboards the turn added or changed.
  *
  * "Canvas" is what the person and Kith call it. The name used to belong to the ```html fence, then
  * to the derived design board; a canvas is a titled folder of artboards now (`canvas` tool), and
@@ -56,8 +56,8 @@ import { legacyCall } from "@/lib/tool-legacy";
 export interface Touched {
   canvas: CanvasRef;
   title: string;
-  /** A saved canvas's artboards the turn added, by their names on it. A temporary view's are its
-   *  files, named as its ticket names them, so they are not listed here. */
+  /** A saved canvas's artboards the turn added or changed, by their names on it. A temporary
+   *  view's are its files, named as its ticket names them, so they are not listed here. */
   files: string[];
 }
 
@@ -111,6 +111,28 @@ function nameOn(names: string[], given: string): string | null {
   return names.filter((name) => given.endsWith(`/${name}`)).sort((a, b) => b.length - a.length)[0] ?? null;
 }
 
+/** The files a call wrote: `write_file`'s path, and each of `edit_files`' edits (a `path` beside
+ *  them is the default for any edit that names none, as the server reads it). */
+function writtenBy(name: string, args: Row): string[] {
+  if (name === "write_file") return [text(args.path)].filter(Boolean);
+  if (name !== "edit_files") return [];
+  const fallback = text(args.path);
+  const edits = Array.isArray(args.edits) ? (args.edits as Row[]) : [];
+  return (edits.length ? edits.map((one) => text(one?.path) || fallback) : [fallback]).filter(Boolean);
+}
+
+/** `path` as a name inside a canvas's folder, or null. A call may spell the folder another way
+ *  than the canvas does — macOS's `/private` in front, or relative to the workspace — so past an
+ *  exact prefix, its last two parts (`canvases/<slug>`) are what is matched. */
+function inFolder(folder: string, path: string): string | null {
+  const base = folder.replace(/\/+$/, "");
+  if (!base) return null;
+  if (path.startsWith(`${base}/`)) return path.slice(base.length + 1);
+  const tail = `/${base.split("/").slice(-2).join("/")}/`;
+  const at = `/${path}`.lastIndexOf(tail);
+  return at >= 0 ? `/${path}`.slice(at + tail.length) : null;
+}
+
 /** An old show call's designs: `show_canvas` and `show_board`, and `canvas` open with files, which
  *  reads back as `show_canvas`. */
 function shownBy(args: Row, row: Row): Shown[] {
@@ -141,10 +163,14 @@ function attachedBy(row: Row): Shown[] {
  * The canvases these calls touched, in the order the turn touched them.
  *
  * `every` is a tool row's question — any call naming a saved canvas links to it. The strip asks
- * only about the calls that put one in front of him or added to it: `open` and `add`.
+ * about the canvases the turn put in front of him, added to or changed: `open`, `add`, `tweak`'s
+ * artboards, and `write_file` / `edit_files` into the folder of a canvas a `canvas` call named in
+ * the same turn. A turn that changes a canvas's files without naming it gets no strip.
  */
 export function touchedBy(parts: readonly unknown[], fallback: number | null, every = false): Touched[] {
-  const saved = new Map<string, Touched>();
+  /** Every saved canvas a call named, in the order they were first named. */
+  const named = new Map<string, { title: string; folder: string; names: Set<string>; put: boolean; files: string[] }>();
+  const written: string[] = [];
   const shown: Shown[] = [];
   for (const one of parts) {
     const part = (one ?? {}) as Part;
@@ -155,31 +181,46 @@ export function touchedBy(parts: readonly unknown[], fallback: number | null, ev
     const { name, args } = legacyCall(part.toolName, (part.args ?? {}) as Row);
     if (name === "show_canvas" || name === "show_board") shown.push(...shownBy(args, row));
     else if (name === "add_deliverable") shown.push(...attachedBy(row));
-    else if (name === "canvas") {
+    else if (name === "write_file" || name === "edit_files") {
+      if (typeof row.error !== "string") written.push(...writtenBy(name, args));
+    } else if (name === "canvas") {
       const about = (row.canvas ?? {}) as Row;
       const slug = text(about.slug);
       const action = text(args.action).trim();
-      if (!slug || row.temporary === true || !(every || action === "open" || action === "add")) continue;
+      if (!slug || row.temporary === true) continue;
       const names = Array.isArray((row.layout as Row | undefined)?.artboards)
         ? ((row.layout as Row).artboards as Row[]).map((board) => text(board?.file)).filter(Boolean)
         : [];
       // A lone object is a list of one, as the server takes it (`canvas._objects`).
       const given = Array.isArray(args.artboards) ? args.artboards : args.artboards ? [args.artboards] : [];
-      const added =
-        action === "add"
+      const touched =
+        action === "add" || action === "tweak"
           ? (given as Row[]).flatMap((board) => {
-              const named = nameOn(names, text(board?.file));
-              return named ? [named] : [];
+              const on = nameOn(names, text(board?.file));
+              return on ? [on] : [];
             })
           : [];
-      const was = saved.get(slug);
-      saved.set(slug, {
-        canvas: { slug },
+      const was = named.get(slug);
+      named.set(slug, {
         title: text(about.title) || was?.title || slug,
-        files: [...new Set([...(was?.files ?? []), ...added])],
+        folder: text(about.folder) || was?.folder || "",
+        names: new Set([...(was?.names ?? []), ...names]),
+        put: !!was?.put || every || action === "open" || action === "add",
+        files: [...(was?.files ?? []), ...touched],
       });
     }
   }
+
+  // A write counts once the turn has named the canvas, before the write or after it.
+  for (const path of written) {
+    for (const canvas of named.values()) {
+      const on = inFolder(canvas.folder, path);
+      if (on && canvas.names.has(on)) canvas.files.push(on);
+    }
+  }
+  const saved = [...named]
+    .filter(([, canvas]) => canvas.put || canvas.files.length)
+    .map(([slug, canvas]): Touched => ({ canvas: { slug }, title: canvas.title, files: [...new Set(canvas.files)] }));
 
   // Attached and then shown in the same turn is one design, not two; one view per board.
   const unique = shown.filter((one, at) => shown.findIndex((other) => other.file === one.file) === at);
@@ -198,7 +239,7 @@ export function touchedBy(parts: readonly unknown[], fallback: number | null, ev
       files: [],
     };
   });
-  return [...saved.values(), ...temporary];
+  return [...saved, ...temporary];
 }
 
 // ---------------------------------------------------------------------------------- drawing
