@@ -124,8 +124,8 @@ def save(
     name = clean_name(filename)
     target = folder_in(root, folder) / name
 
-    # The same question the editor's save asks, in the form that answers at once — see
-    # `routes/workspace.workspace_write` for why `require_path` would park this request instead.
+    # The question asked in the form that answers at once: `require_path` would park this HTTP
+    # request on a prompt for the very click that sent it, and a request nobody answers just times out.
     if not permissions.check_path("write", target, root).allowed:
         raise OutsideWorkspace("that folder is outside the ones this screen can put files into")
 
