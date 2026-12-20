@@ -38,7 +38,7 @@ from threading import Lock
 
 from kith.infra.db.support import utc_now_iso
 from kith.kernel import changes, session_context
-from kith.services import agents, canvas_frames, canvas_layout, canvas_view, canvases, showing
+from kith.services import agents, canvas_frames, canvas_layout, canvas_view, canvases, design_system, showing
 from kith.tools import actions
 from kith.tools.params import BOOL, INT, LIST_STR, STR
 from kith.tools.registry import tool
@@ -240,6 +240,29 @@ def _write(
     return saved, list(held.get("adopted") or [])
 
 
+def _system_of(index: dict) -> str | None:
+    """The design-system file the canvas's project resolves to, or None (no project, no system).
+
+    What the canvas draws its plain pages with (`canvas_frames.document`). Written into
+    `canvas.json` as `system` because the checker runs on a file in the canvas folder, which is
+    nowhere near the project: walking up from it would never find the project's system.
+    """
+    project = index.get("project")
+    if not isinstance(project, int) or isinstance(project, bool):
+        return None
+    found = design_system.resolve(project).path
+    return str(found) if found else None
+
+
+def _recorded(index: dict, system: str | None) -> dict:
+    """`index` with `system` as given; the same dict when it already says so."""
+    if index.get("system") == system:
+        return index
+    if system:
+        return {**index, "system": system}
+    return {key: value for key, value in index.items() if key != "system"}
+
+
 def _settled(canvas: canvases.Canvas) -> tuple[canvases.Canvas, list[str]]:
     """The canvas with stray files adopted; written only when there were some, and never by an
     agent started to read (it looks at the canvas as it is)."""
@@ -432,6 +455,9 @@ def _open(path: Path, args: dict):
     canvas, adopted = _settled(canvas)
     if args.get("project") not in (None, "") and canvas.index.get("project") != project:
         canvas, _ = _write(canvas, lambda index: {**index, "project": project})
+    system = _system_of(canvas.index)
+    if canvas.index.get("system") != system and not session_context.reads_only():
+        canvas, _ = _write(canvas, lambda index: _recorded(index, system))
     # The page is looked up after the canvas is this chat's and in front of him: a page it lacks
     # must not leave the next call (`pages` op add, most likely) on the canvas before it.
     focus, no_page = None, ""
@@ -520,8 +546,11 @@ def _add(path: Path, args: dict):
     named = [
         entry["file"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("file"), str)
     ]
+    system = _system_of(canvas.index)
     saved, adopted = _write(
-        canvas, lambda index: canvas_layout.add(index, entries, canvas.folder)[0], skip=named
+        canvas,
+        lambda index: _recorded(canvas_layout.add(index, entries, canvas.folder)[0], system),
+        skip=named,
     )
     waiting = [file for file in named if not (saved.folder / file).is_file()]
     if waiting:

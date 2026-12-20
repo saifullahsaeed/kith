@@ -618,6 +618,46 @@ def test_pages(db):
     assert renamed["layout"]["pages"][0]["name"] == "Round two"
 
 
+def test_a_project_canvas_records_its_design_system(db, tmp_path):
+    """The checker runs on a file in `~/Kith/canvases/<slug>/`, which is nowhere near the project,
+    so walking up from it never finds the project's system. The canvas writes down the one its
+    project resolves to (`design_system.resolve`, what the canvas draws plain pages with) on
+    `open` and `add`, and the checker reads it from `canvas.json`."""
+    import json
+
+    from kith import settings
+    from kith.infra.db import repositories as repo
+
+    folder = tmp_path / "pace"
+    made = repo.projects.add_project(settings.AGENT_DB_PATH, "Pace", directory=str(folder))
+    project = made["id"] if isinstance(made, dict) else made
+    system = folder / ".kith" / "design" / "system.json"
+
+    def recorded(slug: str):
+        return json.loads((canvases.ROOT() / slug / "canvas.json").read_text()).get("system")
+
+    with session_context.working_in("c-ds"):
+        opened = run(db, "open", title="Pace screens", project=project)
+        slug = opened["canvas"]["slug"]
+        # Nothing to resolve yet (a fresh project, an empty workspace): nothing recorded.
+        assert recorded(slug) is None
+
+        system.parent.mkdir(parents=True)
+        system.write_text(json.dumps({"name": "Pace", "colors": {"ink": "#123456"}}))
+        run(db, "add", artboards=[{"file": "home.html", "title": "Home", "fill": True}])
+        assert recorded(slug) == str(system)
+
+        # Moved: the next open writes the new place down.
+        moved = folder / "design-system.json"
+        system.rename(moved)
+        run(db, "open", title="Pace screens")
+        assert recorded(slug) == str(moved)
+
+        # A canvas with no project records none: the checker walks up as it always did.
+        other = run(db, "open", title="Loose")
+        assert recorded(other["canvas"]["slug"]) is None
+
+
 def test_focus_says_where_his_view_goes(db):
     with session_context.working_in("c-16"):
         run(db, "open", title="Focused")
