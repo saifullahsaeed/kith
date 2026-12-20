@@ -6,19 +6,27 @@ and the half it never answers is "is this right" — a heading 3px off the grid,
 contrast by a tenth, a card two pixels wider than the column it sits in. Those read as fine and
 are not, and they are exactly the defects that survive a self-review and reach the person.
 
-So this renders the file the way the editor renders it and reports the measurable half:
+So this renders the file the way the canvas draws it and reports the measurable half:
 
-    editable   nodes the design editor cannot give handles to, and why
-    tokens     colours written as literals instead of var(--ds-…)
+    layout     elements positioned against the page instead of laid out
+    tokens     colours written as literals instead of var(--…)
     spacing    padding/gap/margin values that are off the 4px scale
     contrast   text that does not meet 4.5:1 against what is behind it
     parts      components used from the project's inventory, and any named that do not exist
-    overflow   anything wider than what contains it
+    overflow   anything wider than what contains it, or taller than a fixed frame
     viewport   vh/vw lengths, which measure a window the design is not in
-    frame      the size the design declared with data-k-frame, and what it rendered at
+    runtime    for a .dc.html component: what the canvas runtime refused (a bad hole, bad
+               data-props, a failed dc-import, a script error)
+    frame      the size it was drawn at: its board on the canvas, or what the file declares
     height     what the screen comes to, at a narrow and a wide column
     shot       two PNGs — wide and narrow — that you can open with read_file
     next       on a clean run, the part this script cannot check: go and look
+
+A file inside a canvas folder is drawn as its board there: the `w`×`h` in that folder's
+`canvas.json`, a page (`expand: "fill"`) growing with its content and a fixed frame clipped at
+its height, with the tweak values he saved. Its relative links (`styles.css`, a sibling
+`<dc-import>`) resolve inside the canvas folder, and a component runs on the same `support.js`
+the canvas serves.
 
 It writes the pictures because it already has the page open. There is no screenshot tool in
 Kith: `read_file` will *show* you a PNG, but nothing on the machine produces one — the window's
@@ -27,23 +35,26 @@ honest answer to "look at it" used to be standing up a web server and opening a 
 This has a loaded headless Chromium with the design rendered in it, and was throwing that away.
 
 Both widths, because one picture is the thing this script already tells you a single render
-never shows: a row that fits at 1200 and breaks at 720 looks perfect in one screenshot.
+never shows: a row that fits at 1200 and breaks at 720 looks perfect in one screenshot. A fixed
+canvas frame (a phone, a poster, an email) is only ever drawn at its own width, so it gets one.
 
 Run it on the file before you attach it, and again after you change it:
 
-    python3 check_design.py screens/home.html
+    python3 check_design.py ~/Kith/canvases/sign-in/sign-in.dc.html
 
-Exits non-zero if anything in the first five is non-empty, so it chains with && while you
+Exits non-zero if anything above the frame line is non-empty, so it chains with && while you
 iterate. Height is reported, never judged — a long page is a decision, not a defect.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import sys
-import tempfile
+from html import unescape as _unescape
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
 
 #: Where the pictures go.
 #:
@@ -91,6 +102,254 @@ def _frame(source: str) -> tuple[int, int, str]:
         if 240 <= width <= 4000 and 240 <= height <= 4000:
             return width, height, "custom"
     return WIDE, 800, "default"
+
+
+# ── The canvas: where a frame's size and saved tweaks live ──────────────────────────────────────
+
+#: A canvas's index. A file inside a canvas folder is drawn at its board's size there, never at a
+#: size it declares, because that is the frame he looks at.
+_CANVAS_INDEX = "canvas.json"
+#: How many folders up a canvas folder is looked for: an artboard sits at the top of its canvas,
+#: or a folder or two down (`round-2/sign-in.dc.html`).
+_CANVAS_DEPTH = 3
+#: A board's size bounds, as `canvas_layout` keeps them.
+_BOARD_MIN, _BOARD_MAX = 40, 10000
+
+#: The sizes a component's `$preview` names, as the canvas places one: `canvas_layout.PRESETS`
+#: (whose tablet is a frame, 834x1194, where `_PRESETS` above is a checker's viewport).
+_CANVAS_PRESETS = {
+    "desktop": (1440, 900),
+    "laptop": (1280, 800),
+    "tablet": (834, 1194),
+    "mobile": (390, 844),
+    "email": (720, 900),
+}
+#: What a component with no declared size gets on a canvas (`canvas_layout.DEFAULT_COMPONENT`).
+_COMPONENT_DEFAULT = (1440, 900)
+
+#: A component, which the runtime draws; anything else is a plain page. The server's own test
+#: (`canvas_frames._COMPONENT`), on the raw text, so the two never disagree about a file.
+_COMPONENT = re.compile(r"<x-dc\b", re.I)
+
+
+def _is_component(source: str) -> bool:
+    return bool(_COMPONENT.search(source))
+
+
+def _whole(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value == int(value)
+
+
+def _canvas_of(path: Path) -> tuple[Path, dict, str] | None:
+    """The canvas folder holding `path`, its index, and `path`'s name there — or None.
+
+    A `canvas.json` that does not read as an index is no canvas, and the search stops at it.
+    """
+    here = path.resolve()
+    for folder in list(here.parents)[:_CANVAS_DEPTH]:
+        index_file = folder / _CANVAS_INDEX
+        if not index_file.is_file():
+            continue
+        try:
+            index = json.loads(index_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(index, dict) or not isinstance(index.get("boards", {}), dict):
+            return None
+        return folder, index, here.relative_to(folder).as_posix()
+    return None
+
+
+def _preview(source: str) -> tuple[int, int] | None:
+    """A component's `$preview` from its `data-props`, as `canvas_layout._preview_size` reads it."""
+    for hit in re.finditer(r"""data-props\s*=\s*(?:'([^']*)'|"([^"]*)")""", source, re.I):
+        try:
+            props = json.loads(_unescape(hit.group(1) or hit.group(2) or ""))
+        except ValueError:
+            continue
+        preview = props.get("$preview") if isinstance(props, dict) else None
+        found = None
+        if isinstance(preview, str):
+            named = preview.strip().lower()
+            exact = re.fullmatch(r"(\d{2,5})\s*[x\u00d7]\s*(\d{2,5})", named)
+            found = _CANVAS_PRESETS.get(named) or (exact and (int(exact.group(1)), int(exact.group(2))))
+        elif isinstance(preview, dict):
+            found = (preview.get("w", preview.get("width")), preview.get("h", preview.get("height")))
+        elif isinstance(preview, list) and len(preview) == 2:
+            found = tuple(preview)
+        if found and all(_whole(n) and _BOARD_MIN <= n <= _BOARD_MAX for n in found):
+            return int(found[0]), int(found[1])
+    return None
+
+
+def _frame_for(path: Path, source: str) -> dict:
+    """How this file is drawn: `{w, h, name, fill, props, root}`.
+
+    On a canvas, its board: the `w`×`h` and saved `props` in the folder's `canvas.json`, and
+    `fill` when the board is a page (`expand: "fill"`) rather than a frame that clips at `h`.
+    Off a canvas (or not on it yet), what the file declares, drawn whole, as it always was; a
+    component is sized the way `canvas add` would place it. `root` is the folder its relative
+    links resolve in: the canvas folder, or the file's own.
+    """
+    found = _canvas_of(path)
+    root = found[0] if found else path.resolve().parent
+    if found:
+        _, index, rel = found
+        board = (index.get("boards") or {}).get(rel)
+        if isinstance(board, dict):
+            w, h = board.get("w"), board.get("h")
+            if all(_whole(n) and _BOARD_MIN <= n <= _BOARD_MAX for n in (w, h)):
+                props = board.get("props")
+                return {
+                    "w": int(w),
+                    "h": int(h),
+                    "name": "canvas",
+                    "fill": board.get("expand") == "fill",
+                    "props": dict(props) if isinstance(props, dict) else {},
+                    "root": root,
+                }
+    if _is_component(source):
+        preview = _preview(source)
+        if preview:
+            w, h, name = *preview, "preview"
+        elif re.search(r"data-k-frame\s*=", source, re.I):
+            w, h, name = _frame(source)
+        else:
+            w, h, name = *_COMPONENT_DEFAULT, "default"
+    else:
+        w, h, name = _frame(source)
+    return {"w": w, "h": h, "name": name, "fill": True, "props": {}, "root": root}
+
+
+# ── The runtime: `support.js`, which draws a .dc.html component ─────────────────────────────────
+
+_SUPPORT = "support.js"
+
+
+def _checkout_runtime() -> Path | None:
+    """`ui/dist-dc` in the checkout this script sits in (`server/skills/<skill>/scripts/`)."""
+    here = Path(__file__).resolve()
+    return here.parents[4] / "ui" / "dist-dc" if len(here.parents) > 4 else None
+
+
+#: The third place the runtime is looked for, as `settings.DC_RUNTIME` looks: a checkout's build,
+#: which is where it is under `./run dev`.
+_CHECKOUT_RUNTIME = _checkout_runtime()
+
+
+def _runtime() -> Path | None:
+    """The folder holding the built `support.js`, found where the server finds it.
+
+    `KITH_DC_RUNTIME`, which the app exports to every command Kith runs; then `<KITH_UI_DIST>/dc`,
+    where a packaged app carries it; then the checkout's `ui/dist-dc`. None when it is not built.
+    """
+    named, dist = os.environ.get("KITH_DC_RUNTIME"), os.environ.get("KITH_UI_DIST")
+    candidates = [
+        Path(named).expanduser() if named else None,
+        Path(dist).expanduser() / "dc" if dist else None,
+        _CHECKOUT_RUNTIME,
+    ]
+    return next((one for one in candidates if one is not None and (one / _SUPPORT).is_file()), None)
+
+
+def _no_runtime() -> str:
+    return (
+        "This is a .dc.html component, and the canvas runtime that draws it (support.js) is not "
+        "built here: run `npm run build:runtime` in Kith's ui/ folder, or set KITH_DC_RUNTIME to "
+        "the folder that holds support.js."
+    )
+
+
+def _into_head(text: str, snippet: str) -> str:
+    """`snippet` as the first child of `<head>`, making a head if there is none — where and how
+    `canvas_frames._into_head` puts the bridge, so the page is the one the canvas serves."""
+    visible = _masked(text)
+    head = re.search(r"<head\b[^>]*>", visible, re.I)
+    if head:
+        return text[: head.end()] + snippet + text[head.end() :]
+    opened = re.search(r"<html\b[^>]*>", visible, re.I) or re.search(r"<!doctype\b[^>]*>", visible, re.I)
+    at = opened.end() if opened else 0
+    return text[:at] + "<head>" + snippet + "</head>" + text[at:]
+
+
+def _boot(runtime: Path, props: dict) -> str:
+    """The runtime inline, then his saved props handed to it before its first draw.
+
+    `support.js` installs `window.__dc` as it runs and draws on DOMContentLoaded, so props set in
+    the next script are in `this.props` from the first render — what the canvas does over the
+    bridge. The file's own `<script src="./support.js">` then finds `__dc` there and does nothing.
+    """
+    code = (runtime / _SUPPORT).read_text(encoding="utf-8", errors="replace")
+    code = re.sub(r"</(script)", r"<\\/\1", code, flags=re.I)
+    given = json.dumps(props, ensure_ascii=False).replace("<", "\\u003c")
+    return f"<script>{code}</script><script>window.__dc&&window.__dc.setProps({given})</script>"
+
+
+#: Waits for a component to finish drawing (`__dc.ready`: its imports arrived or failed), then
+#: answers with what the runtime refused.
+_SETTLE = """
+async () => {
+  const dc = window.__dc;
+  if (!dc) return ["script: the runtime never started"];
+  const late = new Promise((resolve) => setTimeout(() => resolve("late"), 10000));
+  const how = await Promise.race([dc.ready.then(() => "ready"), late]);
+  const out = dc.errors.map((e) => e.kind + ": " + e.message);
+  if (how === "late") out.push("ready: still drawing after 10s");
+  return out;
+}
+"""
+
+#: The origin the page is served from. Not `file://`: a frame's relative links, and the `fetch` a
+#: `<dc-import>` makes, must resolve inside its folder as they do under a canvas ticket, and
+#: Chromium refuses `fetch` of a `file://` URL.
+_ORIGIN = "http://check.kith.invalid"
+#: The one network a frame may use (the canvas allows Google Fonts' stylesheets and their files).
+_FONTS = frozenset({"fonts.googleapis.com", "fonts.gstatic.com"})
+
+
+def _inside(root: Path, rel: str) -> Path | None:
+    """The file `rel` names inside `root`, or None: no `..`, no absolute path, no dot-names."""
+    parts = rel.split("/")
+    if (
+        not rel
+        or "\\" in rel
+        or "\x00" in rel
+        or any(p in ("", ".", "..") or p.startswith(".") for p in parts)
+    ):
+        return None
+    try:
+        target = (root / rel).resolve(strict=True)
+        target.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return target if target.is_file() else None
+
+
+def _serve(route, root: Path, rel: str, document: str, runtime: Path | None) -> None:
+    """Answer one request the page makes, the way a canvas ticket would."""
+    url = urlsplit(route.request.url)
+    if url.scheme in ("http", "https") and url.hostname in _FONTS:
+        route.continue_()
+        return
+    if f"{url.scheme}://{url.netloc}" != _ORIGIN:
+        # Offline otherwise, as a frame is. A design that needs the network arrives with holes.
+        if url.scheme in ("http", "https"):
+            route.abort()
+        else:
+            route.continue_()
+        return
+    asked = unquote(url.path).lstrip("/")
+    if asked == rel:
+        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=document)
+        return
+    if asked.rsplit("/", 1)[-1] == _SUPPORT and runtime is not None:
+        route.fulfill(status=200, content_type="text/javascript; charset=utf-8", path=str(runtime / _SUPPORT))
+        return
+    target = _inside(root, asked)
+    if target is None:
+        route.fulfill(status=404, content_type="text/plain", body=f"not in {root}: {asked}")
+        return
+    route.fulfill(status=200, path=str(target))
 
 
 #: How far off the grid a value may be before it is worth saying. Four, because that is the scale
@@ -257,8 +516,6 @@ def _system(start: Path) -> dict:
     profile that existed before this surface did, whose colours are bare hex and whose type scale
     is in points.
     """
-    import json
-
     named = os.environ.get("KITH_DESIGN_SYSTEM")
     if named and Path(named).is_file():
         found = _read_system(Path(named))
@@ -294,8 +551,6 @@ def _system(start: Path) -> dict:
 
 def _read_system(candidate: Path) -> dict | None:
     """One candidate file, read — or None when it is not a system."""
-    import json
-
     if not candidate.is_file():
         return None
     try:
@@ -567,6 +822,14 @@ def _markup_of(components: dict) -> dict:
     return out
 
 
+#: A component's `data-props` and its logic script, blanked before colours are looked for.
+_LEVERS = re.compile(
+    r"""data-props\s*=\s*(?:'[^']*'|"[^"]*")"""
+    r"""|<script\b[^>]*\b(?:data-dc-script|type\s*=\s*["']?text/x-dc)[^>]*>[\s\S]*?(?:</script\s*>|$)""",
+    re.I,
+)
+
+
 def _literal_colours(source: str) -> list[str]:
     """Colours written as themselves, which is how a design stops matching everything else.
 
@@ -575,6 +838,9 @@ def _literal_colours(source: str) -> list[str]:
     between them — whether it follows a theme — is exactly what is being asked about.
     """
     found: list[str] = []
+    # A component's tweak defaults and its logic are not styling: a colour lever's default is a
+    # literal by nature (`"default": "#2F6B5E"`), and the Tweaks panel is where it changes.
+    source = _LEVERS.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), source)
     for line, text in enumerate(source.splitlines(), 1):
         # A line that declares a token is defining the system, not bypassing it.
         if _DECLARES_TOKEN.search(text):
@@ -605,7 +871,7 @@ def _playwright():
 #: to change how often this gets run.
 _MEASURE = """
 () => {
-  const out = { editable: [], spacing: [], contrast: [], overflow: [] };
+  const out = { layout: [], spacing: [], contrast: [], overflow: [] };
   const name = (el) => el.getAttribute('data-k') || el.tagName.toLowerCase();
 
   const channel = (c) => {
@@ -626,7 +892,7 @@ _MEASURE = """
       const bg = parse(getComputedStyle(node).backgroundColor);
       if (bg) return bg;
     }
-    return parse(getComputedStyle(document.documentElement).backgroundColor) || [26, 23, 19];
+    return parse(getComputedStyle(document.documentElement).backgroundColor) || GROUND;
   };
 
   for (const el of document.body.querySelectorAll('*')) {
@@ -634,12 +900,13 @@ _MEASURE = """
     const box = el.getBoundingClientRect();
     if (!box.width && !box.height) continue;
 
-    // Editable: the dialect is flex and tokens. Anything else renders and cannot be dragged.
+    // Layout: placed against the page rather than laid out. You cannot see the page, so every
+    // coordinate is a guess; an overlay inside a positioned box (a badge on an avatar) is fine.
     if (style.position === 'absolute' && !el.closest('[data-k-absolute]')) {
-      out.editable.push(name(el) + ': position:absolute outside a data-k-absolute frame');
-    }
-    if (style.display.includes('grid')) {
-      out.editable.push(name(el) + ': display:grid — renders, but has no handles');
+      const placed = el.offsetParent;
+      if (!placed || placed === document.body || placed === document.documentElement) {
+        out.layout.push(name(el) + ': position:absolute against the page — lay it out with flex or grid');
+      }
     }
 
     /* Spacing: off the scale by enough to be felt rather than seen.
@@ -650,8 +917,8 @@ _MEASURE = """
      * defect the tool invented. Computed values also carry the user-agent's own margins on
      * headings and paragraphs, which he never chose and cannot be blamed for.
      *
-     * The inline declarations are exactly the editable surface, so checking those is checking
-     * the thing the dialect actually asks him to get right.
+     * The inline declarations are the values he wrote for this one element, so checking those is
+     * checking the thing he actually chose.
      *
      * `gap` is also one declaration the cascade reports as three, so it is read once. */
     const wrote = (property) => el.style.getPropertyValue(property).trim();
@@ -703,7 +970,7 @@ _MEASURE = """
     }
   }
 
-  out.editable = [...new Set(out.editable)];
+  out.layout = [...new Set(out.layout)];
   out.spacing = [...new Set(out.spacing)];
   out.overflow = [...new Set(out.overflow)];
   return out;
@@ -794,35 +1061,51 @@ def _parts(source: str, inventory: dict) -> tuple[list[str], list[str]]:
 
 def check(path: Path) -> int:
     written = path.read_text(encoding="utf-8", errors="replace")
-    wide_px, frame_h, frame_name = _frame(written)
-    # A phone has no second, narrower pass to do — it is already the narrow one.
-    narrow_px = NARROW if wide_px > _NARROW_WORTH_DOING_ABOVE else 0
+    frame = _frame_for(path, written)
+    wide_px, frame_h, frame_name = frame["w"], frame["h"], frame["name"]
+    fixed = not frame["fill"]
+    # A phone has no second, narrower pass to do — it is already the narrow one. Nor has a fixed
+    # canvas frame: the canvas only ever draws it at its own width.
+    narrow_px = NARROW if wide_px > _NARROW_WORTH_DOING_ABOVE and not fixed else 0
     system = _system(path)
-    used_parts, unknown_parts = _parts(written, system.get("components") or {})
-    # Everything after this measures the screen as drawn, which is the screen with its parts in
-    # it. A literal colour inside a part is the part's to fix, and is reported against the part.
-    source = _expand(written, _markup_of(system.get("components") or {}))
+    component = _is_component(written)
+    if component:
+        # Drawn by the runtime, as the canvas serves it: no tokens put in front of it and no
+        # `<k-use>` expanded — its stylesheet carries its palette and `<dc-import>` its parts.
+        runtime = _runtime()
+        if runtime is None:
+            sys.exit(_no_runtime())
+        used_parts, unknown_parts = [], []
+        source = written
+        document = _into_head(written, _boot(runtime, frame["props"]))
+    else:
+        runtime = _runtime()
+        used_parts, unknown_parts = _parts(written, system.get("components") or {})
+        # Everything after this measures the screen as drawn, which is the screen with its parts
+        # in it. A literal colour inside a part is the part's to fix, and is reported against it.
+        source = _expand(written, _markup_of(system.get("components") or {}))
+        document = _with_tokens(source, system)
     literals = _literal_colours(written)
     viewport = _viewport_units(source)
+    root = frame["root"]
+    rel = path.resolve().relative_to(root).as_posix()
+    refused: list[str] = []
 
     with _playwright()() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": wide_px, "height": frame_h})
-        # Offline, because the editor is. A design that needs the network is a design that will
-        # arrive with holes in it.
-        page.context.route(
-            "**/*",
-            lambda route: (
-                route.abort() if route.request.url.startswith(("http://", "https://")) else route.continue_()
-            ),
-        )
-        staged = Path(tempfile.mkdtemp()) / path.name
-        staged.write_text(_with_tokens(source, system))
-        page.goto(staged.resolve().as_uri())
+        # Served from its folder, as a canvas ticket serves it, and offline but for Google Fonts.
+        page.context.route("**/*", lambda route: _serve(route, root, rel, document, runtime))
+        page.goto(f"{_ORIGIN}/{quote(rel)}")
+        if component:
+            refused = page.evaluate(_SETTLE) or []
         page.wait_for_timeout(250)
 
         scale = system.get("space") or [STEP]
-        measure = _MEASURE.replace("SCALE", repr(scale))
+        # What is behind a frame that paints no background: the canvas draws artboards on white;
+        # a plain page gets the system's ground with its tokens.
+        ground = "[255, 255, 255]" if component else "[26, 23, 19]"
+        measure = _MEASURE.replace("SCALE", repr(scale)).replace("GROUND", ground)
         found = page.evaluate(measure)
         wide = page.evaluate(_HEIGHT)
         glyphs = sorted(set(page.evaluate(_GLYPHS)))
@@ -830,7 +1113,8 @@ def check(path: Path) -> int:
         try:
             SHOTS.mkdir(parents=True, exist_ok=True)
             wide_shot = SHOTS / f"{path.stem}-{wide_px}.png"
-            page.screenshot(path=str(wide_shot), full_page=True)
+            # A fixed frame is clipped at its height on the canvas, so the picture is too.
+            page.screenshot(path=str(wide_shot), full_page=not fixed)
             shots.append(wide_shot)
         except Exception:
             # A picture that could not be written is not a reason to lose the measurements.
@@ -838,7 +1122,7 @@ def check(path: Path) -> int:
 
         # A design already narrower than a phone has no second pass to do: rendering it twice
         # produces the same picture under a second name and invites looking at the wrong one.
-        narrow_found = {"editable": [], "spacing": [], "contrast": [], "overflow": []}
+        narrow_found = {"layout": [], "spacing": [], "contrast": [], "overflow": []}
         narrow = wide
         if narrow_px:
             page.set_viewport_size({"width": narrow_px, "height": frame_h})
@@ -858,6 +1142,9 @@ def check(path: Path) -> int:
     overflow = sorted(
         {*found["overflow"], *(f"{one} (at {narrow_px}px)" for one in narrow_found["overflow"] if narrow_px)}
     )
+    if fixed and wide > frame_h + 1:
+        # What the canvas marks on a fixed frame: the part below its height is never seen.
+        overflow.append(f"the content is {wide}px tall and the frame clips it at {frame_h}px")
 
     def report(label: str, items: list[str], limit: int = 6) -> None:
         if not items:
@@ -871,7 +1158,7 @@ def check(path: Path) -> int:
         f"system   {system['name']}"
         + (f" ({system['file']})" if system["file"] else " — no system file found")
     )
-    report("editable", found["editable"])
+    report("layout", found["layout"])
     report("tokens", literals)
     report("spacing", found["spacing"])
     report("contrast", found["contrast"])
@@ -879,7 +1166,7 @@ def check(path: Path) -> int:
         print(f"parts    {len(unknown_parts)} not in the system — {', '.join(unknown_parts)}")
     elif used_parts:
         print(f"parts    {len(used_parts)} from the system — {', '.join(used_parts)}")
-    elif system.get("components"):
+    elif system.get("components") and not component:
         # The inventory exists and this screen used none of it. Said, not failed: a screen can
         # legitimately be the one that is not made of the usual parts.
         print(
@@ -887,6 +1174,8 @@ def check(path: Path) -> int:
         )
     report("overflow", overflow)
     report("viewport", viewport)
+    if component:
+        report("runtime", refused)
     if glyphs:
         # Said with the fix, because the fix is one call: the reason these are here at all is
         # that there was nothing else to reach for.
@@ -894,10 +1183,20 @@ def check(path: Path) -> int:
         print("         symbols standing in for icons — get real ones with `design` icons")
     else:
         print(f"{'icons':<9}ok")
-    print(
-        f"frame    {frame_name} · {wide_px}\u00d7{frame_h}"
-        + ("" if frame_name != "default" else " (not declared — say `data-k-frame` on <body>)")
-    )
+    if frame_name == "canvas":
+        kind = "a page, growing with its content" if not fixed else f"a fixed frame, clipped at {frame_h}px"
+        print(f"frame    canvas · {wide_px}\u00d7{frame_h} · {kind}")
+    else:
+        print(
+            f"frame    {frame_name} · {wide_px}\u00d7{frame_h}"
+            + (
+                " (not on a canvas: `canvas` add gives it its size)"
+                if component and frame_name == "default"
+                else " (not declared — say `data-k-frame` on <body>)"
+                if frame_name == "default"
+                else ""
+            )
+        )
     if narrow_px:
         print(f"height   {wide}px at {wide_px}, {narrow}px at {narrow_px}")
     else:
@@ -910,13 +1209,14 @@ def check(path: Path) -> int:
 
     failing = any(
         [
-            found["editable"],
+            found["layout"],
             literals,
             found["spacing"],
             found["contrast"],
             overflow,
             unknown_parts,
             viewport,
+            refused,
             glyphs,
         ]
     )
