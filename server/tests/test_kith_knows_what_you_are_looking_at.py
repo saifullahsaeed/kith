@@ -184,6 +184,23 @@ def test_a_rebuilt_history_carries_the_same_line(db):
     assert _users(conversations.messages(conversation))[-1] == "make this denser"
 
 
+def test_a_message_joined_to_the_one_before_keeps_its_line(db):
+    """A wake still waiting when he typed went out joined to his message: so does its line."""
+    conversation = f"looking-at-{next(_next)}"
+    conversations.record(db, conversation, "user", "what is the plan")
+    conversations.record(db, conversation, "assistant", "we start with the spine")
+    conversations.record(db, conversation, "system", "A reminder you set is due.")
+    conversations.record(db, conversation, "user", "make this denser", extra={"canvas": VIEW})
+
+    said = canvas_view.prefixed(VIEW, "make this denser")
+    history = conversations.full_messages(conversation)
+
+    assert _users(history)[-1] == "A reminder you set is due.\n\n" + said
+    # And the newest message is still found in it, not sent a second time.
+    rebuilt = route._history_for_turn(conversation, {"role": "user", "content": said})
+    assert _users(rebuilt) == _users(history)
+
+
 def test_the_newest_message_is_sent_once_with_its_line(db, client, started, monkeypatch):
     monkeypatch.setattr(route, "AGENT_DB_PATH", db)
     conversation = f"looking-at-{next(_next)}"
