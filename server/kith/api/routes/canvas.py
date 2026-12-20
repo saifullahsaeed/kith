@@ -217,7 +217,9 @@ def serve_canvas_frame(ticket: str, rel: str):
     if path is None:
         return _not_found()
     if path.suffix.lower() in (".html", ".htm"):
-        return _sealed(Response(canvas_frames.document(path, where.project), mimetype="text/html"), base)
+        return _sealed(
+            Response(canvas_frames.document(path, where.project, base), mimetype="text/html"), base
+        )
     # Streamed, with ranges, so a video can seek; never cached, like everything here.
     return _sealed(send_file(path, mimetype=_type(path), conditional=True, max_age=0), base)
 

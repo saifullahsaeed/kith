@@ -647,6 +647,38 @@ def test_a_plain_html_frame_gets_tokens_and_parts(client, headers, tmp_path):
     assert "html{background" not in component
 
 
+def test_a_component_that_forgot_the_runtime_gets_it(client, headers, canvas):
+    """A `.dc.html` with no `<script src="./support.js">` would show its raw template: the canvas
+    adds the tag, after the bridge. One that has it (anywhere, at any depth) gets no second."""
+    folder = canvas.folder
+    (folder / "bare.dc.html").write_text(
+        "<!doctype html><html><head><title>B</title></head><body><x-dc><h1>{{ t }}</h1></x-dc></body></html>"
+    )
+    (folder / "commented.dc.html").write_text(
+        '<head><!-- <script src="./support.js"></script> --></head><x-dc><h1>c</h1></x-dc>'
+    )
+    (folder / "tagged.dc.html").write_text(
+        '<head><script src="./support.js"></script></head><x-dc><h1>t</h1></x-dc>'
+    )
+    (folder / "deep.dc.html").write_text("<x-dc><h1>d</h1><script src='../support.js' defer></script></x-dc>")
+    ticket = _ticket(client, headers, slug=canvas.slug)
+
+    bare = client.get(ticket["base"] + "bare.dc.html")
+    base = _base_in_policy(bare.headers["Content-Security-Policy"])
+    body = bare.get_data(as_text=True)
+    added = f'<script src="{base}support.js"></script>'
+    assert f"<head><script>{BRIDGE}</script>{added}<title>B</title>" in body, body
+    # A commented-out tag loads nothing, so it is not the runtime.
+    assert added in client.get(ticket["base"] + "commented.dc.html").get_data(as_text=True)
+
+    for name in ("tagged.dc.html", "deep.dc.html"):
+        served = client.get(ticket["base"] + name).get_data(as_text=True)
+        assert added not in served, name
+        assert served.count("support.js") == 1, name
+    # A plain page is not the runtime's to draw.
+    assert "support.js" not in client.get(ticket["base"] + "a.html").get_data(as_text=True)
+
+
 @pytest.mark.parametrize(
     "page, kept",
     [

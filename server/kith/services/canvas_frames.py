@@ -27,7 +27,9 @@ reloaded still opens the same frame after. The key is read from disk at call tim
 (it reports size and errors to the window). A plain `.html` page, one that is not a `<x-dc>`
 component, also gets its project's design-system tokens (with the page ground the checker draws
 it on) and its `<k-use>` parts expanded (`domain.design_parts`), exactly as `check_design.py`
-renders it. Everything else is served as it is.
+renders it. A component that does not load `support.js` itself gets the tag after the bridge,
+since the checker always runs the runtime and a frame without it shows the raw template.
+Everything else is served as it is.
 
 **Frame reports** (`reports`) are what the window says after a frame draws: its errors, whether
 it overflowed, how tall it came to. Held in memory per canvas and file, for `canvas read`.
@@ -105,6 +107,13 @@ _COMPONENT = re.compile(r"<x-dc\b", re.I)
 _HEAD = re.compile(r"<head\b[^>]*>", re.I)
 _HTML = re.compile(r"<html\b[^>]*>", re.I)
 _DOCTYPE = re.compile(r"<!doctype\b[^>]*>", re.I)
+#: A `<script>` whose `src` ends in `support.js` (`./support.js`, `../support.js`, at any depth,
+#: all served the runtime), found in the page with its comments blanked.
+_LOADS_SUPPORT = re.compile(
+    rf"""<script\b[^>]*?\bsrc\s*=\s*(["']?)(?:[^"'\s>]*/)?{re.escape(SUPPORT)}(?:[?#][^"'\s>]*)?\1[\s/>]""",
+    re.I,
+)
+_COMMENT = re.compile(r"<!--[\s\S]*?(?:-->|$)")
 
 #: How many files `file_versions` lists before it stops: a canvas is a folder of screens, and a
 #: folder with more than this in it has had something else dropped into it.
@@ -460,23 +469,35 @@ def _into_head(text: str, snippet: str) -> str:
     return text[:at] + "<head>" + snippet + "</head>" + text[at:]
 
 
-def document(path: Path, project: int | None) -> bytes:
+def loads_support(text: str) -> bool:
+    """Whether the page loads the runtime itself: a `<script src>` ending in `support.js` that is
+    not inside a comment."""
+    return bool(_LOADS_SUPPORT.search(_COMMENT.sub(lambda m: " " * len(m.group(0)), text)))
+
+
+def document(path: Path, project: int | None, base: str = "") -> bytes:
     """What a frame is served for `path`.
 
     HTML gets the bridge as the first child of `<head>`; a plain page (no `<x-dc>`) also gets its
-    project's tokens and its `<k-use>` parts expanded. Anything else is its bytes.
+    project's tokens and its `<k-use>` parts expanded. A component that does not load the runtime
+    gets `<script src="<base>support.js">` right after the bridge: the checker always runs it, so
+    a file that forgot the tag must not pass there and show its raw template here. `base` is the
+    ticket URL the frame is served under (relative `./` without one). Anything else is its bytes.
     """
     data = path.read_bytes()
     if path.suffix.lower() not in (".html", ".htm"):
         return data
     text = data.decode("utf-8", errors="replace")
+    after_bridge = ""
     if not _COMPONENT.search(text):
         system = design_system.resolve(project)
         parts = {name: part.html for name, part in system.components.items()}
         # Where and what the checker puts, so the canvas and the checker draw the same page.
         text = design_parts.with_tokens(design_parts.expand(text, parts), system.as_dict())
+    elif not loads_support(text):
+        after_bridge = f'<script src="{html.escape(base or "./", quote=True)}{SUPPORT}"></script>'
     # Last, so it lands ahead of the tokens: the bridge is always the head's first child.
-    return _into_head(text, _bridge()).encode("utf-8")
+    return _into_head(text, _bridge() + after_bridge).encode("utf-8")
 
 
 # ---------------------------------------------------------------------------------- the folder
