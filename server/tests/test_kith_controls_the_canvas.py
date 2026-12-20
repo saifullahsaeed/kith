@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from kith import tools
+from kith.api.routes import canvas as canvas_routes
 from kith.kernel import changes, session_context
 from kith.services import agents, canvas_frames, canvas_layout, canvases, showing
 from kith.tools import canvas as canvas_tool
@@ -371,6 +372,21 @@ def test_remove_keeps_files_unless_asked(db):
         after = run(db, "read")
         assert _files(after) == ["B.dc.html"]
         assert not after.get("adopted")
+        # Nor does any other write, his or Kith's: every one keeps the list of files kept off.
+        slug = opened["canvas"]["slug"]
+        run(db, "arrange", artboards=[{"file": "B.dc.html", "x": 40}])
+        run(db, "note", notes=[{"text": "1 · Left", "kind": "title1"}])
+        run(db, "pages", op="add", name="Second")
+        run(db, "tweak", artboards=[{"file": "B.dc.html", "props": {"dense": True}}])
+        for op in (
+            {"op": "arrange", "artboards": [{"file": "B.dc.html", "x": 80}]},
+            {"op": "notes", "notes": [{"text": "his", "near": "B.dc.html"}]},
+            {"op": "tweak", "artboards": [{"file": "B.dc.html", "props": {"dense": False}}]},
+        ):
+            canvases.update(slug, lambda index, op=op: canvas_routes._apply(index, op))
+        still = run(db, "read")
+        assert _files(still) == ["B.dc.html"]
+        assert not still.get("adopted")
 
         gone = run(db, "remove", files=["B.dc.html"], delete=True)
         assert gone["deleted"] == ["B.dc.html"]

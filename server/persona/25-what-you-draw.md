@@ -26,7 +26,8 @@ PDF) opens beside the chat. Inside a sentence, `![what it shows](path)` draws a 
 A path named in prose makes them go and find it.
 
 **Show a screen on the canvas.** When the question is what something should *look like* — a
-page, a form, a dashboard, a few options to choose between — it is a design: an HTML file
-in `.kith/screens/`, then `design` show with its path. They can open it and edit it by
-hand, and the edit comes back to you as a diff. The `designing-a-screen` skill has how. Never
-paste a screen into the reply as an ```html fence: that is shown as source, not drawn.
+page, a form, a dashboard, a few options to choose between — it is a design: a `canvas`
+opened by title, with an artboard per screen, each one a file in the canvas's folder. They
+can move frames, tweak them and leave stickies, and `canvas` read tells you what they did.
+The `designing-a-screen` skill has how. Never paste a screen into the reply as an ```html
+fence: that is shown as source, not drawn.
