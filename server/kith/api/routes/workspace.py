@@ -31,17 +31,27 @@ def _anchor(path: str, project_id: str | None) -> str:
     """
     if not project_id or Path(path).expanduser().is_absolute():
         return path
+    folder = project_folder(project_id)
+    return str(folder / path) if folder else path
+
+
+def project_folder(project_id: str | int | None) -> Path | None:
+    """The folder a project's relative paths live in, or None when it has none.
+
+    Public because the canvas's ad-hoc ticket anchors an old turn's relative design paths by this
+    same rule (`routes/canvas.py`), rather than by a second copy of it.
+    """
+    if project_id in (None, ""):
+        return None
     try:
         project = repo.projects.get_project(AGENT_DB_PATH, int(project_id))
         directory = str((project or {}).get("directory") or "").strip()
-        if directory:
-            return str(Path(directory) / path)
+        return Path(directory) if directory else None
     except Exception:
         # A path that cannot be resolved against its project is still a path. Falling through
         # to the one given is the honest answer, and better than refusing to show a file
         # because a lookup about *where* it lives went wrong.
-        pass
-    return path
+        return None
 
 
 def wanted(path: str, project_id: str | None) -> str:

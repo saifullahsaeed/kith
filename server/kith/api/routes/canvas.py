@@ -13,6 +13,7 @@ The frame route answers under `canvas_policy`, whose sources name the ticket URL
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
 from pathlib import Path
 
@@ -21,7 +22,9 @@ from flask import Response, jsonify, request, send_file
 from kith import settings
 from kith.api import auth
 from kith.api.blueprint import api
+from kith.api.routes import workspace as workspace_routes
 from kith.domain import seal
+from kith.infra import workspace as sandbox
 
 # Called through the module, never `from … import`: a test reloads `canvas_frames` to stand in
 # for a server restart, and a copied name would keep the old function.
@@ -115,6 +118,25 @@ def _not_found():
 # ---------------------------------------------------------------------------------- tickets
 
 
+def _listed(given: str, project: int | None) -> Path:
+    """A file an ad-hoc view lists, as an absolute path.
+
+    Old turns carry paths relative to the project they were written in (`screens/a.html`), so
+    they are anchored the way the old board anchored them (`workspace.wanted`): in the project's
+    folder, else the workspace root. Never above it: a `..` that climbs out is refused, judged on
+    the path as written, as an absolute path is. Whatever this returns still meets every refusal
+    `canvas_frames.adhoc` makes.
+    """
+    path = Path(given).expanduser()
+    if path.is_absolute():
+        return path
+    base = workspace_routes.project_folder(project) or sandbox.root()
+    anchored = Path(os.path.normpath(base / path))
+    if not anchored.is_relative_to(os.path.normpath(base)):
+        raise ValueError(f"{given} is outside {base}")
+    return anchored
+
+
 @api.post("/canvas/ticket")
 @api.doc(
     summary="A ticket for a canvas's frames",
@@ -143,8 +165,8 @@ def canvas_ticket():
         project = payload.get("project")
         project = project if isinstance(project, int) and not isinstance(project, bool) else None
         try:
-            ticket = canvas_frames.adhoc([Path(one) for one in files], project)
-        except ValueError as refused:
+            ticket = canvas_frames.adhoc([_listed(one, project) for one in files], project)
+        except (ValueError, sandbox.WorkspaceError) as refused:
             return _error(str(refused), 400)
         where = canvas_frames.scope(ticket)
         if where is None:  # pragma: no cover - just written; only a vanished record gets here

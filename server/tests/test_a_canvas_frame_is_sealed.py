@@ -460,6 +460,42 @@ def test_adhoc_files_inside_a_dot_folder_are_served(client, headers, tmp_path):
     assert client.get(base + ".kith/../web/b.html").status_code == 404
 
 
+def test_a_relative_path_opens_in_its_project_and_never_above_it(client, headers, tmp_path):
+    """Old turns carry paths relative to their project (`screens/a.html`), which an ad-hoc view
+    refused as "not an absolute path". They resolve as the old board resolved them: in the
+    project's folder, else the workspace root. A `..` that climbs out is refused, and a path that
+    resolves still passes every refusal an absolute one meets."""
+    from kith.api.routes import workspace as workspace_routes
+    from kith.infra.db import repositories as repo
+    from kith.infra.workspace import paths
+
+    folder = tmp_path / "app"
+    (folder / "screens").mkdir(parents=True)
+    (folder / "screens" / "a.html").write_text("<title>A</title><p>a</p>")
+    (folder / ".secret").mkdir()
+    (folder / ".secret" / "b.html").write_text("<p>hidden</p>")
+    (tmp_path / "outside.html").write_text("<p>outside</p>")
+    # The database the route reads (conftest points each module's copy at a safe one).
+    project = repo.projects.add_project(workspace_routes.AGENT_DB_PATH, "App", "", str(folder))
+
+    opened = _ticket(client, headers, files=["screens/a.html"], project=project["id"])
+    assert opened["index"]["order"] == ["a.html"]
+    assert opened["index"]["boards"]["a.html"]["title"] == "A"
+    assert client.get(opened["base"] + "a.html").status_code == 200
+
+    for bad in ("../outside.html", "screens/../../outside.html", ".secret/b.html", "screens/nope.html"):
+        answer = client.post(
+            "/api/canvas/ticket", json={"files": [bad], "project": project["id"]}, headers=headers
+        )
+        assert answer.status_code == 400, (bad, answer.get_json())
+        assert answer.get_json()["error"], bad
+
+    # No project: the workspace root.
+    (paths.root() / "w.html").write_text("<p>w</p>")
+    loose = _ticket(client, headers, files=["w.html"])
+    assert client.get(loose["base"] + "w.html").status_code == 200
+
+
 # ------------------------------------------------------------------------------------ auth
 
 
