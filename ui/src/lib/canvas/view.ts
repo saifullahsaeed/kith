@@ -68,6 +68,11 @@ export function canvasGone(host: string): void {
   onScreen.delete(host);
 }
 
+/** Another canvas in this column: his stickies and tweaks were on the last one. */
+export function canvasReplaced(host: string): void {
+  since.delete(host);
+}
+
 /** The artboards on screen, in the canvas's order. (The board says so before the pane around it
  *  has said which canvas this is: a child's effects run first.) */
 export function lookingAt(host: string, files: string[]): void {

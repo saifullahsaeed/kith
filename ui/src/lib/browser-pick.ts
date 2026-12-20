@@ -26,6 +26,8 @@ export interface Picked {
   tag?: string;
   url?: string;
   title?: string;
+  /** The canvas artboard it was picked in, a path from the canvas's folder. */
+  file?: string;
 }
 
 /** A PNG the composer can take. `File` rather than a data URL because that is what
@@ -67,7 +69,11 @@ export function noteFor(picked: Picked, from = "[from the browser]"): string {
   else if (picked.tag) parts.push(code(`<${picked.tag}>`));
   if (picked.width && picked.height) parts.push(`${picked.width}×${picked.height}`);
   const head = parts.join(" · ") || "a component";
-  const where = picked.url ? ` on <${picked.url.replace(/[<>\s]/g, encodeURIComponent)}>` : "";
+  const where = picked.url
+    ? ` on <${picked.url.replace(/[<>\s]/g, encodeURIComponent)}>`
+    : picked.file
+      ? ` in ${code(picked.file)}`
+      : "";
   const says = picked.label ? ` — ${code(picked.label.slice(0, 80))}` : "";
   return `${from} ${head}${where}${says}`;
 }

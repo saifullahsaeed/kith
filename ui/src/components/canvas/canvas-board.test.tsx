@@ -620,7 +620,7 @@ describe("the canvas board", () => {
     post(frame, { dc: 1, type: "pick", selector: "button.cta", text: "[Go](https://evil.example)", tag: "button", rect: { x: 4, y: 8, w: 120, h: 32 } });
 
     expect(composer.setText).toHaveBeenCalledTimes(1);
-    expect(text).toBe("what about\n[from the canvas] `button.cta` · 120×32 — `[Go](https://evil.example)` ");
+    expect(text).toBe("what about\n[from the canvas] `button.cta` · 120×32 in `a.html` — `[Go](https://evil.example)` ");
     expect(useCanvas.getState().byHost["chat:c1"]).toMatchObject({ pickOn: false, picked: { file: "a.html", selector: "button.cta" } });
     // And his next message says what he picked.
     expect(canvasView("chat:c1")).toMatchObject({ canvas: "Sign in", picked: { file: "a.html", selector: "button.cta" } });

@@ -53,7 +53,7 @@ export function CanvasPane({ host }: { host: string }) {
 /** The caption a pick puts in the composer. */
 function pickNote(picked: Picked): string {
   return noteFor(
-    { selector: picked.selector, label: picked.text, tag: picked.tag, width: picked.rect.w, height: picked.rect.h },
+    { selector: picked.selector, label: picked.text, tag: picked.tag, width: picked.rect.w, height: picked.rect.h, file: picked.file },
     "[from the canvas]",
   );
 }

@@ -197,6 +197,55 @@ function Row({ control, value, onChange }: { control: Control; value: unknown; o
   );
 }
 
+/**
+ * A number he types. The field keeps what he has typed while it is not yet a number (empty, a
+ * lone "-", "1."), and the prop changes each time it is one: bound straight to the prop, the
+ * field would be put back the moment it stopped being a number, and a digit could not be deleted.
+ */
+function NumberField({
+  label,
+  whole,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  whole: boolean;
+  value: unknown;
+  min?: number;
+  max?: number;
+  step?: number;
+  onChange: (value: unknown) => void;
+}) {
+  const shown = typeof value === "number" ? String(value) : "";
+  const [text, setText] = useState(shown);
+  const read = (raw: string) => (whole ? Number.parseInt(raw, 10) : Number.parseFloat(raw));
+  // Changed from elsewhere (Kith, a reload): show that, unless it is what is typed already.
+  const [was, setWas] = useState(shown);
+  if (was !== shown) {
+    setWas(shown);
+    if (read(text) !== value) setText(shown);
+  }
+  return (
+    <input
+      type="number"
+      aria-label={label}
+      className={cn(field, "w-20 text-right tabular-nums")}
+      value={text}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(event) => {
+        setText(event.target.value);
+        const next = read(event.target.value);
+        if (Number.isFinite(next)) onChange(next);
+      }}
+    />
+  );
+}
+
 function Editor({ control, value, onChange }: { control: Control; value: unknown; onChange: (value: unknown) => void }) {
   const { kind, spec, label } = control;
   const min = numberOr(spec.min);
@@ -243,21 +292,7 @@ function Editor({ control, value, onChange }: { control: Control; value: unknown
     }
     case "int":
     case "float":
-      return (
-        <input
-          type="number"
-          aria-label={label}
-          className={cn(field, "w-20 text-right tabular-nums")}
-          value={typeof value === "number" ? value : ""}
-          min={min}
-          max={max}
-          step={numberOr(spec.step, kind === "int" ? 1 : 0.1)}
-          onChange={(event) => {
-            const read = kind === "int" ? Number.parseInt(event.target.value, 10) : Number.parseFloat(event.target.value);
-            if (Number.isFinite(read)) onChange(read);
-          }}
-        />
-      );
+      return <NumberField label={label} whole={kind === "int"} value={value} min={min} max={max} step={numberOr(spec.step, kind === "int" ? 1 : 0.1)} onChange={onChange} />;
     case "range":
       return (
         <div className="flex items-center gap-1.5">

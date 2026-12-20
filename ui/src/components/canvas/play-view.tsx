@@ -95,8 +95,10 @@ export function PlayView({ host, slug, index, files, base }: PlayViewProps) {
     // Only the artboard on screen moves Play.
     if (link.file !== now.file) return;
     if (link.external) {
+      // The question he is reading stays put until he answers it: a frame cannot swap the host
+      // under his cursor with a second link.
       setNotHere(null);
-      setOutside(link);
+      setOutside((asked) => asked ?? link);
       return;
     }
     if (!now.playing || link.href === now.file) return;

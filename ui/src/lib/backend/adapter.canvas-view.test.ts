@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useCanvas } from "@/lib/canvas/store";
 import { canvasGone, frameErrors, lookingAt, noteWritten, showingCanvas, tweaked } from "@/lib/canvas/view";
+import { useCanvasPanel } from "@/lib/design/canvas-panel";
 
 import { createBackendAdapter } from "./adapter";
 
@@ -111,5 +112,20 @@ describe("the canvas view on a message", () => {
     showingCanvas(HOST, "Sign-in flow", "");
     await send();
     expect(bodyOf(fetchMock.mock.calls[2]).canvasView).toMatchObject({ notes: ["a sticky"] });
+  });
+
+  it("forgets what was new on a canvas the column no longer shows", async () => {
+    useCanvasPanel.setState({ hosts: {} });
+    useCanvasPanel.getState().show(HOST, { slug: "sign-in" });
+    showingCanvas(HOST, "Sign-in flow", "");
+    noteWritten(HOST, "on the old canvas");
+    tweaked(HOST, "a.dc.html");
+
+    useCanvasPanel.getState().show(HOST, { slug: "pricing" });
+    showingCanvas(HOST, "Pricing", "");
+    await send();
+
+    expect(bodyOf(fetchMock.mock.calls[0]).canvasView).toMatchObject({ canvas: "Pricing", notes: [], tweaks: [] });
+    useCanvasPanel.setState({ hosts: {} });
   });
 });

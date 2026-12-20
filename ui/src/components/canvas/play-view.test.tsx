@@ -114,6 +114,10 @@ describe("play", () => {
     expect(bar).toHaveAttribute("title", "https://evil.example/?d=secret");
     // Still on the artboard: nothing moved.
     expect(shown(container)).toBe("a.dc.html");
+    // A second link while he reads the first cannot change what Open opens.
+    post(iframe(container), { dc: 1, type: "link", href: "https://other.example/?d=secret" });
+    expect(screen.getByRole("status")).toHaveTextContent("Open evil.example?");
+    expect(screen.getByRole("status")).toHaveAttribute("title", "https://evil.example/?d=secret");
 
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(opened).toHaveBeenCalledTimes(1);

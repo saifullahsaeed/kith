@@ -22,6 +22,7 @@
 import { create } from "zustand";
 
 import { useCanvas } from "@/lib/canvas/store";
+import { canvasReplaced } from "@/lib/canvas/view";
 
 export interface AdhocCanvas {
   /** Absolute paths, and what to call each. */
@@ -136,8 +137,12 @@ export const useCanvasPanel = create<CanvasPanelState>((set, get) => ({
   hosts: readStored(),
   show: (host, canvas, focus) => {
     const was = get().hosts[host] ?? EMPTY;
-    // Another canvas: the page, selection and mode were the last one's.
-    if (!was.canvas || canvasKey(was.canvas) !== canvasKey(canvas)) useCanvas.getState().reset(host);
+    // Another canvas: the page, selection and mode were the last one's, and so were the stickies
+    // and tweaks his next message would have called new.
+    if (!was.canvas || canvasKey(was.canvas) !== canvasKey(canvas)) {
+      useCanvas.getState().reset(host);
+      canvasReplaced(host);
+    }
     // Re-inserted, so the most recently shown is last and the oldest is what `write` drops.
     const { [host]: _old, ...rest } = get().hosts;
     void _old;

@@ -143,6 +143,25 @@ describe("tweaks", () => {
     frame.remove();
   });
 
+  it("a_number_can_be_cleared_and_retyped", async () => {
+    vi.mocked(fetchDataProps).mockResolvedValue(EVERY_KIND);
+    vi.mocked(patchCanvas).mockResolvedValue({ index: { title: "", pages: [], boards: {}, order: [], notes: {} }, version: "v2" });
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const sent = vi.spyOn(frame.contentWindow!, "postMessage");
+    panel(() => [frame]);
+    const columns = await screen.findByRole("spinbutton", { name: "columns" });
+
+    // Emptied on the way to another number: it stays empty, and nothing is sent for it.
+    fireEvent.change(columns, { target: { value: "" } });
+    expect(columns).toHaveValue(null);
+    expect(sent).not.toHaveBeenCalled();
+    fireEvent.change(columns, { target: { value: "5" } });
+    expect(columns).toHaveValue(5);
+    expect(sent).toHaveBeenLastCalledWith({ dc: 1, type: "props", props: { columns: 5 } }, "*");
+    frame.remove();
+  });
+
   it("a_change_still_waiting_is_saved_when_the_panel_goes", async () => {
     vi.mocked(fetchDataProps).mockResolvedValue(EVERY_KIND);
     vi.mocked(patchCanvas).mockResolvedValue({ index: { title: "", pages: [], boards: {}, order: [], notes: {} }, version: "v2" });
