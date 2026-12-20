@@ -554,6 +554,8 @@ function PageFrame({ path, content, projectId, compact }: { path: string; conten
     queryKey: keys.canvasTicket(`file:${path}`, project),
     queryFn: () => ticketFor({ files: [path], project }),
     staleTime: Infinity,
+    // A page that may not be drawn is refused the same way the second time: show its source now.
+    retry: false,
   });
   const box = useRef<HTMLDivElement | null>(null);
   const width = useWidth(box);

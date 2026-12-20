@@ -163,9 +163,11 @@ export function touchedBy(parts: readonly unknown[], fallback: number | null, ev
       const names = Array.isArray((row.layout as Row | undefined)?.artboards)
         ? ((row.layout as Row).artboards as Row[]).map((board) => text(board?.file)).filter(Boolean)
         : [];
+      // A lone object is a list of one, as the server takes it (`canvas._objects`).
+      const given = Array.isArray(args.artboards) ? args.artboards : args.artboards ? [args.artboards] : [];
       const added =
-        action === "add" && Array.isArray(args.artboards)
-          ? (args.artboards as Row[]).flatMap((board) => {
+        action === "add"
+          ? (given as Row[]).flatMap((board) => {
               const named = nameOn(names, text(board?.file));
               return named ? [named] : [];
             })
@@ -261,6 +263,8 @@ function SavedThumbs({ slug, files, live, onOpen }: { slug: string; files: strin
     queryKey: keys.canvasTicket(slug),
     queryFn: () => ticketFor(slug),
     staleTime: Infinity,
+    // A refusal is the same refusal the second time.
+    retry: false,
     enabled: live > 0,
   });
   // A canvas that can no longer be read keeps its title, which still opens it and says why.
@@ -276,6 +280,7 @@ function TemporaryThumbs({ adhoc, live, onOpen }: { adhoc: AdhocCanvas; live: nu
     queryKey: keys.canvasTicket(canvasKey({ adhoc }), project),
     queryFn: () => ticketFor({ files: adhoc.files.map((one) => one.file), project, title: adhoc.title }),
     staleTime: Infinity,
+    retry: false,
     enabled: live > 0,
   });
   if (!live) return <More count={adhoc.files.length} onOpen={() => onOpen()} />;
@@ -364,9 +369,9 @@ function Thumb({
       className="relative shrink-0 overflow-hidden rounded-md shadow-sm transition-shadow hover:shadow-md"
       style={{ width: Math.round(board.w * zoom), height: Math.round(board.h * zoom) }}
     >
-      {/* A picture of the page: nothing in it can be clicked, and it never reports. Its name
-          strip sits above the frame, outside this box. */}
-      <div className="pointer-events-none" aria-hidden>
+      {/* A picture of the page: nothing in it can be clicked or tabbed to, and it never reports.
+          Its name strip sits above the frame, outside this box. */}
+      <div className="pointer-events-none" inert>
         <CanvasFrame
           file={file}
           board={board}

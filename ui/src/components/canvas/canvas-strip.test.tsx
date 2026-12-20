@@ -161,6 +161,16 @@ describe("the canvas in a reply", () => {
     expect(ticketFor).toHaveBeenCalledWith("sign-in-flow");
   });
 
+  it("reads an add that named one artboard as an object, not a list", async () => {
+    // The server takes a lone object for the list (`canvas._objects`).
+    parts = [
+      opened(),
+      call("canvas", { action: "add", artboards: { file: "Home.dc.html" } }, canvasResult(["Old.html", "Home.dc.html"])),
+    ];
+    inChat(<CanvasStrip />);
+    expect(await screen.findByRole("button", { name: "Home" })).toBeInTheDocument();
+  });
+
   it("click_attaches_canvas_surface_and_focuses_file", async () => {
     parts = [opened(), added("Home.dc.html", "Sign in.dc.html")];
     inChat(<CanvasStrip />);
