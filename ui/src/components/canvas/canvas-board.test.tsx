@@ -574,6 +574,35 @@ describe("the canvas board", () => {
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({ slug: "sign-in" });
   });
 
+  it("escape_with_the_canvas_switcher_open_closes_only_the_menu", async () => {
+    const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    render(
+      <>
+        {withCompanions(
+          { surface: "chat", conversationId: "c1" },
+          <p>the chat</p>,
+          [{ key: "canvas@c1", title: "Canvas", icon: FileText, body: <CanvasPane host="chat:c1" /> }],
+          vi.fn(),
+        )}
+      </>,
+    );
+    await screen.findByText("Sign in");
+    fireEvent.click(screen.getByRole("button", { name: "Canvas full width" }));
+    fireEvent.click(screen.getByRole("button", { name: "Switch canvas" }));
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(useColumnWiden.getState().wide["chat:c1"]).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(useColumnWiden.getState().wide["chat:c1"]).toBe(false);
+  });
+
   it("a_frame_is_given_its_saved_props_and_pick_mode", () => {
     const shown = index({ "a.dc.html": { ...screen1440(0), props: { accent: "#3B82F6" } } });
     const props = { host: "chat:c1", slug: "s", version: "v1", files: { "a.dc.html": "1" }, base: BASE };
