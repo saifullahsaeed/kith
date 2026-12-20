@@ -6,9 +6,8 @@ description: "Use when mocking up a screen someone will look at and then want bu
 # Designing a screen
 
 A screen you draw goes on a **canvas**: a titled board beside the chat where every artboard is a
-live frame. He looks at them side by side, clicks through the linked ones, turns the levers you
-gave each one, points at an element and leaves stickies — and all of that comes back to you as
-the next brief. That is what this is for: the loop where you draft screens, he shows you what is
+live frame. He compares them, clicks through the linked ones, turns the levers you gave each one,
+points at an element and leaves stickies — and all of that comes back to you as the next brief. That is what this is for: the loop where you draft screens, he shows you what is
 wrong by pointing at it, and you build the thing he settled on.
 
 **The rest of this skill is in two halves, and the second one is the one that gets skipped.**
@@ -328,20 +327,23 @@ class Component extends DCLogic {
 * **`<dc-import name="legal">` mounts `legal.dc.html`** from beside this file; its other
   attributes become its props (`accent-color` arrives as `accentColor`). Never self-close it
   (`<dc-import />` swallows what follows) and never write a capitalised tag (`<Legal>`): HTML
-  lowercases tags, so a component is only ever `dc-import`. A part file in the folder gets its own
-  frame; `remove` takes it off and keeps the file.
+  lowercases tags, so a component is only ever `dc-import`. Its `<head>` stays behind: a part's
+  styles go in the shared stylesheet, or in a `<helmet>` inside its `<x-dc>`, which is moved into
+  the page's head. A part file in the folder gets its own frame; `remove` takes it off and keeps
+  the file.
 * **The logic** is `class Component extends DCLogic` in plain JS, in a `text/x-dc` script after
   `</x-dc>`: `this.props`, `this.state`, `setState`, `componentDidMount`. No imports.
 * **`data-props` declares the tweaks**: single-quoted JSON, so a `'` in it is `&#39;` and an `&`
   is `&amp;`. Each prop has an `editor` (text, color, int, float, range, boolean, enum with
   `options`), a `default` and a `section`. **A default never reaches `this.props`**, which holds
   only what he saved, so read every prop with its default in `renderVals()`, as `accent` above.
+  `"$preview": "mobile"` is the size `add` gives it when you name none.
 * **Tweaks are levers, not copy, and few**: the accent, a density, which variant. Two or three
   things worth comparing live — never the headline's words.
 * **A link to another artboard is `<a href="forgot.dc.html">`**, styled as the button if it is
   one; Play follows it. `#id` scrolls; an `https://` link asks him before it opens.
 * **No network** but Google Fonts' css2 stylesheets. Pictures, fonts and data are files in the
-  canvas folder.
+  canvas folder, linked relatively (`<img src="logo.svg">`), or a small `data:` URI.
 * **The root fits the frame.** A fixed frame's root is exactly its size (`width: 390px;
   height: 844px`); a page's root is fluid, with no height.
 
@@ -380,10 +382,9 @@ a colour the system does not have, that is worth saying out loud rather than wor
 colour you reach for three times in one screen belongs in the system. Propose it; do not quietly
 add a local token and move on.
 
-One case to know about: if the system you resolved lives **inside an installed skill**, it is a
-brand shared with whatever it was authored for — a deck, a report. Editing it there would change
-that too, so an update gives this project its own copy seeded from it. The read tells you when
-you are in that position.
+If the system lives **inside an installed skill**, it is a brand shared with whatever it was
+authored for — a deck, a report — so an update gives this project its own copy seeded from it.
+The read tells you when.
 
 **You may define your own tokens.** A declaration like `--brand-shadow: 0 2px 8px
 rgba(0,0,0,.08)` is how to carry a value the system has not named, and the checker does not count
@@ -398,9 +399,6 @@ relatives are lengths against whatever window the thing is being shown in, and a
 in a frame on the canvas, at a zoom, beside other designs. A screen built on `min-height: 100vh`
 comes out correct at the top and then a thousand pixels of nothing below it. Use `%`, `fr`,
 `flex`, or a plain pixel height. The checker fails on any viewport unit.
-
-**Pictures are files.** `<img src="logo.svg">` — a file in the canvas folder, linked relatively.
-Not an http URL: a frame cannot reach the network. A `data:` URI is fine for something small.
 
 **Icons come from the set.** Call `design` icons with what each one is for — `["home",
 "calendar", "patients", "inbox", "more"]` in one call — and paste the `<svg>` each answer gives
@@ -466,6 +464,5 @@ If the pictures come back as a note saying the model cannot see images, say that
 in your reply rather than quietly proceeding — on that model you are designing blind, and they
 should know that the screen they are about to look at is one nobody has looked at yet.
 
-**Do not go looking for another way to see it.** The way to see a design is this script: it has
-the page open in a headless browser already. Standing up a web server and opening a browser panel
-works and is three moving parts where one will do.
+**Do not go looking for another way to see it.** This script already has the page open; a web
+server and a browser panel are three moving parts where one will do.
