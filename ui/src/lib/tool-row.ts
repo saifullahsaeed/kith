@@ -387,10 +387,12 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
       return s(r.kind);
     case "show": {
       const pictures = Array.isArray(r.in_chat) ? r.in_chat.length : 0;
+      const pages = Array.isArray(r.on_canvas) ? r.on_canvas.length : 0;
       const beside = Array.isArray(r.beside_chat) ? r.beside_chat.length : 0;
       const missed = Array.isArray(r.not_opened) ? r.not_opened.length : 0;
       return [
         pictures ? plural(pictures, "picture") : "",
+        pages ? `${plural(pages, "page")} on the canvas` : "",
         beside ? `${plural(beside, "file")} beside the chat` : "",
         missed ? `${plural(missed, "file")} not opened` : "",
       ]

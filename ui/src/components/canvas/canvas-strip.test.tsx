@@ -247,12 +247,12 @@ describe("the canvas in a reply", () => {
   it("runs no frame while the strip is far from the visible part of the chat", async () => {
     // A long thread has a strip under every design turn: only those within about a screen of
     // the visible part run their frames; the rest hold the same boxes, drawn still.
-    let seen: (near: boolean) => void = () => {};
+    let seen: (...near: boolean[]) => void = () => {};
     let options: IntersectionObserverInit | undefined;
     class Observer {
       constructor(callback: IntersectionObserverCallback, given?: IntersectionObserverInit) {
         options = given;
-        seen = (near) => callback([{ isIntersecting: near } as IntersectionObserverEntry], this as never);
+        seen = (...near) => callback(near.map((one) => ({ isIntersecting: one }) as IntersectionObserverEntry), this as never);
       }
       observe() {
         seen(false);
@@ -278,9 +278,59 @@ describe("the canvas in a reply", () => {
       await waitFor(() => expect(frames()).toHaveLength(2));
       act(() => seen(false));
       expect(frames()).toHaveLength(0);
+      // Entries come oldest first: a batch is decided by its last.
+      act(() => seen(false, true));
+      await waitFor(() => expect(frames()).toHaveLength(2));
+      act(() => seen(true, false));
+      expect(frames()).toHaveLength(0);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("draws a long page as its top, the row's width, and a phone as a narrow screen", async () => {
+    const data = saved(["Old.html", "Long.html", "Page.html", "Phone.html"]);
+    data.index.boards["Long.html"] = { ...data.index.boards["Long.html"], h: 6000 };
+    data.index.boards["Page.html"] = { ...data.index.boards["Page.html"], expand: "fill" };
+    data.index.boards["Phone.html"] = { ...data.index.boards["Phone.html"], w: 390, h: 844 };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    parts = [opened(), added(`${FOLDER}/Long.html`, `${FOLDER}/Page.html`, `${FOLDER}/Phone.html`)];
+    inChat(<CanvasStrip />);
+
+    const box = async (name: string) => {
+      const { width, height } = (await screen.findByRole("button", { name })).style;
+      return { width, height };
+    };
+    // 1440×6000 fit into 96px tall was a 23px sliver; it is the row's width, cropped to its top.
+    expect(await box("Long")).toEqual({ width: "176px", height: "96px" });
+    expect(await box("Page")).toEqual({ width: "176px", height: "96px" });
+    expect(await box("Phone")).toEqual({ width: "44px", height: "96px" });
+  });
+
+  it("counts the pages a canvas call adopted from its folder", async () => {
+    vi.mocked(fetchCanvas).mockResolvedValue(saved(["Old.html", "New.html"]));
+    parts = [call("canvas", { action: "read", canvas: "sign-in-flow" }, canvasResult(["Old.html", "New.html"], { adopted: ["New.html"] }))];
+    inChat(<CanvasStrip />);
+
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
+  });
+
+  it("gives the frames of artboards taken off since to the next canvas", async () => {
+    const other = {
+      canvas: { slug: "other", title: "Other", folder: "/w/canvases/other" },
+      layout: { title: "Other", pages: [], artboards: [{ file: "x.html", missing: false }], notes: [] },
+    };
+    vi.mocked(fetchCanvas).mockImplementation(async (slug) => (slug === "other" ? saved(["x.html"]) : saved(["Old.html", "a.html"])));
+    parts = [
+      added("a.html", "b.html", "c.html", "d.html"),
+      call("canvas", { action: "add", artboards: [{ file: "x.html" }] }, other),
+    ];
+    inChat(<CanvasStrip />);
+
+    // b, c and d were taken off the canvas since: only a and x are left to run.
+    await waitFor(() => expect(frames()).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "x" })).toBeInTheDocument();
   });
 
   it("still names a canvas that can no longer be read", async () => {

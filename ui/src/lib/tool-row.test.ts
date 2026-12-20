@@ -76,6 +76,13 @@ describe("the one fact on each row", () => {
     expect(digestOf("check_code", {}, ok({ ran: "tsc", checker: "tsc", clean: true, problems: "" }))).toBe("clean · tsc");
   });
 
+  it("counts the pages `show` put on the canvas", () => {
+    expect(digestOf("show", {}, ok({ on_canvas: ["/w/a.html", "/w/b.html"] }))).toBe("2 pages on the canvas");
+    expect(digestOf("show", {}, ok({ on_canvas: ["/w/a.html"], beside_chat: ["/w/r.pdf"] }))).toBe(
+      "1 page on the canvas · 1 file beside the chat",
+    );
+  });
+
   it("puts a commit's stat in numbers", () => {
     expect(gitShortstat("3 files changed, 216 insertions(+), 83 deletions(-)")).toBe("3 files · +216 −83");
     expect(digestOf("commit", {}, ok({ committed: false, note: "x" }))).toBe("nothing to record");

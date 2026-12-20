@@ -40,7 +40,7 @@
  */
 import { Frame } from "lucide-react";
 import { useAuiState } from "@assistant-ui/react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import { CanvasFrame } from "@/components/canvas/canvas-frame";
@@ -70,6 +70,8 @@ const THREAD = '[data-slot="aui_thread-viewport"]';
 /** A thumbnail's height, and the widest one may be. */
 const THUMB_H = 96;
 const THUMB_W = 176;
+/** Taller than this many times its width, an artboard is a long page rather than a screen. */
+const TALLEST = 2.5;
 const ORIGIN = { x: 0, y: 0 };
 const nothing = () => {};
 
@@ -204,13 +206,15 @@ export function touchedBy(parts: readonly unknown[], fallback: number | null, ev
               return on ? [on] : [];
             })
           : [];
+      // Pages that landed in its folder unnamed, which this call put on the canvas (`_result`).
+      const adopted = Array.isArray(row.adopted) ? row.adopted.filter((file): file is string => typeof file === "string") : [];
       const was = named.get(slug);
       named.set(slug, {
         title: text(about.title) || was?.title || slug,
         folder: text(about.folder) || was?.folder || "",
         names: new Set([...(was?.names ?? []), ...names]),
         put: !!was?.put || every || action === "open" || action === "add",
-        files: [...(was?.files ?? []), ...touched],
+        files: [...(was?.files ?? []), ...touched, ...adopted],
       });
     }
   }
@@ -257,7 +261,8 @@ function useNear(box: HTMLElement | null): boolean {
   const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
   useEffect(() => {
     if (!box || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), {
+    // A batch holds every change since the last, oldest first: where it is now is the last.
+    const observer = new IntersectionObserver((entries) => setNear(!!entries.at(-1)?.isIntersecting), {
       root: box.closest(THREAD),
       rootMargin: "100% 0px",
     });
@@ -283,14 +288,24 @@ export function CanvasStrip() {
   } catch {
     touched = [];
   }
+  // The same reads its thumbnails make, so an artboard taken off since holds no frame of the four.
+  const slugs = touched.flatMap((one) => ("slug" in one.canvas && one.files.length ? [one.canvas.slug] : []));
+  const read = useQueries({ queries: slugs.map((slug) => ({ queryKey: keys.canvas(slug), queryFn: () => fetchCanvas(slug) })) });
   if (!touched.length) return null;
+  const boardsOf = new Map(slugs.map((slug, at) => [slug, read[at]?.data?.index.boards]));
+  const running = (one: Touched): number => {
+    if ("adhoc" in one.canvas) return one.canvas.adhoc.files.length;
+    const boards = boardsOf.get(one.canvas.slug);
+    // Until it is read, every artboard the turn named; then only those still on it.
+    return boards ? one.files.filter((file) => boards[file]).length : one.files.length;
+  };
 
   // Four frames between them, in the order the turn touched them.
   let left = LIVE;
   return (
     <div ref={setBox} className="mt-3 flex flex-col gap-3">
       {touched.map((one) => {
-        const live = Math.min(left, "adhoc" in one.canvas ? one.canvas.adhoc.files.length : one.files.length);
+        const live = Math.min(left, running(one));
         left -= live;
         return <Strip key={canvasKey(one.canvas)} touched={one} live={live} near={near} />;
       })}
@@ -428,8 +443,10 @@ function stem(file: string): string {
   return name.replace(/\.dc\.html$/i, "").replace(/\.html?$/i, "");
 }
 
-/** One artboard, as the canvas draws it, small enough to sit in a row. Its whole frame fits the
- *  box: a phone is a narrow thumbnail, not a cropped wide one. */
+/** One artboard, as the canvas draws it, small enough to sit in a row. A screen's whole frame fits
+ *  the box: a phone is a narrow thumbnail, not a cropped wide one. A long page — one that grows to
+ *  its content, or is drawn taller than a screen — is the row's width, cropped to its top, as the
+ *  old strip had it: fitted whole, 1440×6000 was a 23px sliver, and a page is known by its top. */
 function Thumb({
   file,
   board,
@@ -446,7 +463,8 @@ function Thumb({
   running: boolean;
   onOpen: () => void;
 }) {
-  const zoom = Math.min(THUMB_H / board.h, THUMB_W / board.w);
+  const long = board.expand === "fill" || board.h > board.w * TALLEST;
+  const zoom = long ? THUMB_W / board.w : Math.min(THUMB_H / board.h, THUMB_W / board.w);
   const title = board.title || stem(file);
   return (
     <button
@@ -455,7 +473,7 @@ function Thumb({
       aria-label={title}
       title={title}
       className="relative shrink-0 overflow-hidden rounded-md shadow-sm transition-shadow hover:shadow-md"
-      style={{ width: Math.round(board.w * zoom), height: Math.round(board.h * zoom) }}
+      style={{ width: Math.round(board.w * zoom), height: Math.min(THUMB_H, Math.round(board.h * zoom)) }}
     >
       {/* A picture of the page: nothing in it can be clicked or tabbed to, and it never reports.
           Its name strip sits above the frame, outside this box. */}
