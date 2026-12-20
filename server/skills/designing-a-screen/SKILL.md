@@ -5,20 +5,18 @@ description: "Use when mocking up a screen someone will look at and then want bu
 
 # Designing a screen
 
-An HTML file you show them is not just a file. If it is a screen, they can open it in a
-design editor: click any part of it, change the spacing, the type, the colour, and save. What
-comes back to you is a diff in the file you wrote — `padding: 16px → 24px` — so a correction you
-would otherwise have received as "make it a bit tighter" arrives as the number.
-
-That is what this is for: the loop where you draft a screen, they fix what is wrong with it by
-hand, and you build the thing they fixed.
+A screen you draw goes on a **canvas**: a titled board beside the chat where every artboard is a
+live frame. He looks at them side by side, clicks through the linked ones, turns the levers you
+gave each one, points at an element and leaves stickies — and all of that comes back to you as
+the next brief. That is what this is for: the loop where you draft screens, he shows you what is
+wrong by pointing at it, and you build the thing he settled on.
 
 **The rest of this skill is in two halves, and the second one is the one that gets skipped.**
-The dialect below is what makes a screen *editable*. It says nothing at all about whether the
-screen is any good, and a screen can satisfy every rule in it — every colour a token, every gap
-on the scale, every contrast ratio passing — and still look like nothing anybody chose. Judgment
-is the other half, and it comes first, because it is a decision about what to draw rather than a
-rule about how to write it down.
+The format below is what makes a screen *draw*. It says nothing at all about whether the screen
+is any good, and a screen can satisfy every rule in it — every colour a token, every gap on the
+scale, every contrast ratio passing — and still look like nothing anybody chose. Judgment is the
+other half, and it comes first, because it is a decision about what to draw rather than a rule
+about how to write it down.
 
 ## Decide whether it is a mockup at all
 
@@ -54,12 +52,11 @@ reason a codebase with a component library produces consistent interfaces and on
 does not, and it is the same for you: screen four looks like screen one when it is made of screen
 one's parts, and does not when you draw a fresh button from raw divs each time.
 
-**Use a part by reference, never by copy.** Each part is a file beside the system, and a screen
-points at it:
+**Use a part by reference, never by copy.** In a plain `.html` page a part is a tag that points
+at its file beside the system:
 
 ```html
 <k-use name="button.primary" label="Save changes"></k-use>
-<k-use name="row.detail" label="Checking" value="$3,240"></k-use>
 <k-use name="panel" title="Coming up">
   <k-use name="row.detail" label="Rent" value="$1,500"></k-use>
 </k-use>
@@ -68,12 +65,9 @@ points at it:
 Change the part's file and every screen that uses it changes. A pasted copy does not, which is
 why copies drift: the same `button.primary` has been found in four versions across seven screens
 of one product. `design` read gives each part's exact tag under `write`, with its props.
-
-* Attributes on `<k-use>` fill the part's `{{holes}}` — `label="Checking"` fills `{{label}}`.
-  Values are text. `name`, `style` and `class` are the tag's own.
-* What you write *inside* `<k-use>` goes where the part has `<k-slot></k-slot>`.
-* `style` on the `<k-use>` changes this one instance — `style="margin-top: 24px"` — and leaves
-  the part alone. To change the part, edit its file (`path` in `design` read).
+Attributes fill the part's `{{holes}}`; what you write inside goes where it has
+`<k-slot></k-slot>`; `style` on the tag changes this one instance. In a `.dc.html` component the
+same idea is `<dc-import>` (see the format below): a part is a sibling component file.
 
 **The conventions are the house style.** Density, what the brand does and does not do, where the
 primary action goes, decisions already argued out. They are prose because that is the shape
@@ -87,25 +81,24 @@ and it is general.
 design(
   action="update",
   components={"card.metric": {
-    "html": "<div data-k=\"metric\" style=\"display:flex; flex-direction:column; gap:4px\"><span>{{label}}</span><strong>{{value}}</strong></div>",
+    "html": "<div style=\"display:flex; flex-direction:column; gap:4px\"><span>{{label}}</span><strong>{{value}}</strong></div>",
     "use": "One number with its label."
   }},
   conventions="...the whole file, with the new line in it..."
 )
 ```
 
-A part's markup is one root element in the dialect, with `{{holes}}` where screens differ and
+A part's markup is one root element, with `{{holes}}` where screens differ and
 `<k-slot></k-slot>` if screens put content inside it. It may carry its own `<style>` block, which
-travels with it — so a part does not depend on whichever screen's stylesheet it was first drawn
-in. It is saved as `.kith/design/components/card.metric.html`.
+travels with it. It is saved as `.kith/design/components/card.metric.html`.
 
 The trigger for a component is the second screen: the first time you need a card you draw one,
 the second time you need the same card it is a part — add it, then replace the first screen's
-copy with `<k-use>` too, so there is one card and not two. Adding it there means every screen
-after this one has it. The trigger for a convention is the second correction: when he tightens
-the same gap or moves the same button twice, that is not a note about this screen, it is a rule
-about this product, and writing it down is the only thing that stops you re-learning it next
-week. Merging is the default, so adding one part does not disturb the rest.
+copy too, so there is one card and not two. The trigger for a convention is the second
+correction: when he tightens the same gap or moves the same button twice, that is not a note
+about this screen, it is a rule about this product, and writing it down is the only thing that
+stops you re-learning it next week. Merging is the default, so adding one part does not disturb
+the rest.
 
 **There is no system yet?** Then if this product is getting more than one screen, write one
 before you draw: the palette, the type roles, the spacing scale. Four to six colours and three
@@ -210,63 +203,158 @@ Where the brief leaves an axis open, the tells to watch for on this surface are:
 
 Where the brief pins a direction, follow it exactly; the brief's own words always win.
 
-## How a design gets made
+## On the canvas
 
-Get the icons, write the file. There is no design tool and no special file kind:
+A canvas is a folder in his workspace, `~/Kith/canvases/<slug>/`: `canvas.json` lays it out, and
+every artboard is a file beside it, drawn live in its own sealed frame. Every `canvas` call
+answers with the folder and the layout. Work in this order:
 
-```
-design(action="icons", names=["back", "search", "bell", "user", "settings"])
-write_file(".kith/screens/settings.html", ...)
-```
+1. **`open` it with a real title** — what the work is, not "Designs". The same title opens the
+   same canvas again.
+2. **Lay out the whole plan before writing any of it.** A `title1` note per row, then `add` every
+   artboard you mean to draw, so he sees the plan as titled empty frames and can stop a wrong
+   direction before you have spent it:
 
-**Designs go in `.kith/`, never in the source tree.** `.kith/screens/` for the screens,
-`.kith/design/` for the system and its conventions. That folder is already where a project
-keeps its Kith state — its memory, its references — and the reason is simple: a mockup is your
-output *about* the product, not part of it. A `screens/` folder in somebody's repository root
-is a folder they did not create, cannot explain in review, and have to decide whether to
-commit. Put it where it belongs and their source tree stays theirs.
+   ```
+   canvas(action="open", title="Sign-in flow")
+   canvas(action="note", notes=[{"text": "Sign in", "kind": "title1"}])
+   canvas(action="add", artboards=[
+     {"file": "sign-in.dc.html", "title": "Sign in", "size": "mobile", "interactive": true},
+     {"file": "wrong-password.dc.html", "title": "Wrong password", "size": "mobile"}])
+   ```
+3. **Write the shared stylesheet first**, `styles.css` in the canvas folder: the palette, the
+   type, the classes every screen repeats.
+4. **Write the artboards one at a time.** Each draws within a second of being written; check it
+   and look at it (below) before you write the next.
+5. **End each row with a sticky saying why**: what the row tries and what to compare —
+   `note` with `near` set to the row's id.
 
-**Then show them.**
+**One artboard per file, never several screens in one.** A file is one frame. Five boards
+stacked in one page draw as one long frame he cannot compare, play or tweak. What they share
+goes in the stylesheet, and every artboard links it: `<link rel="stylesheet" href="styles.css">`.
+Relative links resolve inside the canvas folder, and nothing outside it is reachable.
 
-```
-design(action="show", files=[".kith/screens/settings.html"], note="the row height is the thing I want your eye on")
-```
+**Directions are a row.** Several takes on one screen sit side by side in one row titled with the
+question, the artboards titled A, B, C, D, and the sticky says what each one bets on.
 
-That opens this conversation's canvas on their screen — every design side by side, at a zoom where they
-can be compared — and puts the canvas in your reply as well. Do it the moment you have finished a
-design, and any time they ask to see something you made. A paragraph
-describing four screens is not showing them four screens — and there is nothing else on this
-machine that can open one: no screenshot tool, no file that opens itself, and searching for the
-word "canvas" finds nothing, because the canvas is a surface in the app rather than a file on disk.
+**A rework is a new page.** When the answer is "start again", `pages` op add "Round 2" and draw
+there; round one stays to compare against. A small fix edits the file in place.
 
-**Never paste a screen into your reply as an ```html fence.** It is shown as source there, not
-drawn — the canvas is the only place a screen is drawn, and the only place they can edit it.
+**Sizes.** `desktop` 1440×900, `laptop` 1280×800, `tablet` 834×1194, `mobile` 390×844, `email`
+720×900, or "600x800". Decide it first, because everything follows from it: a phone screen drawn
+without a size comes back as a squeezed desktop. A device screen, a poster or an email is a
+fixed frame: anything taller than its height is clipped, and the canvas marks it. A web page
+gets `fill: true`, and its frame grows with its content.
 
-It answers with what is actually on it, so name those titles in what you say next.
+**Linked screens play.** `interactive: true` on an artboard whose links go to other artboards
+lets him click through the flow with Play.
 
-**They can point back.** Every design has an *Ask about this* button that drops its path into
-whatever they were typing, so a message about a screen usually arrives as a path in backticks.
-When one does, read the file before answering — they are pointing at it because they changed
-it, and the version in your head is the version before they did.
+**What comes back.** His stickies, the tweaks he saved, an element he picked and any frame that
+failed to draw arrive at the head of his message as an `[On the canvas …]` line, and `canvas`
+read lists what changed since you last looked. A pick names the element: change that one. A saved
+tweak is a decision: keep it. A correction he makes twice belongs to the product: put it into the
+conventions or the inventory with `design` update. Then build the thing he left you, not the
+thing you drew.
 
-## The dialect
+To put a canvas in front of him again, `open` it, or `focus` one artboard. Never paste a screen
+into your reply as an ```html fence: it is shown as source, not drawn.
 
-A design is ordinary HTML, but two constraints are what make it *editable* rather than merely
-viewable. Break them and it still renders; it just stops having handles, and the person is back
-to describing what they wanted in words.
+## The artboard format
 
-**Layout is flex. Never coordinates.**
+A new artboard is a `.dc.html` component; a plain `.html` page also works. The runtime that draws
+a component is small and strict, and what it refuses shows as an error on the frame, in `canvas`
+read and in the checker. This one draws:
 
 ```html
-<div data-k="row" style="display:flex; gap:12px; align-items:center; padding:16px">
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sign in</title>
+<link rel="stylesheet" href="styles.css">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+  <main class="screen" style="--accent: {{ accent }}">
+    <h1 class="title">{{ heading }}</h1>
+    <sc-if value="{{ error }}" hint-placeholder-val="true">
+      <p class="error">{{ error }}</p>
+    </sc-if>
+    <label class="field">Email <input type="email" value="sara@example.com"></label>
+    <button class="primary" onClick="{{ submit }}">Sign in</button>
+    <a class="link" href="forgot.dc.html">Forgot your password?</a>
+    <ul class="recent">
+      <sc-for list="{{ recent }}" as="who" hint-placeholder-count="2">
+        <li>{{ who.name }}</li>
+      </sc-for>
+    </ul>
+    <dc-import name="legal" hint-size="390x48"></dc-import>
+  </main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent": {"editor": "color", "default": "#2F6B5E", "section": "Colour"}}'>
+class Component extends DCLogic {
+  state = { tries: 0 };
+  submit = () => this.setState({ tries: this.state.tries + 1 });
+  renderVals() {
+    return {
+      accent: this.props.accent ?? "#2F6B5E",
+      heading: "Welcome back",
+      error: this.state.tries ? "That password is not right. Try again, or reset it." : "",
+      recent: [{ name: "Sara Haddad" }, { name: "Omar Al-Rashid" }],
+    };
+  }
+}
+</script>
+</body>
+</html>
 ```
 
-Not `position:absolute; top:340px; left:24px`. The editor's handles adjust padding and gap and
-its drag reorders — because that is what a flex layout *has*. A design pinned to coordinates
-cannot be adjusted by anyone, including you, and it is also the part you are worst at: you cannot
-see the page, so every number you invent is a guess you have no way to check. Let the browser do
-the arithmetic. If you genuinely need an overlay — a badge on an avatar, a dropdown over a field
-— mark the containing frame `data-k-absolute` and position inside it.
+* **The template** is what is inside `<x-dc>`; `<script src="./support.js">` in the head runs it.
+* **A hole is a lookup, never an expression.** `{{ user.name }}`, `{{ $index }}`, or a literal:
+  `true`, `false`, a number, a quoted string. `{{ a + b }}` and calls are errors; anything
+  computed comes from `renderVals()`. A name is looked up in the `sc-for` item, then
+  `renderVals()`, then state, then props, then the component's own methods. A name found nowhere
+  is an error; a missing last key on a real object (`{{ row.badge }}` on rows where only some
+  have one) renders empty.
+* **Attributes.** `x="text"` is a string, `x="{{ v }}"` the value itself, `x="a {{ v }} b"` text
+  with it inserted. Events are camelCase, and the whole value is one hole naming a function:
+  `onClick="{{ submit }}"`, `onChange`, `onInput`, `onDoubleClick`. `onChange` on a text field
+  fires as he types. A written `value` on an input, select or textarea is where it starts.
+* **`<sc-if value="{{ x }}">` and `<sc-for list="{{ rows }}" as="row">`** branch and repeat, with
+  `{{ $index }}` inside a loop. Set the hints, `hint-placeholder-val` and
+  `hint-placeholder-count`. Neither may sit directly in a `<table>`, `<tr>` or `<select>`: the
+  HTML parser moves them out first. Draw a repeated table as a grid of divs.
+* **`<dc-import name="legal">` mounts `legal.dc.html`** from beside this file; its other
+  attributes become its props (`accent-color` arrives as `accentColor`). Never self-close it
+  (`<dc-import />` swallows what follows) and never write a capitalised tag (`<Legal>`): HTML
+  lowercases tags, so a component is only ever `dc-import`. A part file in the folder gets its own
+  frame; `remove` takes it off and keeps the file.
+* **The logic** is `class Component extends DCLogic` in plain JS, in a `text/x-dc` script after
+  `</x-dc>`: `this.props`, `this.state`, `setState`, `componentDidMount`. No imports.
+* **`data-props` declares the tweaks**: single-quoted JSON, so a `'` in it is `&#39;` and an `&`
+  is `&amp;`. Each prop has an `editor` (text, color, int, float, range, boolean, enum with
+  `options`), a `default` and a `section`. **A default never reaches `this.props`**, which holds
+  only what he saved, so read every prop with its default in `renderVals()`, as `accent` above.
+* **Tweaks are levers, not copy, and few**: the accent, a density, which variant. Two or three
+  things worth comparing live — never the headline's words.
+* **A link to another artboard is `<a href="forgot.dc.html">`**, styled as the button if it is
+  one; Play follows it. `#id` scrolls; an `https://` link asks him before it opens.
+* **No network** but Google Fonts' css2 stylesheets. Pictures, fonts and data are files in the
+  canvas folder.
+* **The root fits the frame.** A fixed frame's root is exactly its size (`width: 390px;
+  height: 844px`); a page's root is fluid, with no height.
+
+A plain `.html` page gets no runtime, but does get the system's `--ds-*` tokens and its
+`<k-use>` parts. In a component, the stylesheet declares the palette.
+
+## Layout, colour and icons
+
+**Layout is flex or grid. Never coordinates.** Not `position:absolute; top:340px; left:24px`: you
+cannot see the page, so every number you invent is a guess you have no way to check. Let the
+browser do the arithmetic — flex for rows and stacks, grid where rows and columns must actually
+line up. An overlay — a badge on an avatar, a dropdown over a field — is positioned inside a box
+that is `position: relative`.
 
 **Colour is a token. Never a literal.**
 
@@ -274,16 +362,16 @@ the arithmetic. If you genuinely need an overlay — a badge on an avatar, a dro
 style="color: var(--ds-ink); background: var(--ds-panel)"
 ```
 
-The tokens come from **the design system this product is in**, not from Kith. `design`
-is how you find out which; the checker prints the same answer on its first line, and the editor's
-colour swatches are that system's palette. The names you have are:
+The tokens come from **the design system this product is in**, not from Kith; `design` read says
+which, and the checker prints it on its first line. A plain page is given them:
 
 * `--ds-<colour>` — every colour in the system, by its own name.
 * `--ds-text-<role>-size`, `-weight`, `-tracking` — the type scale, by role.
 * `--ds-radius-<name>`, `--ds-font-<role>`.
 
 With no system anywhere you get Kith's own nine under the same `--ds-` names, plus the older
-`--kith-*` spellings, which still work everywhere.
+`--kith-*` spellings. A component is given nothing: write the system's values into `styles.css`
+as custom properties (`:root { --ink: #1F2A28 }`), and use only those.
 
 **The system is a file, and you may edit it** with `design` update. It is found
 nearest-first — the project's folder, then his workspace, then any installed skill that carries a
@@ -297,63 +385,22 @@ brand shared with whatever it was authored for — a deck, a report. Editing it 
 that too, so an update gives this project its own copy seeded from it. The read tells you when
 you are in that position.
 
-**You may define your own tokens.** A design can declare what it needs:
-
-```html
-<div data-k="page" style="--brand-shadow: 0 2px 8px rgba(0,0,0,.08)">
-```
-
-That is the right way to carry a value the system has not named — and the checker does not count
-a declaration as a literal colour. The two namespaces you cannot take are `--ds-*` (the system)
-and `--kith-*` (the app, and what the editor draws its own selection outline with).
+**You may define your own tokens.** A declaration like `--brand-shadow: 0 2px 8px
+rgba(0,0,0,.08)` is how to carry a value the system has not named, and the checker does not count
+it as a literal colour. The two namespaces you cannot take are `--ds-*` and `--kith-*`.
 
 **Spacing follows the system's scale**, which the checker knows and measures against. With no
 system that is 4, 8, 12, 16, 24, 32, 48, 64. Being *on* the scale is the rule; which step you
 pick is the design, and picking one step for everything is how a screen goes flat.
 
-**Say how big the screen is.** One attribute on `<body>`, and it is the first thing to decide
-because everything else follows from it:
-
-```html
-<body data-k-frame="desktop">        <!-- 1440x900 -->
-<body data-k-frame="laptop">         <!-- 1280x800 -->
-<body data-k-frame="tablet">         <!--  834x1112 -->
-<body data-k-frame="mobile">         <!--  390x844 -->
-<body data-k-frame="1600x1000">      <!-- or exact pixels -->
-```
-
-The editor lays the design out at that width, the canvas gives the frame those proportions, and
-the checker renders and screenshots at that size and skips its second narrow pass when the
-design is already a phone. Leave it out and you get 1200×800 and a line in the checker telling
-you that you did not say.
-
-This is not bookkeeping. Without it you are writing a screen against a width you invented and
-never stated, and everything downstream picks a different one — which is how a phone screen
-comes back rendered as a squeezed desktop, and how a short screen arrives with a third of the
-frame empty beneath it. Decide the size, write it down, and the picture you are judged on is
-the picture you meant.
-
 **A design is measured in its own frame, never in a window.** `100vh`, `100vw` and their
-relatives are lengths against whatever window the thing is being shown in, and a design is not
-shown in a window — it is shown in a frame on the canvas, at a zoom, beside other designs. A screen
-built on `min-height: 100vh` comes out correct at the top and then a thousand pixels of nothing
-below it, which is the most common way a good design arrives looking unfinished. Use `%`, `fr`,
+relatives are lengths against whatever window the thing is being shown in, and a design is shown
+in a frame on the canvas, at a zoom, beside other designs. A screen built on `min-height: 100vh`
+comes out correct at the top and then a thousand pixels of nothing below it. Use `%`, `fr`,
 `flex`, or a plain pixel height. The checker fails on any viewport unit.
 
-**A whole document is fine, and its `<body>` is the design root.** You may write
-`<!doctype html>` with a `<head>` and a `<style>` block; the editor reads the body and keeps the
-stylesheet. Two things are worth knowing because they are where a whole-document design loses
-its looks:
-
-* `html`, `body` and `:root` rules apply to the design root, so `body { --ink: #18322E;
-  background: var(--paper) }` works the way it does in a browser, media queries included. The
-  `style` attribute on `<body>` works too and wins over the rule.
-* An `id` is kept and prefixed, and the stylesheet's `#selectors` are rewritten to match, so
-  `#auth { display: flex }` works. Classes are simpler and are what to reach for.
-
-**Pictures work.** `<img src="assets/logo.svg">` — a workspace-relative path, resolved for you.
-Not an http URL: a design cannot reach the network, by construction. A `data:` URI is fine for
-something small.
+**Pictures are files.** `<img src="logo.svg">` — a file in the canvas folder, linked relatively.
+Not an http URL: a frame cannot reach the network. A `data:` URI is fine for something small.
 
 **Icons come from the set.** Call `design` icons with what each one is for — `["home",
 "calendar", "patients", "inbox", "more"]` in one call — and paste the `<svg>` each answer gives
@@ -374,43 +421,21 @@ A Unicode symbol is not an icon — `⌂ ▦ ☰ ✚ ▾` render in whatever fon
 match. The checker's `icons` row names every one it finds. Neither is path data you wrote
 yourself; if the set has nothing close, use a plainer word, or a text label.
 
-**Name the parts.** `data-k="hero.title"`, `data-k="settings.save"`. Any node you do not name is
-given a number, which works but tells nobody anything — a layers panel full of `k14` is a layers
-panel nobody uses. Name the structural pieces and the things you would refer to in a sentence.
-
-## Where handles matter, and where they do not
-
-`display:grid`, media queries, `::before`/`::after`, `@keyframes` and animation all render and
-all are allowed. What none of them has is *handles*, and the editor says so in the corner.
-
-That is a cost worth paying in some places and not others, and the question is always the same:
-**is this a part they will want to adjust by hand?** The rhythm of a page — the stack of
-sections, the rows inside a card, the gaps between them — is exactly what they will sit and
-nudge, so keep it flex and keep it editable. Decoration, a gradient, a rule drawn with
-`::after`, an entrance that plays once, a genuine two-dimensional grid where rows and columns
-must actually align: those they will accept or reject rather than tune, and making them
-read-only costs nothing.
-
-So do not avoid these. Avoid them *in the load-bearing layout* — and do not reach for grid to
-lay out a row of three things a flex line would do.
-
-A stylesheet in a `<style>` block is kept and applied. Their edits are written inline, which wins
-over it, so a class you defined stays the default and their change is the exception. That is the
-right arrangement: put the repeated parts in classes.
-
 ## Check it, and then look at it
 
 One command does both:
 
 ```
-python3 <skill>/scripts/check_design.py screens/settings.html
+python3 <skill>/scripts/check_design.py ~/Kith/canvases/sign-in-flow/sign-in.dc.html
 ```
 
-It reports what you cannot see — nodes outside the editable dialect, colours written as literals,
+It draws the file the way the canvas does — at its board's size, with the tweaks he saved, its
+stylesheet and imports resolved in the canvas folder, a component on the same runtime — and
+reports what you cannot see: elements placed against the page, colours written as literals,
 spacing off the scale, text failing contrast, which inventory components the screen is made of,
-anything wider than what contains it, the height at a narrow and a wide column — and it exits non-zero while any of that is outstanding, so you can
-chain it while you iterate. Fix what it names before you attach the file; every one of those is
-something they would otherwise have to tell you.
+anything wider than what contains it or taller than a fixed frame, what the runtime refused, and
+the height. It exits non-zero while any of that is outstanding, so you can chain it while you
+iterate. Fix what it names; every one of those is something he would otherwise have to tell you.
 
 **Do not do the checker's arithmetic in your head.** Contrast especially: it measures the
 rendered text against what is *actually* behind it, which includes the tint, the overlay and
@@ -425,9 +450,10 @@ the thing looks good. Every check it runs is hygiene. A screen can pass all of t
 completely forgettable, and if you treat exit zero as done, forgettable is what you will ship,
 because passing the checker is the only part of this with a green light attached.
 
-**So the run ends by looking.** It writes two PNGs, wide and narrow, named on the line that starts with shot.
-Open them with `read_file` — an image comes back to you as a picture — and then write three
-lines before you do anything else:
+**So the run ends by looking.** It writes the pictures — a page at a wide and a narrow width, a
+fixed frame at its own size — named on the line that starts with shot. Open them with
+`read_file` — an image comes back to you as a picture — and then write three lines before you do
+anything else:
 
 * what your eye actually hits first;
 * whether that is the thing the plan said it should be;
@@ -440,35 +466,6 @@ If the pictures come back as a note saying the model cannot see images, say that
 in your reply rather than quietly proceeding — on that model you are designing blind, and they
 should know that the screen they are about to look at is one nobody has looked at yet.
 
-**Do not go looking for another way to see it.** There is no screenshot tool on this machine: the
-window's own capture needs a display surface and a headless turn has none, so `read_file` can
-*show* you a picture but nothing else will *make* one. The way to see a design is this script.
-Standing up a web server and opening a browser panel works and is three moving parts where one
-will do.
-
-## After they have edited it
-
-**Do not write a generator.** A script that prints screens from Python functions gets you reuse
-and loses the editor: the next run overwrites every change he made by hand. Parts and
-`<k-use>` are the reuse, and the files stay the thing he edits.
-
-**Re-read the file before you touch it again.** This is the one that will catch you out. Your
-default assumption is that a file says what you last wrote in it, and for a design that is wrong
-by design — the whole point is that they change it. Their changes are the answer to the question
-you were about to ask them.
-
-He may also have changed a part — the editor has *Edit component* on every instance — or
-detached one instance into plain markup because that screen needed to differ. A detached copy
-is a decision, not drift: leave it detached unless he says otherwise.
-
-So when you come back to a design: read it, look at what moved, and take that as the brief. If
-they tightened every gap from 16 to 12, that is a preference, and it applies to the next screen
-too. If they moved the primary action to the right, do not move it back.
-
-**And then write the preference down.** A correction you only apply to this screen is one you
-will make him give you again. If he changed something that is about the product rather than
-about this screen, it goes into the conventions; if he reshaped a part you will need again, it
-goes into the inventory. That is the difference between a tool he has to keep correcting and one
-that learns the house style once.
-
-Then build the thing they left you, not the thing you drew.
+**Do not go looking for another way to see it.** The way to see a design is this script: it has
+the page open in a headless browser already. Standing up a web server and opening a browser panel
+works and is three moving parts where one will do.
