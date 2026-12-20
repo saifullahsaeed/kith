@@ -291,6 +291,12 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   );
 
   const drag = useRef<Drag | null>(null);
+  /**
+   * What the last press landed on. A captured press's click and dblclick are sent to the board
+   * itself (Chromium retargets them to the capturing element), so a double-click reads this, not
+   * its own target, to know whether it was on an artboard, a sticky or empty board.
+   */
+  const pressed = useRef<Element | null>(null);
   /** The rest of a press goes to the board, wherever the pointer wanders. */
   const capture = useCallback((event: ReactPointerEvent) => {
     try {
@@ -391,13 +397,18 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   };
 
   const onDouble = (event: ReactMouseEvent) => {
-    const target = event.target as HTMLElement;
+    const target = (pressed.current ?? event.target) as HTMLElement;
     const opened = target.closest<HTMLElement>("[data-file]")?.dataset.file;
     if (opened) {
       useCanvas.getState().setMode(host, "focus", opened);
       return;
     }
-    if (!editable || target.closest("[data-note]")) return;
+    const note = target.closest<HTMLElement>("[data-note]")?.dataset.note;
+    if (note) {
+      if (editable && note !== "new" && latest.current.index.notes[note]?.kind !== "title1") setEditing(note);
+      return;
+    }
+    if (!editable) return;
     const box = surface.current?.getBoundingClientRect();
     if (!box) return;
     const at = toWorld(cam, { x: event.clientX - box.left, y: event.clientY - box.top });
@@ -448,6 +459,9 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
     <div
       ref={surface}
       className="bg-muted relative size-full touch-none overflow-hidden select-none"
+      onPointerDownCapture={(event) => {
+        pressed.current = event.target as Element;
+      }}
       onPointerDown={onSurfaceDown}
       onPointerMove={onMove}
       onPointerUp={onUp}

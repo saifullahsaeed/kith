@@ -679,6 +679,80 @@ describe("the canvas board", () => {
     expect(world()!.style.transform).toBe(moved);
   });
 
+  // A press on the board is captured by the surface, and Chromium then sends that press's click
+  // and dblclick to the surface itself, not to the shield or sticky under the pointer. These drive
+  // the events the way the browser does.
+  it("a_double_click_whose_clicks_went_to_the_captured_board_still_opens_the_artboard", async () => {
+    const data: CanvasData = {
+      index: index({ "a.html": screen1440(0), "b.html": screen1440(1520) }),
+      version: "v1",
+      files: { "a.html": "1", "b.html": "1" },
+    };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const { container } = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    const board = container.querySelector<HTMLElement>("[data-world]")!.parentElement!;
+    const shield = frameOf(container, "b.html")!.querySelector("[data-shield]")!;
+
+    for (let press = 0; press < 2; press++) {
+      fireEvent.pointerDown(shield, { button: 0, pointerId: 1, clientX: 500, clientY: 300 });
+      fireEvent.pointerUp(board, { button: 0, pointerId: 1, clientX: 500, clientY: 300 });
+    }
+    fireEvent.doubleClick(board, { clientX: 500, clientY: 300 });
+
+    expect(useCanvas.getState().byHost["chat:c1"]).toMatchObject({ mode: "focus", file: "b.html" });
+    expect(screen.queryByRole("textbox", { name: "Sticky note" })).toBeNull();
+  });
+
+  it("a_double_click_on_a_sticky_edits_it_instead_of_starting_another", async () => {
+    const data: CanvasData = {
+      index: index({ "a.html": screen1440(0) }, { notes: { n1: { text: "Make it denser", x: 0, y: 1000, by: "you" } } }),
+      version: "v1",
+      files: { "a.html": "1" },
+    };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const { container } = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Make it denser");
+    const board = container.querySelector<HTMLElement>("[data-world]")!.parentElement!;
+    const sticky = container.querySelector<HTMLElement>('[data-note="n1"]')!;
+
+    for (let press = 0; press < 2; press++) {
+      fireEvent.pointerDown(sticky, { button: 0, pointerId: 1, clientX: 500, clientY: 300 });
+      fireEvent.pointerUp(board, { button: 0, pointerId: 1, clientX: 500, clientY: 300 });
+    }
+    fireEvent.doubleClick(board, { clientX: 500, clientY: 300 });
+
+    expect(screen.getByRole("textbox", { name: "Sticky note" })).toHaveValue("Make it denser");
+    expect(container.querySelector('[data-note="new"]')).toBeNull();
+  });
+
+  it("a_double_click_on_empty_board_still_starts_a_sticky", async () => {
+    const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const { container } = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    const board = container.querySelector<HTMLElement>("[data-world]")!.parentElement!;
+    // A press on an artboard first: the empty-board press after it is the one that counts.
+    const shield = frameOf(container, "a.html")!.querySelector("[data-shield]")!;
+    fireEvent.pointerDown(shield, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+    fireEvent.pointerUp(board, { button: 0, pointerId: 1, clientX: 10, clientY: 10 });
+
+    for (let press = 0; press < 2; press++) {
+      fireEvent.pointerDown(board, { button: 0, pointerId: 1, clientX: 900, clientY: 550 });
+      fireEvent.pointerUp(board, { button: 0, pointerId: 1, clientX: 900, clientY: 550 });
+    }
+    fireEvent.doubleClick(board, { clientX: 900, clientY: 550 });
+
+    expect(screen.getByRole("textbox", { name: "Sticky note" })).toHaveValue("");
+    expect(useCanvas.getState().byHost["chat:c1"].mode).toBe("canvas");
+  });
+
   it("the_view_is_gone_with_the_pane", async () => {
     const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
     vi.mocked(fetchCanvas).mockResolvedValue(data);
