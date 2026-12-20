@@ -11,8 +11,12 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { FileText } from "lucide-react";
 
 import { Companions, withCompanions } from "./companions";
+import { useCanvasPanel } from "@/lib/design/canvas-panel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useCanvasPanel.setState({ hosts: {} });
+});
 
 describe("a chat's body", () => {
   /* The bug this exists to stop, found twice in the same afternoon at two different layers.
@@ -201,5 +205,21 @@ describe("the Canvas tab", () => {
       "Canvas",
       "Files",
     ]);
+  });
+
+  /* The canvas has its own full-width toggle in its chrome, right under this row's: two buttons
+     for one thing. While it shows a canvas, its own is the one. */
+  const canvasTab = [{ key: "canvas@c1", title: "Canvas", icon: FileText, body: <p>the designs</p> }];
+
+  it("leaves full width to the canvas's own control while it shows a canvas", () => {
+    // No conversation: the column's host is `chat:`.
+    useCanvasPanel.setState({ hosts: { "chat:": { canvas: { slug: "sign-in" }, asked: 1 } } });
+    render(withCompanions({ surface: "chat" }, <p>chat</p>, canvasTab, () => {}));
+    expect(screen.queryByRole("button", { name: "Open Canvas full width" })).toBeNull();
+  });
+
+  it("keeps the column's full-width control while the canvas tab has nothing on it", () => {
+    render(withCompanions({ surface: "chat" }, <p>chat</p>, canvasTab, () => {}));
+    expect(screen.getByRole("button", { name: "Open Canvas full width" })).toBeInTheDocument();
   });
 });

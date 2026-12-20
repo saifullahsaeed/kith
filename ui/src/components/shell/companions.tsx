@@ -410,6 +410,8 @@ export function Companions({
     onCloseTab: onClose,
     shown: shown?.key ?? null,
     expanded: full,
+    /* The canvas's chrome has the full-width toggle, directly under this row: one control. */
+    widthInPanel: !!shown && slotOf(shown.key) === "canvas" && canvas.canvas !== null,
     onPick: pick,
     onExpand: () => setWide(hostKey, !expanded),
     onCloseAll: () => {
@@ -519,6 +521,8 @@ type RowProps = {
   onCloseTab: (key: string) => void;
   shown: string | null;
   expanded: boolean;
+  /** The panel in front has its own full-width control, so this row shows none. */
+  widthInPanel?: boolean;
   onPick: (tab: Tab) => void;
   onExpand: () => void;
   onCloseAll: () => void;
@@ -607,7 +611,7 @@ const TAB_ICONS: Record<string, LucideIcon> = {
   files: FolderTree,
 };
 
-function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onCloseAll, about }: RowProps) {
+function TabRow({ tabs, more, onCloseTab, shown, expanded, widthInPanel, onPick, onExpand, onCloseAll, about }: RowProps) {
   const [adding, setAdding] = useState(false);
   useEffect(() => {
     if (!adding) return;
@@ -755,13 +759,15 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, onPick, onExpand, onC
           Esc puts it back
         </span>
       ) : null}
-      <IconButton
-        label={expanded ? "Put it back beside the chat" : `Open ${label} full width`}
-        pressed={expanded}
-        onClick={onExpand}
-      >
-        {expanded ? <Minimize2 /> : <Maximize2 />}
-      </IconButton>
+      {widthInPanel ? null : (
+        <IconButton
+          label={expanded ? "Put it back beside the chat" : `Open ${label} full width`}
+          pressed={expanded}
+          onClick={onExpand}
+        >
+          {expanded ? <Minimize2 /> : <Maximize2 />}
+        </IconButton>
+      )}
       {expanded ? (
         <IconButton label="Close the column" onClick={onCloseAll}>
           <X />
