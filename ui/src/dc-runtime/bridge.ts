@@ -10,7 +10,8 @@
  * counts only if it came from the parent window, not from the page posting to itself.
  *
  * Frame to parent, always `{dc: 1, type, ...}`:
- * - `size {height}`: the page's height; on load, and whenever it changes.
+ * - `size {height}`: the page's content height; on load, and whenever it changes. Not while
+ *   `support.js` still has the template cloaked, and not when it only moved with the viewport.
  * - `error {kind, message}`: a script error or unhandled rejection (`script`), a failed
  *   `<img>`/`<link>`/`<script>` (`asset`), and every error `__dc` announces (`hole`, `props`,
  *   `import`, `script`). One error is sent once, by kind and message.
@@ -227,9 +228,26 @@ export function start(window_: Window, post?: Post): () => void {
 
   // ---- size
   let lastHeight = -1;
-  const measure = () => contentHeight(win);
+  /** The content's height and the viewport's at the last measure, reported or not. */
+  let measured = -1;
+  let viewport = -1;
   const reportSize = () => {
-    const height = measure();
+    // While `support.js` holds the template cloaked (`support.ts` adds this style at boot and takes
+    // it away once drawn), the page is an empty body: its height means nothing, and a page frame
+    // sized to it would start from a sliver.
+    if (doc.querySelector("style[data-dc-cloak]")) return;
+    const height = contentHeight(win);
+    const now = win.innerHeight;
+    const [before, was] = [measured, viewport];
+    measured = height;
+    viewport = now;
+    // Only what the content did is news. Content that moved by exactly as much as the viewport
+    // just did (nothing at all, when neither moved) is following the frame: a screen with
+    // `min-height: 100vh` under the body's margin is always the frame's height plus that margin,
+    // so reporting it would grow the frame by the same step every round, to the canvas's cap. The
+    // frame stays where it was put, and so does the next measure's baseline, so a later unrelated
+    // re-measure (a load event, an import arriving) does not take the step either.
+    if (before >= 0 && height - before === now - was) return;
     if (!(height > 0) || height === lastHeight) return;
     lastHeight = height;
     out({ type: "size", height });

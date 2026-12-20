@@ -282,6 +282,47 @@ describe("contentHeight", () => {
     await tick();
     expect(Array.from(observed).some((element) => element.localName === "script")).toBe(false);
   });
+
+  it("says nothing about its size while support.js has the template cloaked", () => {
+    doc.head.innerHTML = `<style data-dc-cloak="">x-dc{display:none!important}</style>`;
+    stop = start(win, post);
+    resizers.forEach((fire) => fire());
+    expect(of("size")).toEqual([]);
+    doc.head.innerHTML = "";
+    resizers.forEach((fire) => fire());
+    expect(of("size")).toEqual([{ dc: 1, type: "size", height: 640 }]);
+  });
+
+  it("comes to rest when the content follows the viewport, instead of climbing with it", () => {
+    // `<div style="min-height: 100vh">` under the body's 8px margin: always the frame's height + 16.
+    // In Chromium, followed by a parent, this climbed 30px a round to 9930 in two and a half seconds.
+    let frame = 900;
+    const original = Object.getOwnPropertyDescriptor(win, "innerHeight");
+    Object.defineProperty(win, "innerHeight", { configurable: true, get: () => frame });
+    try {
+      let extra = 0;
+      page([0], "margin: 8px");
+      doc.body.querySelector("div")!.getBoundingClientRect = () => ({ bottom: 8 + frame + extra }) as DOMRect;
+      stop = start(win, post);
+      const follow = (rounds: number) => {
+        for (let round = 0; round < rounds; round++) {
+          frame = of("size").at(-1)!.height as number; // the canvas sizes the frame to the report
+          resizers.forEach((fire) => fire());
+          resizers.forEach((fire) => fire()); // and a re-measure with nothing new
+        }
+      };
+      follow(6);
+      expect(of("size")).toEqual([{ dc: 1, type: "size", height: 916 }]);
+      // The content's own change is still news, and the frame comes to rest again after it.
+      extra = 100;
+      resizers.forEach((fire) => fire());
+      follow(6);
+      expect(of("size").map((m) => m.height)).toEqual([916, 916 + 100 + 16]);
+    } finally {
+      if (original) Object.defineProperty(win, "innerHeight", original);
+      else delete (win as { innerHeight?: number }).innerHeight;
+    }
+  });
 });
 
 describe("links", () => {

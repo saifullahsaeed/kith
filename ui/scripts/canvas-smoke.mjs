@@ -26,7 +26,8 @@
  *   .venv/bin/python -c "from kith.services import canvases, canvas_layout as L
  *   c = canvases.load('smoke')
  *   canvases.update('smoke', lambda i: L.add(i, [{'file': 'Home.dc.html'}, {'file': 'Card.dc.html'},
- *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}], c.folder)[0])"
+ *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}, {'file': 'Tall.dc.html', 'fill': True}],
+ *       c.folder)[0])"
  *
  * Serve it with Werkzeug, as `./run dev` does (waitress drops the X-Forwarded-* the Vite leg needs),
  * and, for the Vite leg, a dev server from ui/ pointed at it:
@@ -106,8 +107,9 @@ class Component extends DCLogic {
 `,
   "data.json": `{"smoke": true, "rows": 3}
 `,
-  // A page frame: min-height 100vh, content shorter than the frame, a last child with a bottom
-  // margin, and a block the page itself can hide. Its natural height is 100 + 400 + 20 + 40 = 560.
+  // A page frame: min-height 100vh, content shorter than the frame, and a block the page itself
+  // can hide. It ends in a <p> with a bottom margin inside a plain <div>, so the margin collapses
+  // out through the <div> (as through a .dc.html page's root). Natural height 100 + 400 + 20 + 40 = 560.
   "Fill.html": `<!doctype html>
 <html>
 <head>
@@ -124,7 +126,7 @@ class Component extends DCLogic {
 <body>
 <div id="top"><button id="toggle" type="button">toggle the block</button></div>
 <div id="block">a block that comes and goes</div>
-<p id="last">The page ends in a paragraph with a bottom margin.</p>
+<div><p id="last">The page ends in a paragraph with a bottom margin.</p></div>
 <script>
   document.getElementById("toggle").addEventListener("click", function () {
     var block = document.getElementById("block");
@@ -152,6 +154,23 @@ class Component extends DCLogic {
   renderVals() { return { a: 1;; }; }
 }
 </script>
+</body>
+</html>
+`,
+  // A screen whose height follows the frame's: a root with min-height 100vh, under the body's
+  // default 8px margin, so its content is always the frame's height + 16. No height is right for
+  // a frame sized to its content; the frame must still come to rest, near the board's own height.
+  "Tall.dc.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tall</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+  <div id="screen" style="min-height: 100vh; background: #eef"><h1>A screen that fills its viewport</h1></div>
+</x-dc>
 </body>
 </html>
 `,
@@ -346,7 +365,9 @@ try {
 console.log(`chromium ${browser.version()}`);
 
 try {
-  const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
+  // Tall enough that no frame is below the fold: Chromium does not render an offscreen
+  // cross-origin frame, so its ResizeObserver never fires and a size check there proves nothing.
+  const context = await browser.newContext({ viewport: { width: 1400, height: 2400 } });
 
   // ---- the frames, served straight from the server
   const log = { phase: "load", console: [], requests: [] };
@@ -510,6 +531,26 @@ try {
       reported = null;
     }
     return [reported === settled, `reported ${reported ?? "nothing new"}, expected ${settled}`];
+  });
+
+  await check("h5 a page whose height follows the frame's comes to rest near the board's height (no climb)", async () => {
+    // On its own page, at the top, so it is drawn. Followed from the start, every report resizing
+    // it: one that climbs is thousands of pixels past 900 within the wait.
+    const own = await context.newPage();
+    watch(own, log);
+    await openParent(own, SERVER, [{ id: "tall", src: `${frameBase}Tall.dc.html`, w: 800, h: 900, follow: true }]);
+    const tall = await frameOf(own, "tall");
+    await drawn(tall);
+    await sleep(1500);
+    const reports = (await fromFrame(own, "tall", "size")).map((m) => m.height);
+    await sleep(700);
+    const later = (await fromFrame(own, "tall", "size")).length - reports.length;
+    const frameNow = await own.evaluate(() => document.querySelector("#tall").getBoundingClientRect().height);
+    await own.close();
+    const last = reports.at(-1);
+    const shown = reports.length > 12 ? [...reports.slice(0, 6), "…", ...reports.slice(-3)] : reports;
+    const ok = later === 0 && reports.length <= 2 && last >= 900 && last <= 950;
+    return [ok, `reports ${JSON.stringify(shown)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px`];
   });
 
   // (d) before any deliberate violation: everything above is the frame's ordinary life.

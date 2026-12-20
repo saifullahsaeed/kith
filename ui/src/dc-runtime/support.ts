@@ -14,7 +14,8 @@ if (!(window as { __dc?: unknown }).__dc) boot();
 
 function boot() {
   install(window);
-  // Until it is drawn, the template is raw HTML with `{{holes}}` in it: keep it out of sight.
+  // Until it is drawn, the template is raw HTML with `{{holes}}` in it: keep it out of sight. The
+  // bridge reads this marker too, and reports no size while it is there (`bridge.ts`).
   const cloak = document.createElement("style");
   cloak.setAttribute("data-dc-cloak", "");
   cloak.textContent = "x-dc{display:none!important}";
