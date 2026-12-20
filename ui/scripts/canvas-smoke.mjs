@@ -697,8 +697,13 @@ try {
     return [ok, `reports ${JSON.stringify(reports)}; content ${content}px; frame ${frameNow}px`];
   });
 
-  await check("h9 a followed page whose unsized images land late ends with the frame at least its content, 10 runs out of 10", async () => {
+  await check("h9 a followed page whose unsized images land late ends with the frame at least its content (at most 1 run in 10 short)", async () => {
     // Each late.svg answers after a random 0-400ms, 100px tall: some land in the same frame as a follow.
+    // The residual, accepted by ruling R33: an image Chromium lays out before its `load` fires,
+    // caught by two follows in a row, reads as a page bound to its viewport, and the frame is held
+    // short. Measured at 5 of 300 runs (12 of 100 without the bridge's capture `load` listener,
+    // 30 of 30 before the `resize` listener). A held frame still scrolls, and a reload sends the
+    // mode again and starts the judgment afresh. So this allows 1 short run in 10 and fails at 2.
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="#ccd"/></svg>';
     const late = (url) => new URL(url).pathname.endsWith("/late.svg");
     await context.route(late, async (route) => {
@@ -724,9 +729,9 @@ try {
       await context.unroute(late);
     }
     const short = runs.filter((r) => r.frame < r.content);
-    const ok = short.length === 0 && runs.every((r) => r.content === 660);
+    const ok = short.length <= 1 && runs.every((r) => r.content === 660);
     const shown = (short.length ? short : runs.slice(0, 2)).map((r) => `frame ${r.frame}/content ${r.content} ${JSON.stringify(r.reports)}`);
-    return [ok, `short in ${short.length}/10; ${short.length ? "short" : "e.g."}: ${shown.join("; ")}`];
+    return [ok, `short in ${short.length}/10 (at most 1 allowed, R33); ${short.length ? "short" : "e.g."}: ${shown.join("; ")}`];
   });
 
   // (d) before any deliberate violation: everything above is the frame's ordinary life.
