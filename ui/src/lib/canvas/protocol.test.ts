@@ -3,7 +3,7 @@
  * otherwise, because the frame runs model-written HTML that may carry fetched web text.
  */
 import { describe, expect, it, vi } from "vitest";
-import { accept, normalise, send, MAX_HEIGHT, TEXT_MAX } from "./protocol";
+import { accept, normalise, send, sendMode, MAX_HEIGHT, TEXT_MAX } from "./protocol";
 
 /** A frame whose window is `window`, and an event from `from` carrying `data`. */
 const window_ = {} as Window;
@@ -126,5 +126,16 @@ describe("send", () => {
 
   it("does nothing for a frame with no window", () => {
     expect(() => send({ contentWindow: null } as unknown as HTMLIFrameElement, { dc: 1, type: "pick", on: false })).not.toThrow();
+  });
+
+  it("tells a frame whether the canvas follows its size reports", () => {
+    const postMessage = vi.fn();
+    const target = { contentWindow: { postMessage } } as unknown as HTMLIFrameElement;
+    sendMode(target, true);
+    sendMode(target, false);
+    expect(postMessage.mock.calls).toEqual([
+      [{ dc: 1, type: "mode", follow: true }, "*"],
+      [{ dc: 1, type: "mode", follow: false }, "*"],
+    ]);
   });
 });

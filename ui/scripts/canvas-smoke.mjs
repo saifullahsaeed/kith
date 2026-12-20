@@ -26,8 +26,8 @@
  *   .venv/bin/python -c "from kith.services import canvases, canvas_layout as L
  *   c = canvases.load('smoke')
  *   canvases.update('smoke', lambda i: L.add(i, [{'file': 'Home.dc.html'}, {'file': 'Card.dc.html'},
- *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}, {'file': 'Tall.dc.html', 'fill': True}],
- *       c.folder)[0])"
+ *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}, {'file': 'Tall.dc.html', 'fill': True},
+ *       {'file': 'Twice.html', 'fill': True}], c.folder)[0])"
  *
  * Serve it with Werkzeug, as `./run dev` does (waitress drops the X-Forwarded-* the Vite leg needs),
  * and, for the Vite leg, a dev server from ui/ pointed at it:
@@ -157,6 +157,24 @@ class Component extends DCLogic {
 </body>
 </html>
 `,
+  // Two sections a viewport tall each: twice the frame, whatever the frame. Followed, every report
+  // doubles it; the guard must hold it at the first.
+  "Twice.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Twice</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  section { min-height: 100vh; }
+</style>
+</head>
+<body>
+<section style="background: #eef">one viewport</section>
+<section style="background: #efe">and another</section>
+</body>
+</html>
+`,
   // A screen whose height follows the frame's: a root with min-height 100vh, under the body's
   // default 8px margin, so its content is always the frame's height + 16. No height is right for
   // a frame sized to its content; the frame must still come to rest, near the board's own height.
@@ -248,7 +266,9 @@ async function ticket() {
 /**
  * A parent page holding sealed frames, collecting every message they post, tagged with the
  * iframe that sent it. A frame in `follow` is sized to its last `size` report, as the canvas
- * sizes a page frame; `window.__follow` can be changed mid-run.
+ * sizes a page frame; `window.__follow` can be changed mid-run. Before it follows a frame it tells
+ * it so (`{type: "mode", follow: true}`, as `protocol.sendMode` does), on the frame's first message,
+ * and holds that first size back a moment so the mode lands before the frame is resized.
  */
 function parentPage(frames) {
   const tags = frames
@@ -262,12 +282,20 @@ function parentPage(frames) {
 <script>
   window.__msgs = [];
   window.__follow = new Set(${JSON.stringify(follow)});
+  const told = new Set();
   addEventListener("message", (event) => {
     const frame = Array.from(document.querySelectorAll("iframe")).find((f) => f.contentWindow === event.source);
     const id = frame ? frame.id : null;
     window.__msgs.push({ id, data: event.data, at: Math.round(performance.now()) });
     const data = event.data;
-    if (frame && window.__follow.has(id) && data && data.dc === 1 && data.type === "size") frame.style.height = data.height + "px";
+    if (!frame || !window.__follow.has(id)) return;
+    const apply = () => {
+      if (window.__follow.has(id) && data && data.dc === 1 && data.type === "size") frame.style.height = data.height + "px";
+    };
+    if (told.has(id)) return apply();
+    told.add(id);
+    frame.contentWindow.postMessage({ dc: 1, type: "mode", follow: true }, "*");
+    setTimeout(apply, 50);
   });
 </script>
 ${tags}
@@ -551,6 +579,43 @@ try {
     const shown = reports.length > 12 ? [...reports.slice(0, 6), "…", ...reports.slice(-3)] : reports;
     const ok = later === 0 && reports.length <= 2 && last >= 900 && last <= 950;
     return [ok, `reports ${JSON.stringify(shown)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px`];
+  });
+
+  await check("h6 a followed page twice its viewport's height comes to rest (any multiple, not only +margin)", async () => {
+    const own = await context.newPage();
+    watch(own, log);
+    await openParent(own, SERVER, [{ id: "twice", src: `${frameBase}Twice.html`, w: 800, h: 900, follow: true }]);
+    await frameOf(own, "twice");
+    await until("a size from the page", async () => (await fromFrame(own, "twice", "size")).length > 0, 5000);
+    await sleep(1500);
+    const reports = (await fromFrame(own, "twice", "size")).map((m) => m.height);
+    await sleep(700);
+    const later = (await fromFrame(own, "twice", "size")).length - reports.length;
+    const frameNow = await own.evaluate(() => document.querySelector("#twice").getBoundingClientRect().height);
+    await own.close();
+    const last = reports.at(-1);
+    const ok = later === 0 && reports.length <= 2 && last >= 1800 && last <= 1850 && frameNow === last;
+    return [ok, `reports ${JSON.stringify(reports.length > 12 ? [...reports.slice(0, 6), "…", ...reports.slice(-3)] : reports)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px`];
+  });
+
+  await check("h7 a frame the parent resizes but does not follow reports each real height (900 -> 600 -> 1200)", async () => {
+    // No mode message: what every fixed artboard gets. A min-height:100vh screen's height is its frame's.
+    const own = await context.newPage();
+    watch(own, log);
+    await openParent(own, SERVER, [{ id: "fixed", src: `${frameBase}Tall.dc.html`, w: 800, h: 900 }]);
+    const fixed = await frameOf(own, "fixed");
+    await drawn(fixed);
+    const seen = [];
+    for (const height of [900, 600, 1200]) {
+      await own.evaluate((h) => (document.querySelector("#fixed").style.height = `${h}px`), height);
+      await sleep(400);
+      const reported = (await fromFrame(own, "fixed", "size")).map((m) => m.height).at(-1);
+      const scroll = await fixed.evaluate(() => document.documentElement.scrollHeight);
+      seen.push({ frame: height, reported, scroll });
+    }
+    await own.close();
+    const ok = seen.every((s) => Math.abs(s.reported - s.scroll) <= 1) && new Set(seen.map((s) => s.reported)).size === 3;
+    return [ok, seen.map((s) => `${s.frame}: reported ${s.reported}, scrollHeight ${s.scroll}`).join("; ")];
   });
 
   // (d) before any deliberate violation: everything above is the frame's ordinary life.

@@ -11,7 +11,8 @@
  *
  * Frame to parent, always `{dc: 1, type, ...}`:
  * - `size {height}`: the page's content height; on load, and whenever it changes. Not while
- *   `support.js` still has the template cloaked, and not when it only moved with the viewport.
+ *   `support.js` still has the template cloaked. In a followed frame (`mode`), not the growth of a
+ *   page that grows with its viewport.
  * - `error {kind, message}`: a script error or unhandled rejection (`script`), a failed
  *   `<img>`/`<link>`/`<script>` (`asset`), and every error `__dc` announces (`hole`, `props`,
  *   `import`, `script`). One error is sent once, by kind and message.
@@ -21,8 +22,9 @@
  *   written; the parent decides what it may reach.
  * - `pick {selector, text, tag, rect}`: a click, only while the parent has pick mode on.
  *
- * Parent to frame: `{dc: 1, type: "props", props}` (to `__dc.setProps`, kept until `__dc` exists)
- * and `{dc: 1, type: "pick", on}`.
+ * Parent to frame: `{dc: 1, type: "props", props}` (to `__dc.setProps`, kept until `__dc` exists),
+ * `{dc: 1, type: "pick", on}`, and `{dc: 1, type: "mode", follow}`: whether the canvas sizes this
+ * frame to its reports (a page frame). Only the parent knows; until it says, `follow` is false.
  */
 
 const TEXT_MAX = 200;
@@ -228,9 +230,21 @@ export function start(window_: Window, post?: Post): () => void {
 
   // ---- size
   let lastHeight = -1;
-  /** The content's height and the viewport's at the last measure, reported or not. */
-  let measured = -1;
+  /** Whether the parent sizes this frame to its reports. Only it knows; false until it says. */
+  let follow = false;
+  /** The viewport's height at the last measure. */
   let viewport = -1;
+  /** In a followed frame, the measure that showed the page grows with its viewport, while it holds. */
+  let bound: number | null = null;
+  /**
+   * A fixed frame reports every height it measures: the parent resizing it is the page's real
+   * height at that size, and its overflow. A followed frame is sized to each report, so a page
+   * that grows with its viewport (`min-height: 100vh` under a margin, two 100vh sections: any
+   * multiple) would grow it every round, to the canvas's cap. So when the viewport has just been
+   * set to our own last report and the content is still taller, the page is bound to its viewport:
+   * nothing larger is reported until the viewport is set to something else. The content's own
+   * changes, at a viewport that did not move, are still reported, growing or shrinking.
+   */
   const reportSize = () => {
     // While `support.js` holds the template cloaked (`support.ts` adds this style at boot and takes
     // it away once drawn), the page is an empty body: its height means nothing, and a page frame
@@ -238,19 +252,27 @@ export function start(window_: Window, post?: Post): () => void {
     if (doc.querySelector("style[data-dc-cloak]")) return;
     const height = contentHeight(win);
     const now = win.innerHeight;
-    const [before, was] = [measured, viewport];
-    measured = height;
+    const moved = now !== viewport;
     viewport = now;
-    // Only what the content did is news. Content that moved by exactly as much as the viewport
-    // just did (nothing at all, when neither moved) is following the frame: a screen with
-    // `min-height: 100vh` under the body's margin is always the frame's height plus that margin,
-    // so reporting it would grow the frame by the same step every round, to the canvas's cap. The
-    // frame stays where it was put, and so does the next measure's baseline, so a later unrelated
-    // re-measure (a load event, an import arriving) does not take the step either.
-    if (before >= 0 && height - before === now - was) return;
+    if (follow) {
+      if (moved) {
+        bound = now === lastHeight && height > lastHeight ? height : null;
+        if (bound !== null) return;
+      } else if (bound !== null) {
+        if (height === bound) return;
+        bound = null;
+      }
+    }
     if (!(height > 0) || height === lastHeight) return;
     lastHeight = height;
     out({ type: "size", height });
+  };
+  const setFollow = (on: boolean) => {
+    if (on === follow) return;
+    follow = on;
+    bound = null;
+    // Turned off, a held-back height is the page's real one now; turned on, nothing changes.
+    reportSize();
   };
   let observer: ResizeObserver | undefined;
   let children: MutationObserver | undefined;
@@ -468,6 +490,7 @@ export function start(window_: Window, post?: Post): () => void {
     if (!isObject(data) || data.dc !== 1) return;
     if (data.type === "props" && isObject(data.props)) give(data.props);
     else if (data.type === "pick" && typeof data.on === "boolean") setPicking(data.on);
+    else if (data.type === "mode" && typeof data.follow === "boolean") setFollow(data.follow);
   });
 
   // ---- when

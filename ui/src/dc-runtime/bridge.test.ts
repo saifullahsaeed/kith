@@ -292,36 +292,100 @@ describe("contentHeight", () => {
     resizers.forEach((fire) => fire());
     expect(of("size")).toEqual([{ dc: 1, type: "size", height: 640 }]);
   });
+});
 
-  it("comes to rest when the content follows the viewport, instead of climbing with it", () => {
-    // `<div style="min-height: 100vh">` under the body's 8px margin: always the frame's height + 16.
-    // In Chromium, followed by a parent, this climbed 30px a round to 9930 in two and a half seconds.
-    let frame = 900;
-    const original = Object.getOwnPropertyDescriptor(win, "innerHeight");
-    Object.defineProperty(win, "innerHeight", { configurable: true, get: () => frame });
-    try {
-      let extra = 0;
-      page([0], "margin: 8px");
-      doc.body.querySelector("div")!.getBoundingClientRect = () => ({ bottom: 8 + frame + extra }) as DOMRect;
-      stop = start(win, post);
-      const follow = (rounds: number) => {
-        for (let round = 0; round < rounds; round++) {
-          frame = of("size").at(-1)!.height as number; // the canvas sizes the frame to the report
-          resizers.forEach((fire) => fire());
-          resizers.forEach((fire) => fire()); // and a re-measure with nothing new
-        }
-      };
-      follow(6);
-      expect(of("size")).toEqual([{ dc: 1, type: "size", height: 916 }]);
-      // The content's own change is still news, and the frame comes to rest again after it.
-      extra = 100;
-      resizers.forEach((fire) => fire());
-      follow(6);
-      expect(of("size").map((m) => m.height)).toEqual([916, 916 + 100 + 16]);
-    } finally {
-      if (original) Object.defineProperty(win, "innerHeight", original);
-      else delete (win as { innerHeight?: number }).innerHeight;
+describe("what a frame reports as the parent sizes it", () => {
+  let viewport = 900;
+  let original: PropertyDescriptor | undefined;
+  beforeEach(() => {
+    viewport = 900;
+    original = Object.getOwnPropertyDescriptor(win, "innerHeight");
+    Object.defineProperty(win, "innerHeight", { configurable: true, get: () => viewport });
+  });
+  afterEach(() => {
+    if (original) Object.defineProperty(win, "innerHeight", original);
+    else delete (win as { innerHeight?: number }).innerHeight;
+  });
+
+  /** A body whose content ends at `bottom(viewport)`, as a page with 100vh in it lays out. */
+  const content = (bottom: (viewport: number) => number, bodyStyle = "margin: 0") => {
+    page([0], bodyStyle);
+    doc.body.querySelector("div")!.getBoundingClientRect = () => ({ bottom: bottom(viewport) }) as DOMRect;
+  };
+  const heights = () => of("size").map((m) => m.height as number);
+  const mode = (follow: boolean, source?: Window) => fromParent({ dc: 1, type: "mode", follow }, source);
+  const measure = () => resizers.forEach((fire) => fire());
+  const resize = (to: number) => {
+    viewport = to;
+    measure();
+  };
+  /** The canvas following a page frame: sized to each report, measured, then measured again with nothing new. */
+  const followed = (rounds = 8) => {
+    for (let round = 0; round < rounds; round++) {
+      resize(heights().at(-1)!);
+      measure();
     }
+  };
+
+  it("reports every height of a frame the parent resizes and does not follow, which is the default", () => {
+    // A `min-height: 100vh` screen under the body's 8px margin: the frame's height + 16. Guarded
+    // as if followed, it said nothing after 900 while Chromium's scrollHeight was 1200.
+    content((v) => 8 + v, "margin: 8px");
+    stop = start(win, post);
+    resize(600);
+    resize(1200);
+    expect(heights()).toEqual([916, 616, 1216]);
+    // Turned on and off again: the same.
+    mode(true);
+    mode(false);
+    resize(700);
+    expect(heights()).toEqual([916, 616, 1216, 716]);
+  });
+
+  it("comes to rest when a followed page grows with its frame, at any multiple", () => {
+    // Two `min-height: 100vh` sections under `body{margin:0}`: twice the frame. In Chromium,
+    // followed, it went 1800, 3600, 7200, 12000 and stuck at the canvas's cap.
+    content((v) => 2 * v);
+    stop = start(win, post);
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1800]);
+  });
+
+  it("comes to rest for a screen one viewport tall, and still reports the content's own growth", () => {
+    // In Chromium, followed, this climbed 30px a round to 9930 in two and a half seconds.
+    let extra = 0;
+    content((v) => 8 + v + extra, "margin: 8px");
+    stop = start(win, post);
+    mode(true);
+    followed();
+    expect(heights()).toEqual([916]);
+    extra = 100;
+    measure();
+    followed();
+    expect(heights()).toEqual([916, 916 + 100 + 16]);
+  });
+
+  it("still reports a followed page's own changes when it shrinks", () => {
+    // A 100vh hero over 300px more, held at rest; then the hero is hidden.
+    let hero = true;
+    content((v) => (hero ? v : 0) + 300);
+    stop = start(win, post);
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1200]);
+    hero = false;
+    measure();
+    followed();
+    expect(heights()).toEqual([1200, 300]);
+  });
+
+  it("takes the mode from the parent only: a page cannot switch the guard on, or off", () => {
+    content((v) => 2 * v);
+    stop = start(win, post);
+    mode(true, stranger());
+    followed(2);
+    expect(heights()).toEqual([1800, 3600, 7200]);
   });
 });
 

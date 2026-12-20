@@ -8,7 +8,8 @@
  * holding only the fields it knows, with text cut short. The caller renders those fields as text.
  *
  * Frame to parent: `{dc: 1, type: "size" | "error" | "link" | "pick", ...}`, from `bridge.ts`.
- * Parent to frame: `{dc: 1, type: "props", props}` and `{dc: 1, type: "pick", on}`, through `send`.
+ * Parent to frame: `{dc: 1, type: "props", props}`, `{dc: 1, type: "pick", on}` and
+ * `{dc: 1, type: "mode", follow}`, through `send` (`sendMode` for the last).
  *
  * Pure: no React, no DOM beyond the event and the frame it is handed.
  */
@@ -36,7 +37,11 @@ export type BridgeMessage =
   | { type: "link"; href: string; external?: true; host?: string }
   | { type: "pick"; selector: string; text: string; tag: string; rect: Rect };
 
-export type ParentMessage = { dc: 1; type: "props"; props: Record<string, unknown> } | { dc: 1; type: "pick"; on: boolean };
+export type ParentMessage =
+  | { dc: 1; type: "props"; props: Record<string, unknown> }
+  | { dc: 1; type: "pick"; on: boolean }
+  /** Whether the canvas sizes this frame to its `size` reports (a page frame). Off until sent. */
+  | { dc: 1; type: "mode"; follow: boolean };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -139,8 +144,19 @@ export function accept(event: MessageEvent, frame: HTMLIFrameElement, pickOn: bo
 
 /**
  * Posts to a frame. The target is `"*"` because a sealed frame's origin is opaque: no origin
- * string names it. Nothing secret goes this way: props and a pick switch.
+ * string names it. Nothing secret goes this way: props, a pick switch and the sizing mode.
  */
 export function send(frame: HTMLIFrameElement, message: ParentMessage): void {
   frame.contentWindow?.postMessage(message, "*");
+}
+
+/**
+ * Tells a frame whether the canvas sizes it to its own `size` reports: `true` for a page frame
+ * (`expand: "fill"`), `false` for a fixed one. Only the parent knows which it is, and the bridge
+ * needs to: a page whose height grows with its viewport (`min-height: 100vh` sections) would
+ * otherwise grow a followed frame every round, to `MAX_HEIGHT`. The bridge assumes `false` until
+ * told, so send it on the frame's first message (or its `load`), before applying any size.
+ */
+export function sendMode(frame: HTMLIFrameElement, follow: boolean): void {
+  send(frame, { dc: 1, type: "mode", follow });
 }
