@@ -8,6 +8,8 @@
  * frame did (`reportFrame`), which is how Kith's `canvas read` learns mid-turn whether a frame drew.
  */
 
+import { readDataProps, type DataProps } from "@/dc-runtime/props";
+
 export interface CanvasPage {
   id: string;
   name: string;
@@ -119,7 +121,9 @@ export interface NoteEntry {
 export type CanvasOp =
   | { op: "arrange"; artboards: ArrangeEntry[] }
   | { op: "notes"; notes: NoteEntry[] }
-  | { op: "remove_note"; ids: string[] };
+  | { op: "remove_note"; ids: string[] }
+  /** Merges values into an artboard's saved `props`, what its component reads as `this.props`. */
+  | { op: "tweak"; artboards: { file: string; props: Record<string, unknown> }[] };
 
 async function failure(response: Response): Promise<Error> {
   const body = (await response.json().catch(() => ({}))) as { error?: string };
@@ -172,6 +176,20 @@ export async function patchCanvas(slug: string, version: string, ops: CanvasOp[]
     if (body.index && body.version) return { index: body.index, version: body.version };
   }
   throw await failure(response);
+}
+
+/** Where a frame loads an artboard from: its path under the ticket, with the file's version so a
+ *  changed file is a new address. */
+export function frameSrc(base: string, file: string, version: string): string {
+  const path = file.split("/").map(encodeURIComponent).join("/");
+  return `${base}${path}${version ? `?v=${encodeURIComponent(version)}` : ""}`;
+}
+
+/** An artboard's `data-props`, read from the file as its frame is served (what Tweaks edits). */
+export async function fetchDataProps(src: string): Promise<DataProps> {
+  const response = await fetch(src);
+  if (!response.ok) throw await failure(response);
+  return readDataProps(await response.text());
 }
 
 export async function reportFrame(slug: string, report: FrameReport): Promise<void> {

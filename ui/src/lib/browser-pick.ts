@@ -57,8 +57,11 @@ export function nameOf(picked: Picked): string {
  * the selector, where it is, and what it says. He writes the sentence; this supplies the facts
  * he would otherwise have to spend a call finding out, and the person types their actual
  * question after it.
+ *
+ * `from` says which picker it came from: the browser's, or the canvas's (`[from the canvas]`),
+ * whose pick is the same caption, made inert the same way.
  */
-export function noteFor(picked: Picked): string {
+export function noteFor(picked: Picked, from = "[from the browser]"): string {
   const parts: string[] = [];
   if (picked.selector) parts.push(code(picked.selector));
   else if (picked.tag) parts.push(code(`<${picked.tag}>`));
@@ -66,7 +69,7 @@ export function noteFor(picked: Picked): string {
   const head = parts.join(" · ") || "a component";
   const where = picked.url ? ` on <${picked.url.replace(/[<>\s]/g, encodeURIComponent)}>` : "";
   const says = picked.label ? ` — ${code(picked.label.slice(0, 80))}` : "";
-  return `[from the browser] ${head}${where}${says}`;
+  return `${from} ${head}${where}${says}`;
 }
 
 /**
@@ -105,8 +108,12 @@ export async function sendToChat(picked: Picked, composer: ComposerRuntime | nul
     return "No chat has focus, so there was nowhere to put it. Open a chat tab and pick again.";
   }
   await composer.addAttachment(fileOf(picked.png, nameOf(picked)));
-  const now = composer.getState().text ?? "";
-  const note = noteFor(picked);
-  composer.setText(now.trim() ? `${now.replace(/\s+$/, "")}\n${note} ` : `${note} `);
+  appendNote(composer, noteFor(picked));
   return null;
+}
+
+/** A caption at the end of what is in the box, on its own line, with the cursor after it. */
+export function appendNote(composer: ComposerRuntime, note: string): void {
+  const now = composer.getState().text ?? "";
+  composer.setText(now.trim() ? `${now.replace(/\s+$/, "")}\n${note} ` : `${note} `);
 }

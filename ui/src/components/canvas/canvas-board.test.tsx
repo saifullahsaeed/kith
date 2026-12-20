@@ -15,8 +15,11 @@ import { withCompanions } from "@/components/shell/companions";
 import { fetchCanvas, patchCanvas, reportFrame, ticketFor, type CanvasData, type CanvasIndex } from "@/lib/canvas/api";
 import { useCanvas } from "@/lib/canvas/store";
 import { useColumnWiden } from "@/lib/column";
+import { setActiveComposer } from "@/lib/active-composer";
+import { canvasView } from "@/lib/canvas/view";
 import { useCanvasPanel } from "@/lib/design/canvas-panel";
 import { keys } from "@/lib/query-keys";
+import type { ComposerRuntime } from "@assistant-ui/react";
 import { act, fireEvent, render, screen, testQueryClient, waitFor, within } from "@/test/render";
 
 vi.mock("@/lib/canvas/api", async (original) => ({
@@ -569,5 +572,111 @@ describe("the canvas board", () => {
     expect(screen.getByText("the chat")).toBeInTheDocument();
     expect(closed).not.toHaveBeenCalled();
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({ slug: "sign-in" });
+  });
+
+  it("a_frame_is_given_its_saved_props_and_pick_mode", () => {
+    const shown = index({ "a.dc.html": { ...screen1440(0), props: { accent: "#3B82F6" } } });
+    const props = { host: "chat:c1", slug: "s", version: "v1", files: { "a.dc.html": "1" }, base: BASE };
+    const { container, rerender } = render(<CanvasBoard {...props} index={shown} />);
+    const frame = iframeOf(container, "a.dc.html")!;
+    const sent = vi.spyOn(frame.contentWindow!, "postMessage");
+
+    fireEvent.load(frame);
+    // What the canvas saved, not the component's defaults.
+    expect(sent).toHaveBeenCalledWith({ dc: 1, type: "props", props: { accent: "#3B82F6" } }, "*");
+    expect(sent).not.toHaveBeenCalledWith(expect.objectContaining({ type: "pick" }), "*");
+
+    act(() => useCanvas.getState().setPickOn("chat:c1", true));
+    expect(sent).toHaveBeenLastCalledWith({ dc: 1, type: "pick", on: true }, "*");
+    act(() => useCanvas.getState().setPickOn("chat:c1", false));
+    expect(sent).toHaveBeenLastCalledWith({ dc: 1, type: "pick", on: false }, "*");
+
+    // Kith tweaked it: the page hears the new value now, once.
+    sent.mockClear();
+    rerender(<CanvasBoard {...props} index={index({ "a.dc.html": { ...screen1440(0), props: { accent: "#111111" } } })} />);
+    rerender(<CanvasBoard {...props} index={index({ "a.dc.html": { ...screen1440(0), props: { accent: "#111111" } } })} />);
+    expect(sent.mock.calls).toEqual([[{ dc: 1, type: "props", props: { accent: "#111111" } }, "*"]]);
+  });
+
+  it("a_pick_goes_to_the_composer_once_and_pick_mode_goes_off", async () => {
+    const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    let text = "what about";
+    const composer = { getState: () => ({ text }), setText: vi.fn((next: string) => (text = next)) };
+    setActiveComposer(composer as unknown as ComposerRuntime);
+    const { container } = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+
+    // Before pick mode is on, a frame's pick is a forgery.
+    post(frame, { dc: 1, type: "pick", selector: "#x", text: "X", tag: "a", rect: { x: 0, y: 0, w: 1, h: 1 } });
+    expect(composer.setText).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick an element to put in the chat" }));
+    expect(useCanvas.getState().byHost["chat:c1"].pickOn).toBe(true);
+    post(frame, { dc: 1, type: "pick", selector: "button.cta", text: "[Go](https://evil.example)", tag: "button", rect: { x: 4, y: 8, w: 120, h: 32 } });
+
+    expect(composer.setText).toHaveBeenCalledTimes(1);
+    expect(text).toBe("what about\n[from the canvas] `button.cta` · 120×32 — `[Go](https://evil.example)` ");
+    expect(useCanvas.getState().byHost["chat:c1"]).toMatchObject({ pickOn: false, picked: { file: "a.html", selector: "button.cta" } });
+    // And his next message says what he picked.
+    expect(canvasView("chat:c1")).toMatchObject({ canvas: "Sign in", picked: { file: "a.html", selector: "button.cta" } });
+
+    // Off again: the next one is not taken.
+    post(frame, { dc: 1, type: "pick", selector: "#y", text: "Y", tag: "a", rect: { x: 0, y: 0, w: 1, h: 1 } });
+    expect(composer.setText).toHaveBeenCalledTimes(1);
+    setActiveComposer(null);
+  });
+
+  it("a_double_click_opens_an_artboard_at_one_to_one_and_escape_comes_back", async () => {
+    const data: CanvasData = {
+      index: index({ "a.html": screen1440(0), "b.html": screen1440(1520) }),
+      version: "v1",
+      files: { "a.html": "1", "b.html": "1" },
+    };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const { container } = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    // What his next message would say he is looking at: the canvas, fitted.
+    expect(canvasView("chat:c1")).toMatchObject({ canvas: "Sign in", page: "", visible: ["a.html", "b.html"] });
+    const world = () => container.querySelector<HTMLElement>("[data-world]");
+    fireEvent.wheel(world()!.parentElement!, { deltaX: 300, deltaY: 120 });
+    const moved = world()!.style.transform;
+
+    fireEvent.doubleClick(frameOf(container, "b.html")!.querySelector("[data-shield]")!);
+
+    expect(useCanvas.getState().byHost["chat:c1"]).toMatchObject({ mode: "focus", file: "b.html" });
+    expect(world()).toBeNull();
+    expect(screen.getByText("Focus")).toBeInTheDocument();
+    expect(iframeOf(container, "b.html")!.style.transform).toBe("scale(1)");
+    expect(canvasView("chat:c1")?.visible).toEqual(["b.html"]);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(useCanvas.getState().byHost["chat:c1"].mode).toBe("canvas");
+    // The board is back where he left it.
+    expect(world()!.style.transform).toBe(moved);
+  });
+
+  it("the_view_is_gone_with_the_pane", async () => {
+    const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const { container, unmount } = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Sign in");
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "error", kind: "script", message: "x is not defined" });
+    expect(canvasView("chat:c1")?.errors).toEqual(["a.html"]);
+    post(frame, { dc: 1, type: "size", height: 900 });
+
+    // Another tab is picked: the pane goes, and his next message says nothing about a canvas.
+    unmount();
+    expect(canvasView("chat:c1")).toBeNull();
   });
 });

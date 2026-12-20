@@ -25,11 +25,15 @@
  * **What it says.** Its first size for a version of the file says it drew; each new error says
  * so again with every error since it loaded; no size within 5s of loading while on screen says
  * it didn't render. A page frame whose height has rested is saved, so the rows below make room.
+ *
+ * **What it is told,** besides its mode: the artboard's saved `props` (its tweaks), on every load
+ * and whenever they change, so a component draws with what the canvas saved rather than its
+ * defaults; and whether pick mode is on, the same way.
  */
 import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
-import type { CanvasBoard, FrameError, FrameReport } from "@/lib/canvas/api";
-import { accept, sendMode, type BridgeMessage } from "@/lib/canvas/protocol";
+import { frameSrc, type CanvasBoard, type FrameError, type FrameReport } from "@/lib/canvas/api";
+import { accept, send, sendMode, type BridgeMessage } from "@/lib/canvas/protocol";
 import type { FrameLink, Picked } from "@/lib/canvas/store";
 import { cn } from "@/lib/utils";
 
@@ -99,11 +103,6 @@ interface Runtime {
   held: boolean;
   saved: number;
   savedAt: number;
-}
-
-/** `a/b c.html` as a URL path. */
-function pathOf(file: string): string {
-  return file.split("/").map(encodeURIComponent).join("/");
 }
 
 function stem(file: string): string {
@@ -297,11 +296,27 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     redraw();
   }, [live]);
 
+  /** The saved props, once per value for each document: the bridge keeps them for `__dc`. */
+  const propsSent = useRef<string | null>(null);
+  /** Whether this document has been told pick mode is on. */
+  const pickSent = useRef(false);
+  const giveProps = (el: HTMLIFrameElement) => {
+    const props = latest.current.board.props;
+    const key = JSON.stringify(props ?? {});
+    if (propsSent.current === key) return;
+    propsSent.current = key;
+    if (props && key !== "{}") send(el, { dc: 1, type: "props", props });
+  };
+
   const onLoad = () => {
     const el = frame.current;
     if (!el) return;
     const now = st.current;
     sendMode(el, follow);
+    propsSent.current = null;
+    giveProps(el);
+    pickSent.current = latest.current.pickOn;
+    if (pickSent.current) send(el, { dc: 1, type: "pick", on: true });
     now.told = true;
     // A reload starts the guard afresh: the page may have changed, and a load is no resize.
     now.start = now.height;
@@ -325,6 +340,22 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     now.overshoot = null;
     now.held = false;
   }, [follow, loaded]);
+
+  // Tweaked in the panel, or by Kith: the page redraws with them now, not on its next load.
+  const propsKey = JSON.stringify(board.props ?? {});
+  useEffect(() => {
+    if (loaded && frame.current) giveProps(frame.current);
+    // `giveProps` reads the latest board through a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propsKey, loaded]);
+
+  // Pick mode on or off: the page outlines what it would pick, and reports a click, only while on.
+  const pickOn = props.pickOn;
+  useEffect(() => {
+    if (!loaded || !frame.current || pickSent.current === pickOn) return;
+    pickSent.current = pickOn;
+    send(frame.current, { dc: 1, type: "pick", on: pickOn });
+  }, [pickOn, loaded]);
 
   // Before the page has said anything, a page frame is as tall as its board says.
   useEffect(() => {
@@ -369,7 +400,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   const height = follow ? s.height : board.h;
   const where = at ?? board;
   const title = board.title || stem(file);
-  const src = base && !missing ? `${base}${pathOf(file)}${version ? `?v=${encodeURIComponent(version)}` : ""}` : null;
+  const src = base && !missing ? frameSrc(base, file, version) : null;
 
   return (
     <div

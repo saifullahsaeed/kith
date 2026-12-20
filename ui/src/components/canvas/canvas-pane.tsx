@@ -10,18 +10,33 @@
  * under one ticket, asked for once each time the pane opens it. A temporary view of pages outside
  * any canvas gets its laid-out index with its ticket, and is read-only.
  *
- * **Escape** steps out of Play or focus first; on the canvas itself it is the column's, which
- * puts a full-width canvas back beside the chat. It never closes the canvas.
+ * **Escape** steps out of Play or focus first (`play-view.tsx`); on the canvas itself it is the
+ * column's, which puts a full-width canvas back beside the chat. It never closes the canvas.
+ *
+ * **Toward the chat.** While the pane is up it is what the next message says he is looking at
+ * (`lib/canvas/view.ts`). Pick, a toolbar toggle, lets one click inside a live artboard put a
+ * caption in the composer: the element's selector, size and words, made inert the way the
+ * browser's pick makes them (`lib/browser-pick.ts`). One pick, then pick mode is off: while it
+ * is on, any frame could post a pick, and a page's own script is not him clicking. The shell has
+ * no capture of the window's own pixels, so the caption goes without a picture.
+ *
+ * **Tweaks** is a right-hand inspector for the selected artboard, when its component declares
+ * props it can be tweaked by (`tweaks-panel.tsx`); **Play** opens an interactive artboard at 1:1.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Maximize2, Minimize2, Scan } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { Maximize2, Minimize2, MousePointerClick, Play, Scan, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
 import { CanvasSwitcher } from "@/components/canvas/canvas-switcher";
+import { PlayView } from "@/components/canvas/play-view";
+import { TweaksPanel, controlsOf, useDataProps } from "@/components/canvas/tweaks-panel";
 import { IconButton } from "@/components/ui/icon-button";
+import { activeComposer } from "@/lib/active-composer";
+import { appendNote, noteFor } from "@/lib/browser-pick";
 import { currentPage, fetchCanvas, pageOfItem, ticketFor, type CanvasIndex, type Ticket } from "@/lib/canvas/api";
-import { useCanvas, useCanvasView } from "@/lib/canvas/store";
+import { useCanvas, useCanvasView, type Picked } from "@/lib/canvas/store";
+import { canvasGone, showingCanvas } from "@/lib/canvas/view";
 import { useColumnWiden } from "@/lib/column";
 import { canvasKey, useCanvasHost, useCanvasPanel, type AdhocCanvas, type CanvasFocus } from "@/lib/design/canvas-panel";
 import { keys } from "@/lib/query-keys";
@@ -29,26 +44,37 @@ import { cn } from "@/lib/utils";
 
 export function CanvasPane({ host }: { host: string }) {
   const { canvas, asked, focus } = useCanvasHost(host);
-  useEscapeLeavesPlay(host);
+  usePickGoesToTheComposer(host);
   if (!canvas) return null;
   if ("slug" in canvas) return <SavedCanvas key={canvas.slug} host={host} slug={canvas.slug} asked={asked} focus={focus} />;
   return <TemporaryView key={canvasKey(canvas)} host={host} adhoc={canvas.adhoc} asked={asked} focus={focus} />;
 }
 
-/** Play and focus are a step in from the canvas; Escape takes that step back, and nothing else. */
-function useEscapeLeavesPlay(host: string) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      const view = useCanvas.getState().byHost[host];
-      if (!view || view.mode === "canvas") return;
-      // Before the column's own Escape, which would take full width away as well.
-      event.preventDefault();
-      useCanvas.getState().setMode(host, "canvas");
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [host]);
+/** The caption a pick puts in the composer. */
+function pickNote(picked: Picked): string {
+  return noteFor(
+    { selector: picked.selector, label: picked.text, tag: picked.tag, width: picked.rect.w, height: picked.rect.h },
+    "[from the canvas]",
+  );
+}
+
+/**
+ * A pick, as it lands in the store (from the board or Play), goes to the composer once, and pick
+ * mode goes off. On the change, not the value: coming back to this tab finds the same pick in the
+ * store, and it is not picked again.
+ */
+function usePickGoesToTheComposer(host: string) {
+  useEffect(
+    () =>
+      useCanvas.subscribe((state, before) => {
+        const picked = state.byHost[host]?.picked;
+        if (!picked || picked === before.byHost[host]?.picked) return;
+        state.setPickOn(host, false);
+        const composer = activeComposer();
+        if (composer) appendNote(composer, pickNote(picked));
+      }),
+    [host],
+  );
 }
 
 /** One ticket for this pane's frames, asked for when it opens the canvas. */
@@ -133,6 +159,30 @@ function Shown({
   const [fitAsk, setFitAsk] = useState(0);
   const [centre, setCentre] = useState<{ file: string; n: number } | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [tweaking, setTweaking] = useState(false);
+  const body = useRef<HTMLDivElement | null>(null);
+  const playing = view.mode !== "canvas";
+  const title = index.title || "Canvas";
+  const pageName = index.pages.length > 1 ? (index.pages.find((one) => one.id === page)?.name ?? "") : "";
+
+  // What his next message says he is looking at, while this is on screen.
+  useEffect(() => {
+    showingCanvas(host, title, pageName);
+  }, [host, title, pageName]);
+  useEffect(() => () => canvasGone(host), [host]);
+
+  // Play and focus put the board away; it comes back where he left it, not where a request that
+  // opened the canvas once pointed.
+  useEffect(() => {
+    if (playing) setCentre(null);
+  }, [playing]);
+
+  // The one selected artboard: what Play and Tweaks act on.
+  const one = view.selected.length === 1 ? view.selected[0] : null;
+  const board = one ? index.boards[one] : undefined;
+  const { data: declared } = useDataProps(slug, base, board ? one : null, one && files ? files[one] : undefined);
+  const canTweak = !!slug && !!base && !!one && !!declared && controlsOf(declared).length > 0;
+  const showTweaks = tweaking && canTweak && !playing;
 
   // Where the request that opened it wanted his view. A file Kith has only just written may not
   // be in the index yet: the request waits for the canvas to come back with it.
@@ -154,10 +204,39 @@ function Shown({
     useCanvasPanel.getState().takeFocus(host);
   }, [focus, asked, index, host]);
 
+  const tools = (
+    <>
+      <IconButton
+        label={view.pickOn ? "Stop picking" : "Pick an element to put in the chat"}
+        pressed={view.pickOn}
+        onClick={() => useCanvas.getState().setPickOn(host, !view.pickOn)}
+      >
+        <MousePointerClick />
+      </IconButton>
+      {!playing && one && board?.is_interactive ? (
+        <IconButton label="Play" onClick={() => useCanvas.getState().setMode(host, "play", one)}>
+          <Play />
+        </IconButton>
+      ) : null}
+      {!playing && canTweak ? (
+        <IconButton label="Tweaks" pressed={showTweaks} onClick={() => setTweaking(!showTweaks)}>
+          <SlidersHorizontal />
+        </IconButton>
+      ) : null}
+    </>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Chrome host={host} slug={slug} title={index.title || "Canvas"} zoom={zoom} onFit={() => setFitAsk((n) => n + 1)}>
-        {index.pages.length > 1 ? (
+      <Chrome
+        host={host}
+        slug={slug}
+        title={title}
+        tools={tools}
+        zoom={playing ? undefined : zoom}
+        onFit={playing ? undefined : () => setFitAsk((n) => n + 1)}
+      >
+        {index.pages.length > 1 && !playing ? (
           <div role="tablist" aria-label="Pages" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
             {index.pages.map((one) => (
               <button
@@ -177,19 +256,41 @@ function Shown({
           </div>
         ) : null}
       </Chrome>
-      <div className="min-h-0 flex-1">
-        <CanvasBoard
-          host={host}
-          slug={slug}
-          version={version}
-          index={index}
-          files={files}
-          base={base}
-          fit={fitAsk}
-          centre={centre}
-          epoch={asked}
-          onZoom={setZoom}
-        />
+      <div ref={body} className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1">
+          {playing ? (
+            <PlayView host={host} slug={slug} index={index} files={files} base={base} />
+          ) : (
+            <CanvasBoard
+              host={host}
+              slug={slug}
+              version={version}
+              index={index}
+              files={files}
+              base={base}
+              fit={fitAsk}
+              centre={centre}
+              epoch={asked}
+              onZoom={setZoom}
+            />
+          )}
+        </div>
+        {showTweaks && slug && base && one && board ? (
+          <TweaksPanel
+            key={one}
+            host={host}
+            slug={slug}
+            file={one}
+            title={board.title || one}
+            version={files?.[one] ?? ""}
+            base={base}
+            saved={board.props}
+            frames={() => [
+              ...(body.current?.querySelectorAll<HTMLIFrameElement>(`[data-file="${CSS.escape(one)}"] iframe`) ?? []),
+            ]}
+            onClose={() => setTweaking(false)}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -199,6 +300,7 @@ function Chrome({
   host,
   slug,
   title,
+  tools,
   zoom,
   onFit,
   children,
@@ -206,6 +308,8 @@ function Chrome({
   host: string;
   slug: string | null;
   title: string;
+  /** Pick, Play and Tweaks, before the zoom. */
+  tools?: ReactNode;
   zoom?: number;
   onFit?: () => void;
   children?: ReactNode;
@@ -217,6 +321,7 @@ function Chrome({
       <CanvasSwitcher host={host} slug={slug} title={title} />
       {children}
       <div className="ms-auto flex shrink-0 items-center gap-0.5">
+        {tools}
         {zoom !== undefined ? (
           <span className="text-muted-foreground text-ui-xs w-10 pe-1 text-right tabular-nums">{Math.round(zoom * 100)}%</span>
         ) : null}

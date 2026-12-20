@@ -17,7 +17,11 @@
  * read-only: there is nowhere to save it.
  *
  * Zoom is about the pointer (`lib/canvas/geometry.ts`); ⌘/Ctrl + wheel (and a pinch) zooms, a
- * plain wheel or a drag on empty canvas pans.
+ * plain wheel or a drag on empty canvas pans. A double-click on an artboard opens it at 1:1
+ * (focus, `play-view.tsx`).
+ *
+ * **What it tells the next message** (`lib/canvas/view.ts`): the artboards on screen, which
+ * frames are broken, and the stickies he writes.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -46,6 +50,7 @@ import {
 } from "@/lib/canvas/api";
 import { fit, liveFrames, nearViewport, toWorld, viewport, zoomAbout, type Box, type Point, type Size, type View } from "@/lib/canvas/geometry";
 import { useCanvas, useCanvasView, type FrameLink, type Picked } from "@/lib/canvas/store";
+import { frameErrors, lookingAt, noteWritten } from "@/lib/canvas/view";
 import { keys } from "@/lib/query-keys";
 
 /** Artboards within this many view-widths of the view stay live, so a short pan finds them drawn. */
@@ -113,8 +118,11 @@ function shifted(points: Record<string, Point>, dx: number, dy: number, zoom: nu
  * sent: an error waiting out its quiet time goes as the frame is then (its size may have come in
  * meanwhile), a report sent for the frame before then carries it and replaces it, and one still
  * waiting when the board goes is sent on the way out rather than lost.
+ *
+ * The one path every frame reports through, the board's and Play's alike. It also keeps, for his
+ * next message, which frames are broken (`lib/canvas/view.ts`), a temporary view's too.
  */
-function useReports(slug: string | null) {
+export function useReports(host: string, slug: string | null) {
   const drawn = useRef(new Map<string, string>());
   const waiting = useRef(new Map<string, { timer: number; send: () => void }>());
   useEffect(() => {
@@ -129,6 +137,7 @@ function useReports(slug: string | null) {
   }, []);
   return useCallback(
     (file: string, build: () => FrameReport, why: ReportWhy) => {
+      frameErrors(host, file, build().errors.length > 0);
       if (!slug) return;
       const send = () => void Promise.resolve(reportFrame(slug, build())).catch(() => {});
       const now = () => {
@@ -156,7 +165,7 @@ function useReports(slug: string | null) {
       }
       now();
     },
-    [slug],
+    [host, slug],
   );
 }
 
@@ -382,7 +391,13 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   };
 
   const onDouble = (event: ReactMouseEvent) => {
-    if (!editable || (event.target as HTMLElement).closest("[data-file],[data-note]")) return;
+    const target = event.target as HTMLElement;
+    const opened = target.closest<HTMLElement>("[data-file]")?.dataset.file;
+    if (opened) {
+      useCanvas.getState().setMode(host, "focus", opened);
+      return;
+    }
+    if (!editable || target.closest("[data-note]")) return;
     const box = surface.current?.getBoundingClientRect();
     if (!box) return;
     const at = toWorld(cam, { x: event.clientX - box.left, y: event.clientY - box.top });
@@ -400,11 +415,13 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
       }
       // Shown as written until the canvas comes back with it.
       setDraft({ ...at, text });
+      noteWritten(host, text);
       void commit([{ op: "notes", notes: [{ text, x: at.x, y: at.y, ...(page ? { page } : {}) }] }]).finally(() => setDraft(null));
       return;
     }
     const was = latest.current.index.notes[id];
     if (!was || was.text === text) return;
+    noteWritten(host, text);
     void commit(text ? [{ op: "notes", notes: [{ id, text }] }] : [{ op: "remove_note", ids: [id] }]);
   };
 
@@ -414,7 +431,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   };
 
   const onRest = useCallback((file: string, h: number) => void commit([{ op: "arrange", artboards: [{ file, h }] }]), [commit]);
-  const onReport = useReports(slug);
+  const onReport = useReports(host, slug);
   const onLink = useCallback((link: FrameLink) => useCanvas.getState().setLink(host, link), [host]);
   const onPick = useCallback((pick: Picked) => useCanvas.getState().setPicked(host, pick), [host]);
 
@@ -422,6 +439,10 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   const laidOut = size.width > 0 && size.height > 0;
   const live = laidOut ? liveFrames(boxes, rect, LIVE_MARGIN * Math.max(rect.w, rect.h)) : new Set<string>();
   const visible = laidOut ? nearViewport(boxes, rect, 0) : new Set<string>();
+  const onScreen = onPage.filter((file) => visible.has(file)).join("\n");
+  useEffect(() => {
+    lookingAt(host, onScreen ? onScreen.split("\n") : []);
+  }, [host, onScreen]);
 
   return (
     <div
