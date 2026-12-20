@@ -16,6 +16,7 @@ import { BrowserWindow, Menu, shell } from "electron";
 
 import { loadWhenReady, recoverFromBackendRestarts } from "../server/backend";
 import { BACKEND_ORIGIN, EXTERNAL_SCHEMES, PRELOAD, WINDOW } from "../config";
+import { leavesCanvas } from "./canvas-frames";
 import { restoredBounds, trackWindowState } from "./window-state";
 
 let mainWindow_: BrowserWindow | null = null;
@@ -183,6 +184,12 @@ function hardenNavigation(window: BrowserWindow): void {
   // will-navigate only covers the main frame. Without this, a navigation inside
   // any sub-frame bypasses the check entirely.
   window.webContents.on("will-frame-navigate", (event) => {
+    // First, and never opened elsewhere: a canvas artboard's own script can navigate it, and the
+    // address can carry what it read (see `canvas-frames.ts`).
+    if (!event.isMainFrame && leavesCanvas(event.frame?.url, event.url, BACKEND_ORIGIN)) {
+      event.preventDefault();
+      return;
+    }
     if (isLocalApp(event.url)) return;
     if (!event.isMainFrame && isBuiltInPdfViewer(event.url)) return;
     event.preventDefault();
