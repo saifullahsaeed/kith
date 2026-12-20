@@ -4,7 +4,7 @@
  * it directly (jsdom's top-level window is its own parent, and there is no one to receive).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { start } from "./bridge";
+import { contentHeight, start } from "./bridge";
 
 type FrameWindow = Omit<Window & typeof globalThis, "ResizeObserver"> & Window & { __dc?: unknown; ResizeObserver?: unknown };
 const win = (globalThis as unknown as { jsdom: { window: FrameWindow } }).jsdom.window;
@@ -124,6 +124,82 @@ describe("the bridge's reports", () => {
   });
 });
 
+/** A body whose children's bottoms are `bottoms` (px from the top of the page), as a browser would lay them out. */
+function page(bottoms: number[], bodyStyle = "margin: 8px") {
+  doc.body.setAttribute("style", bodyStyle);
+  doc.body.innerHTML = bottoms.map(() => "<div></div>").join("");
+  doc.body.querySelectorAll("div").forEach((div, i) => {
+    div.getBoundingClientRect = () => ({ bottom: bottoms[i] }) as DOMRect;
+  });
+}
+
+describe("contentHeight", () => {
+  afterEach(() => doc.body.removeAttribute("style"));
+
+  it("measures the content, not the viewport the frame happens to have", () => {
+    // `body{min-height:100vh}` in a 900px frame: the body and <html> are as tall as the viewport.
+    page([300], "margin: 8px; padding-bottom: 12px; min-height: 100vh");
+    doc.body.getBoundingClientRect = () => ({ bottom: 916 }) as DOMRect;
+    Object.defineProperty(doc.documentElement, "offsetHeight", { configurable: true, get: () => 916 });
+    Object.defineProperty(doc.body, "scrollHeight", { configurable: true, get: () => 900 });
+    // The content's bottom, and the body's own bottom padding and margin.
+    expect(contentHeight(win)).toBe(300 + 12 + 8);
+    delete (doc.body as { scrollHeight?: number }).scrollHeight;
+  });
+
+  it("shrinks when the content does, and skips what is not in the flow", () => {
+    page([500, 320]);
+    expect(contentHeight(win)).toBe(500 + 8);
+    page([320]);
+    expect(contentHeight(win)).toBe(320 + 8);
+
+    page([320, 9000, 9000, 9000]);
+    const kids = doc.body.querySelectorAll("div");
+    kids[1].setAttribute("style", "position: fixed");
+    kids[2].setAttribute("style", "display: none");
+    kids[3].remove();
+    doc.body.insertAdjacentHTML("beforeend", "<script></script><style></style>");
+    expect(contentHeight(win)).toBe(320 + 8);
+    // An absolutely positioned child still counts.
+    kids[1].setAttribute("style", "position: absolute");
+    expect(contentHeight(win)).toBe(9000 + 8);
+  });
+
+  it("counts the page's own scroll", () => {
+    page([300]);
+    Object.defineProperty(win, "scrollY", { configurable: true, value: 40 });
+    expect(contentHeight(win)).toBe(300 + 40 + 8);
+    delete (win as { scrollY?: number }).scrollY;
+  });
+
+  it("falls back to the old measure for a body with nothing to measure", () => {
+    doc.body.innerHTML = "<script></script>";
+    Object.defineProperty(doc.documentElement, "offsetHeight", { configurable: true, get: () => 123.4 });
+    expect(contentHeight(win)).toBe(124);
+  });
+
+  it("does not ratchet: reporting, resizing the frame to the report and reporting again settles", () => {
+    stop = start(win, post);
+    // A page with `body{min-height:100vh; margin:8px}`: its body, and so <html>, is the frame's height + 16.
+    let frame = 400;
+    page([300], "margin: 8px; min-height: 100vh");
+    Object.defineProperty(doc.documentElement, "offsetHeight", { configurable: true, get: () => frame + 16 });
+    const reports: number[] = [];
+    for (let round = 0; round < 6; round++) {
+      resizers.forEach((fire) => fire());
+      const last = of("size").at(-1)!.height as number;
+      reports.push(last);
+      frame = last; // the canvas resizes the frame to what it was told
+    }
+    expect(new Set(reports).size).toBe(1);
+    expect(reports[0]).toBe(300 + 8);
+    // Content shrinks: the next report is smaller, and the frame follows.
+    page([150], "margin: 8px; min-height: 100vh");
+    resizers.forEach((fire) => fire());
+    expect(of("size").at(-1)!.height).toBe(158);
+  });
+});
+
 describe("links", () => {
   const click = (element: Element, init: MouseEventInit = {}) => {
     const event = new win.MouseEvent("click", { bubbles: true, cancelable: true, ...init });
@@ -152,6 +228,37 @@ describe("links", () => {
     const event = click(anchor("https://example.com/docs"));
     expect(event.defaultPrevented).toBe(true);
     expect(of("link")).toEqual([{ dc: 1, type: "link", href: "https://example.com/docs" }]);
+  });
+
+  it("keeps the frame still for an SVG link and an image map area, and reports them like any other", () => {
+    stop = start(win, post);
+    const SVG = "http://www.w3.org/2000/svg";
+    doc.body.innerHTML = "";
+    const svg = doc.createElementNS(SVG, "svg");
+    const a = doc.createElementNS(SVG, "a");
+    a.setAttribute("href", "Next.dc.html");
+    const circle = doc.createElementNS(SVG, "circle");
+    a.appendChild(circle);
+    svg.appendChild(a);
+    doc.body.appendChild(svg);
+    expect(click(circle).defaultPrevented).toBe(true);
+    expect(of("link")).toEqual([{ dc: 1, type: "link", href: "Next.dc.html" }]);
+
+    // The older spelling.
+    const old = doc.createElementNS(SVG, "a");
+    old.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", "https://example.com/");
+    const rect = doc.createElementNS(SVG, "rect");
+    old.appendChild(rect);
+    svg.appendChild(old);
+    expect(click(rect).defaultPrevented).toBe(true);
+    expect(of("link").at(-1)).toEqual({ dc: 1, type: "link", href: "https://example.com/" });
+
+    doc.body.innerHTML = `<map><area href="javascript:void(0)" shape="rect" coords="0,0,9,9"><area href="Map.html"></map>`;
+    const areas = doc.querySelectorAll("area");
+    expect(click(areas[0]).defaultPrevented).toBe(true);
+    expect(click(areas[1]).defaultPrevented).toBe(true);
+    expect(of("link").at(-1)).toEqual({ dc: 1, type: "link", href: "Map.html" });
+    expect(of("link")).toHaveLength(3);
   });
 
   it("leaves a #id link to the page", () => {

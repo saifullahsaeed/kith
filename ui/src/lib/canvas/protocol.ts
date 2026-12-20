@@ -32,8 +32,8 @@ export interface Rect {
 export type BridgeMessage =
   | { type: "size"; height: number }
   | { type: "error"; kind: string; message: string }
-  /** A link to a path inside the canvas (`href` from its root, `""` for the root), or an `https:` one. */
-  | { type: "link"; href: string; external?: true }
+  /** A link to a path inside the canvas (`href` from its root, `""` for the root), or an `https:` one (`external`, with the URL's normalised `href` and `host`). */
+  | { type: "link"; href: string; external?: true; host?: string }
   | { type: "pick"; selector: string; text: string; tag: string; rect: Rect };
 
 export type ParentMessage = { dc: 1; type: "props"; props: Record<string, unknown> } | { dc: 1; type: "pick"; on: boolean };
@@ -71,7 +71,11 @@ export function normalise(path: string): string | null {
   return parts.join("/");
 }
 
-/** A link a frame reported: an `https:` address (`external`), or a path that stays inside the canvas. */
+/**
+ * A link a frame reported: an `https:` address (`external`), or a path that stays inside the canvas.
+ * An external link carries the parsed URL's own `href` and `host`, not the text the frame sent, so
+ * the question put to him ("Open <host>?") names the host the browser will actually go to.
+ */
 function link(href: unknown): BridgeMessage | null {
   if (typeof href !== "string" || href === "" || href.length > HREF_MAX) return null;
   if (/[\u0000-\u001f\u007f]/.test(href)) return null;
@@ -85,7 +89,7 @@ function link(href: unknown): BridgeMessage | null {
       return null;
     }
     if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return null;
-    return { type: "link", external: true, href };
+    return { type: "link", external: true, href: url.href, host: url.host };
   }
   // `//host/x` is another site, however it is spelled.
   if (/^[\\/]{2}/.test(href)) return null;

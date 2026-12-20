@@ -103,6 +103,45 @@ function fromRoot(win: Frame, href: string): string {
   return href;
 }
 
+const NOT_CONTENT = new Set(["script", "style", "link", "meta", "template", "noscript", "base", "title"]);
+const XLINK = "http://www.w3.org/1999/xlink";
+
+/**
+ * The page's content height, not the viewport's. `documentElement.offsetHeight` and
+ * `body.scrollHeight` never go below the frame's own height (`min-height: 100vh`, `height: 100%`,
+ * quirks mode), and the canvas sizes the frame to the last report, so measuring them can only
+ * grow: a frame would never shrink, and `body{min-height:100vh}` plus a margin would climb every
+ * round to the cap. So: the lowest edge among the body's own element children (not fixed, not
+ * hidden), plus the body's bottom padding, border and margin. A body with no such child falls
+ * back to the old measure.
+ */
+export function contentHeight(window_: Window): number {
+  const win = window_ as Frame;
+  const { body, documentElement } = win.document;
+  if (!body) return Math.ceil(documentElement.offsetHeight);
+  let bottom = -1;
+  for (const child of Array.from(body.children)) {
+    if (NOT_CONTENT.has(child.localName)) continue;
+    const style = win.getComputedStyle(child);
+    if (style.display === "none" || style.position === "fixed") continue;
+    bottom = Math.max(bottom, child.getBoundingClientRect().bottom + (win.scrollY || 0));
+  }
+  if (bottom < 0) return Math.ceil(Math.max(documentElement.offsetHeight, body.scrollHeight));
+  const own = win.getComputedStyle(body);
+  const px = (value: string) => parseFloat(value) || 0;
+  return Math.ceil(bottom + px(own.paddingBottom) + px(own.borderBottomWidth) + px(own.marginBottom));
+}
+
+/** The link element at or above `element`, HTML or SVG, and where it points. */
+function linkOf(element: Element | null): { href: string } | null {
+  for (let node = element; node; node = node.parentElement) {
+    if (node.localName !== "a" && node.localName !== "area") continue;
+    const href = node.getAttribute("href") ?? node.getAttributeNS(XLINK, "href");
+    if (href !== null) return { href: href.trim() };
+  }
+  return null;
+}
+
 const SWALLOWED = ["mousedown", "mouseup", "pointerdown", "pointerup", "dblclick", "auxclick"];
 
 /**
@@ -130,7 +169,7 @@ export function start(window_: Window, post?: Post): () => void {
 
   // ---- size
   let lastHeight = -1;
-  const measure = () => Math.ceil(Math.max(doc.documentElement.offsetHeight, doc.body?.scrollHeight ?? 0));
+  const measure = () => contentHeight(win);
   const reportSize = () => {
     const height = measure();
     if (!(height > 0) || height === lastHeight) return;
@@ -267,10 +306,9 @@ export function start(window_: Window, post?: Post): () => void {
         });
         return;
       }
-      const anchor = element?.closest("a[href]");
-      // An SVG link has no `href` string and no navigation of ours to stop.
-      if (!anchor || typeof (anchor as HTMLAnchorElement).href !== "string") return;
-      const href = (anchor.getAttribute("href") ?? "").trim();
+      const found = linkOf(element);
+      if (!found) return;
+      const { href } = found;
       // `#id` is the page's own business.
       if (href.startsWith("#")) return;
       // Anything else would navigate the frame away from the artboard, or out of it.

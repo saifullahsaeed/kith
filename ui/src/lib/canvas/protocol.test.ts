@@ -87,7 +87,10 @@ describe("accept", () => {
   });
 
   it("marks an https link external, and never anything else", () => {
-    expect(post({ dc: 1, type: "link", href: "https://example.com/a?b=1" })).toEqual({ type: "link", external: true, href: "https://example.com/a?b=1" });
+    expect(post({ dc: 1, type: "link", href: "https://example.com/a?b=1" })).toEqual({ type: "link", external: true, href: "https://example.com/a?b=1", host: "example.com" });
+    // The browser reads `\` as `/`, so this goes to good.com, and the question must say so.
+    expect(post({ dc: 1, type: "link", href: "https://good.com\\@evil.com/" })).toEqual({ type: "link", external: true, href: "https://good.com/@evil.com/", host: "good.com" });
+    expect(post({ dc: 1, type: "link", href: "HTTPS://Example.COM:8443/x" })).toMatchObject({ href: "https://example.com:8443/x", host: "example.com:8443" });
     expect(post({ dc: 1, type: "link", href: "https://user:pw@evil.example/" })).toBeNull();
     expect(post({ dc: 1, type: "link", href: "https://exa mple.com/" })).toBeNull();
     expect(post({ dc: 1, type: "link", href: "https:///" })).toBeNull();
