@@ -297,8 +297,12 @@ describe("contentHeight", () => {
 describe("what a frame reports as the parent sizes it", () => {
   let viewport = 900;
   let original: PropertyDescriptor | undefined;
+  /** Where the page's content ends at a given viewport, and where it ended when the observer last ran. */
+  let bottom: (viewport: number) => number = () => 0;
+  let seen: number | null = null;
   beforeEach(() => {
     viewport = 900;
+    seen = null;
     original = Object.getOwnPropertyDescriptor(win, "innerHeight");
     Object.defineProperty(win, "innerHeight", { configurable: true, get: () => viewport });
   });
@@ -307,31 +311,48 @@ describe("what a frame reports as the parent sizes it", () => {
     else delete (win as { innerHeight?: number }).innerHeight;
   });
 
-  /** A body whose content ends at `bottom(viewport)`, as a page with 100vh in it lays out. */
-  const content = (bottom: (viewport: number) => number, bodyStyle = "margin: 0") => {
+  /** A body whose content ends at `end(viewport)`: a page with 100vh in it, or a plain one. */
+  const content = (end: (viewport: number) => number, bodyStyle = "margin: 0") => {
     page([0], bodyStyle);
+    bottom = end;
     doc.body.querySelector("div")!.getBoundingClientRect = () => ({ bottom: bottom(viewport) }) as DOMRect;
   };
   const heights = () => of("size").map((m) => m.height as number);
   const mode = (follow: boolean, source?: Window) => fromParent({ dc: 1, type: "mode", follow }, source);
-  const measure = () => resizers.forEach((fire) => fire());
+  /**
+   * Chromium's rendering step, honestly: the ResizeObserver fires only when an element it watches
+   * changed size since it last fired. A plain page's elements keep their size when only the
+   * viewport moves, so it does not fire for that.
+   */
+  const layout = () => {
+    const now = bottom(viewport);
+    if (now === seen) return;
+    seen = now;
+    resizers.forEach((fire) => fire());
+  };
+  /** The frame resized: `resize` on the window, then the observer if any element changed size. */
   const resize = (to: number) => {
     viewport = to;
-    measure();
+    win.dispatchEvent(new win.Event("resize"));
+    layout();
   };
-  /** The canvas following a page frame: sized to each report, measured, then measured again with nothing new. */
+  /** The bridge starts, and the observer delivers its first observation, as it does once observing. */
+  const begin = () => {
+    stop = start(win, post);
+    layout();
+  };
+  /** Another measure with nothing new: the page's `load`, an import arriving. */
+  const remeasure = () => resizers.forEach((fire) => fire());
+  /** The canvas following a page frame: sized to each report, and nothing else. */
   const followed = (rounds = 8) => {
-    for (let round = 0; round < rounds; round++) {
-      resize(heights().at(-1)!);
-      measure();
-    }
+    for (let round = 0; round < rounds; round++) resize(heights().at(-1)!);
   };
 
   it("reports every height of a frame the parent resizes and does not follow, which is the default", () => {
     // A `min-height: 100vh` screen under the body's 8px margin: the frame's height + 16. Guarded
     // as if followed, it said nothing after 900 while Chromium's scrollHeight was 1200.
     content((v) => 8 + v, "margin: 8px");
-    stop = start(win, post);
+    begin();
     resize(600);
     resize(1200);
     expect(heights()).toEqual([916, 616, 1216]);
@@ -342,73 +363,132 @@ describe("what a frame reports as the parent sizes it", () => {
     expect(heights()).toEqual([916, 616, 1216, 716]);
   });
 
-  it("comes to rest when a followed page grows with its frame, at any multiple, and stays there", () => {
-    // Two `min-height: 100vh` sections under `body{margin:0}`: twice the frame. In Chromium,
-    // followed, it went 1800, 3600, 7200, 12000 and stuck at the canvas's cap.
+  it("reports a followed plain page's growth at rest, though no element changed size at the follow", () => {
+    // In Chromium a page that does not depend on its viewport fires no ResizeObserver when the
+    // frame is sized to it, so the viewport was stale at the next measure, and 200px more content
+    // read as a page bound to its viewport: [500], with 700 of content, for good.
     let extra = 0;
-    content((v) => 2 * v + extra);
-    stop = start(win, post);
-    mode(true);
-    followed();
-    expect(heights()).toEqual([1800]);
-    // A late image, a font swap, a ticking line: the content moves while the frame does not. Every
-    // one of those is still taller than the frame, and none may start the climb again.
-    for (const step of [50, -20, 400]) {
-      extra = step;
-      measure();
-      followed();
-    }
-    expect(heights()).toEqual([1800]);
-    // Until the viewport is set to anything but our own report: then the page's height there is news.
-    resize(600);
-    expect(heights()).toEqual([1800, 1200 + 400]);
-  });
-
-  it("comes to rest for a screen one viewport tall, and a small shrink does not grow it", () => {
-    // In Chromium, followed, this climbed 30px a round to 9930 in two and a half seconds.
-    let extra = 100;
-    content((v) => 8 + v + extra, "margin: 8px");
-    stop = start(win, post);
-    mode(true);
-    followed();
-    expect(heights()).toEqual([1016]);
-    // 50px less content is still taller than the frame (the frame + 66): nothing larger is reported.
-    extra = 50;
-    measure();
-    followed();
-    expect(heights()).toEqual([1016]);
-  });
-
-  it("still reports the content's own growth in a followed page that is not bound to its viewport", () => {
-    let open = false;
-    content(() => (open ? 700 : 500));
-    stop = start(win, post);
+    content(() => 500 + extra);
+    begin();
     mode(true);
     followed();
     expect(heights()).toEqual([500]);
-    open = true;
-    measure();
+    extra = 200;
+    layout();
     followed();
     expect(heights()).toEqual([500, 700]);
+    extra = 50;
+    layout();
+    followed();
+    expect(heights()).toEqual([500, 700, 550]);
   });
 
-  it("still reports a followed page's own changes when it shrinks", () => {
-    // A 100vh hero over 300px more, held at rest; then the hero is hidden.
-    let hero = true;
-    content((v) => (hero ? v : 0) + 300);
-    stop = start(win, post);
+  it("does not hold a page for content that grew in the same frame as one follow", () => {
+    let extra = 0;
+    content(() => 500 + extra);
+    begin();
+    mode(true);
+    extra = 200; // a late image, in the frame the canvas sizes the page to 500
+    resize(500);
+    followed();
+    expect(heights()).toEqual([500, 700]);
+    extra = 300;
+    layout();
+    followed();
+    expect(heights()).toEqual([500, 700, 800]);
+  });
+
+  it("measures an image as it lands, so images landing as the canvas follows do not read as a bound page", () => {
+    // Six late images in Chromium: two landed on follows in a row in 12 runs of 100, and the
+    // page was held short of its content for good. A landed image's `load` is measured at once.
+    let images = 0;
+    content(() => 60 + 100 * images);
+    begin();
+    mode(true);
+    for (let i = 0; i < 3; i++) {
+      const last = heights().at(-1)!;
+      images++;
+      doc.body.querySelector("div")!.dispatchEvent(new win.Event("load")); // does not bubble
+      resize(last); // the canvas sizes the frame to the report before this image
+    }
+    followed();
+    expect(heights()).toEqual([60, 160, 260, 360]);
+  });
+
+  it("holds a followed page that grows with its frame after two follows, at any multiple, and keeps it held", () => {
+    // Two `min-height: 100vh` sections under `body{margin:0}`: twice the frame. In Chromium,
+    // followed, it went 1800, 3600, 7200, 12000 and stuck at the canvas's cap. Now one step more
+    // than the first report, then rest.
+    let extra = 0;
+    content((v) => 2 * v + extra);
+    begin();
     mode(true);
     followed();
-    expect(heights()).toEqual([1200]);
-    hero = false;
-    measure();
+    expect(heights()).toEqual([1800, 3600]);
+    // A late image, a font swap, a carousel: the content moves while the frame does not. Every one
+    // is still taller than the frame, and none may start the climb again.
+    for (const step of [50, -20, 400]) {
+      extra = step;
+      layout();
+      followed();
+    }
+    remeasure();
+    expect(heights()).toEqual([1800, 3600]);
+    // Until the viewport is set to anything but our own report: then the page's height there is news.
+    resize(600);
+    expect(heights()).toEqual([1800, 3600, 1200 + 400]);
+  });
+
+  it("holds a screen one viewport tall the same way, and a small shrink does not grow it", () => {
+    // In Chromium, followed, this climbed 30px a round to 9930 in two and a half seconds.
+    let extra = 100;
+    content((v) => 8 + v + extra, "margin: 8px");
+    begin();
+    mode(true);
     followed();
-    expect(heights()).toEqual([1200, 300]);
+    expect(heights()).toEqual([1016, 1132]);
+    // 50px less content is still taller than the frame (the frame + 66): nothing larger is reported.
+    extra = 50;
+    layout();
+    followed();
+    expect(heights()).toEqual([1016, 1132]);
+  });
+
+  it("reports a held page's shrink, and lets go once a follow finds it fits", () => {
+    // A 100vh hero over 300px: held. Then the hero is hidden, and later 200px more arrives.
+    let hero = true;
+    let more = 0;
+    content((v) => (hero ? v : 0) + 300 + more);
+    begin();
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1200, 1500]);
+    hero = false;
+    layout();
+    followed();
+    expect(heights()).toEqual([1200, 1500, 300]);
+    more = 200;
+    layout();
+    followed();
+    expect(heights()).toEqual([1200, 1500, 300, 500]);
+  });
+
+  it("starts the judgment afresh on every mode message", () => {
+    content((v) => 2 * v);
+    begin();
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1800, 3600]);
+    // The frame sits at our report and the page is taller: that counts as one overshoot, so the
+    // page is held again one step on.
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1800, 3600, 7200]);
   });
 
   it("takes the mode from the parent only: a page cannot switch the guard on, or off", () => {
     content((v) => 2 * v);
-    stop = start(win, post);
+    begin();
     mode(true, stranger());
     followed(2);
     expect(heights()).toEqual([1800, 3600, 7200]);

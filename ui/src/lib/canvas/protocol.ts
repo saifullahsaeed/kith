@@ -154,8 +154,13 @@ export function send(frame: HTMLIFrameElement, message: ParentMessage): void {
  * Tells a frame whether the canvas sizes it to its own `size` reports: `true` for a page frame
  * (`expand: "fill"`), `false` for a fixed one. Only the parent knows which it is, and the bridge
  * needs to: a page whose height grows with its viewport (`min-height: 100vh` sections) would
- * otherwise grow a followed frame every round, to `MAX_HEIGHT`. The bridge assumes `false` until
- * told, so send it on the frame's first message (or its `load`), before applying any size.
+ * otherwise grow a followed frame every round, to `MAX_HEIGHT`.
+ *
+ * The bridge assumes `false` until told, and a reload starts it afresh. So send it when the frame
+ * first speaks, and again after each `load` of the iframe element. Apply every `size` as it comes,
+ * sizing the frame to exactly the reported height: if you hold sizes back for a moment, apply the
+ * latest when you stop, never one kept from an earlier message. Each mode message restarts the
+ * bridge's judgment of the page (a bound page may grow one step), so do not send it on every render.
  */
 export function sendMode(frame: HTMLIFrameElement, follow: boolean): void {
   send(frame, { dc: 1, type: "mode", follow });

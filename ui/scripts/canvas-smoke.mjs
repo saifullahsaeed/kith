@@ -27,7 +27,10 @@
  *   c = canvases.load('smoke')
  *   canvases.update('smoke', lambda i: L.add(i, [{'file': 'Home.dc.html'}, {'file': 'Card.dc.html'},
  *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}, {'file': 'Tall.dc.html', 'fill': True},
- *       {'file': 'Twice.html', 'fill': True}], c.folder)[0])"
+ *       {'file': 'Twice.html', 'fill': True}, {'file': 'Plain.html', 'fill': True}, {'file': 'Late.html', 'fill': True}],
+ *       c.folder)[0])"
+ *
+ * `late.svg` is never written: the smoke answers it itself, late (see h9).
  *
  * Serve it with Werkzeug, as `./run dev` does (waitress drops the X-Forwarded-* the Vite leg needs),
  * and, for the Vite leg, a dev server from ui/ pointed at it:
@@ -157,6 +160,35 @@ class Component extends DCLogic {
 </body>
 </html>
 `,
+  // A plain page: nothing in it depends on the viewport, so following it resizes no element.
+  "Plain.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Plain</title>
+<style>html, body { margin: 0; padding: 0; } #a { height: 500px; background: #eef; }</style>
+</head>
+<body>
+<div id="a">five hundred pixels</div>
+</body>
+</html>
+`,
+  // Six images with no size of their own, each 100px tall once it loads. The smoke delays each one
+  // (a route on late.svg), so they land at random while the canvas is following the page.
+  "Late.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Late</title>
+<style>html, body { margin: 0; padding: 0; } h1 { margin: 0; height: 60px; } img { display: block; }</style>
+</head>
+<body>
+<h1>Late images</h1>
+<img src="./late.svg?i=0" alt=""><img src="./late.svg?i=1" alt=""><img src="./late.svg?i=2" alt="">
+<img src="./late.svg?i=3" alt=""><img src="./late.svg?i=4" alt=""><img src="./late.svg?i=5" alt="">
+</body>
+</html>
+`,
   // Two sections a viewport tall each: twice the frame, whatever the frame. Followed, every report
   // doubles it; the guard must hold it at the first.
   "Twice.html": `<!doctype html>
@@ -268,7 +300,8 @@ async function ticket() {
  * iframe that sent it. A frame in `follow` is sized to its last `size` report, as the canvas
  * sizes a page frame; `window.__follow` can be changed mid-run. Before it follows a frame it tells
  * it so (`{type: "mode", follow: true}`, as `protocol.sendMode` does), on the frame's first message,
- * and holds that first size back a moment so the mode lands before the frame is resized.
+ * and holds sizes back a moment so the mode lands before the frame is resized. When it stops
+ * holding it applies the latest size, never the one the first message carried.
  */
 function parentPage(frames) {
   const tags = frames
@@ -283,19 +316,29 @@ function parentPage(frames) {
   window.__msgs = [];
   window.__follow = new Set(${JSON.stringify(follow)});
   const told = new Set();
+  const holding = new Set();
+  const latest = {};
+  const apply = (frame) => {
+    if (window.__follow.has(frame.id) && latest[frame.id] !== undefined) frame.style.height = latest[frame.id] + "px";
+  };
   addEventListener("message", (event) => {
     const frame = Array.from(document.querySelectorAll("iframe")).find((f) => f.contentWindow === event.source);
     const id = frame ? frame.id : null;
     window.__msgs.push({ id, data: event.data, at: Math.round(performance.now()) });
     const data = event.data;
     if (!frame || !window.__follow.has(id)) return;
-    const apply = () => {
-      if (window.__follow.has(id) && data && data.dc === 1 && data.type === "size") frame.style.height = data.height + "px";
-    };
-    if (told.has(id)) return apply();
+    if (data && data.dc === 1 && data.type === "size") latest[id] = data.height;
+    if (told.has(id)) {
+      if (!holding.has(id)) apply(frame);
+      return;
+    }
     told.add(id);
+    holding.add(id);
     frame.contentWindow.postMessage({ dc: 1, type: "mode", follow: true }, "*");
-    setTimeout(apply, 50);
+    setTimeout(() => {
+      holding.delete(id);
+      apply(frame);
+    }, 50);
   });
 </script>
 ${tags}
@@ -561,7 +604,7 @@ try {
     return [reported === settled, `reported ${reported ?? "nothing new"}, expected ${settled}`];
   });
 
-  await check("h5 a page whose height follows the frame's comes to rest near the board's height (no climb)", async () => {
+  await check("h5 a page whose height follows the frame's comes to rest near the board's height, one step on (no climb)", async () => {
     // On its own page, at the top, so it is drawn. Followed from the start, every report resizing
     // it: one that climbs is thousands of pixels past 900 within the wait.
     const own = await context.newPage();
@@ -577,11 +620,12 @@ try {
     await own.close();
     const last = reports.at(-1);
     const shown = reports.length > 12 ? [...reports.slice(0, 6), "…", ...reports.slice(-3)] : reports;
-    const ok = later === 0 && reports.length <= 2 && last >= 900 && last <= 950;
+    // Held after two follows that overshoot (R31): the first report, one step more, then rest.
+    const ok = later === 0 && reports.length <= 2 && last >= 900 && last <= 1000 && frameNow === last;
     return [ok, `reports ${JSON.stringify(shown)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px`];
   });
 
-  await check("h6 a followed page twice its viewport's height comes to rest (any multiple), and stays there when its content changes", async () => {
+  await check("h6 a followed page twice its viewport's height comes to rest one step on (any multiple), and stays there when its content changes", async () => {
     const own = await context.newPage();
     watch(own, log);
     await openParent(own, SERVER, [{ id: "twice", src: `${frameBase}Twice.html`, w: 800, h: 900, follow: true }]);
@@ -603,7 +647,8 @@ try {
     const frameAfter = await own.evaluate(() => document.querySelector("#twice").getBoundingClientRect().height);
     await own.close();
     const last = reports.at(-1);
-    const ok = later === 0 && reports.length <= 2 && last >= 1800 && last <= 1850 && frameNow === last && after.length === 0 && frameAfter === last;
+    // Held after two follows that overshoot (R31): 1800, then 3600, then rest.
+    const ok = later === 0 && reports.length <= 2 && last >= 3600 && last <= 3650 && frameNow === last && after.length === 0 && frameAfter === last;
     const list = (xs) => JSON.stringify(xs.length > 12 ? [...xs.slice(0, 6), "…", ...xs.slice(-3)] : xs);
     return [ok, `reports ${list(reports)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px; after 50px more content: reports ${list(after)}, frame ${frameAfter}px`];
   });
@@ -626,6 +671,62 @@ try {
     await own.close();
     const ok = seen.every((s) => Math.abs(s.reported - s.scroll) <= 1) && new Set(seen.map((s) => s.reported)).size === 3;
     return [ok, seen.map((s) => `${s.frame}: reported ${s.reported}, scrollHeight ${s.scroll}`).join("; ")];
+  });
+
+  await check("h8 a followed plain page that grows 200px at rest reports it, and the frame ends at its content", async () => {
+    // Nothing in the page depends on the viewport, so the follow resizes no element and fires no
+    // ResizeObserver: the bridge sees the move only through its resize event.
+    const own = await context.newPage();
+    watch(own, log);
+    await openParent(own, SERVER, [{ id: "plain", src: `${frameBase}Plain.html`, w: 800, h: 900, follow: true }]);
+    const plain = await frameOf(own, "plain");
+    await until("a size from the page", async () => (await fromFrame(own, "plain", "size")).length > 0, 5000);
+    await sleep(800);
+    const before = (await fromFrame(own, "plain", "size")).map((m) => m.height);
+    await plain.evaluate(() => {
+      const more = document.createElement("div");
+      more.style.height = "200px";
+      document.body.appendChild(more);
+    });
+    await sleep(800);
+    const reports = (await fromFrame(own, "plain", "size")).map((m) => m.height);
+    const frameNow = await own.evaluate(() => document.querySelector("#plain").getBoundingClientRect().height);
+    const content = await plain.evaluate(() => Math.ceil(document.body.getBoundingClientRect().bottom + scrollY));
+    await own.close();
+    const ok = before.at(-1) === 500 && reports.at(-1) === 700 && content === 700 && frameNow === content;
+    return [ok, `reports ${JSON.stringify(reports)}; content ${content}px; frame ${frameNow}px`];
+  });
+
+  await check("h9 a followed page whose unsized images land late ends with the frame at least its content, 10 runs out of 10", async () => {
+    // Each late.svg answers after a random 0-400ms, 100px tall: some land in the same frame as a follow.
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100" fill="#ccd"/></svg>';
+    const late = (url) => new URL(url).pathname.endsWith("/late.svg");
+    await context.route(late, async (route) => {
+      await sleep(Math.floor(Math.random() * 400));
+      await route.fulfill({ body: svg, contentType: "image/svg+xml", headers: { "cache-control": "no-store" } });
+    });
+    const runs = [];
+    try {
+      for (let run = 0; run < 10; run++) {
+        const own = await context.newPage();
+        watch(own, log);
+        await openParent(own, SERVER, [{ id: "late", src: `${frameBase}Late.html`, w: 800, h: 900, follow: true }]);
+        const frame = await frameOf(own, "late");
+        await until("the images", async () => frame.evaluate(() => Array.from(document.images).every((i) => i.complete)), 5000);
+        await sleep(600);
+        const frameNow = await own.evaluate(() => document.querySelector("#late").getBoundingClientRect().height);
+        const content = await frame.evaluate(() => Math.ceil(document.body.getBoundingClientRect().bottom + scrollY));
+        const reports = (await fromFrame(own, "late", "size")).map((m) => m.height);
+        runs.push({ frame: frameNow, content, reports });
+        await own.close();
+      }
+    } finally {
+      await context.unroute(late);
+    }
+    const short = runs.filter((r) => r.frame < r.content);
+    const ok = short.length === 0 && runs.every((r) => r.content === 660);
+    const shown = (short.length ? short : runs.slice(0, 2)).map((r) => `frame ${r.frame}/content ${r.content} ${JSON.stringify(r.reports)}`);
+    return [ok, `short in ${short.length}/10; ${short.length ? "short" : "e.g."}: ${shown.join("; ")}`];
   });
 
   // (d) before any deliberate violation: everything above is the frame's ordinary life.
