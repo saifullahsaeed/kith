@@ -114,6 +114,26 @@ describe("what decides whether the canvas is over the window", () => {
     await waitFor(() => expect(useBoardOverlay.getState().canvas).toBeNull());
   });
 
+  it("takes the keyboard from the chat it covers, so Esc closes it, and gives it back after", async () => {
+    // The composer under it keeps focus otherwise, and its editor claims Escape for itself.
+    const editor = document.createElement("div");
+    editor.tabIndex = 0;
+    editor.addEventListener("keydown", (event) => event.key === "Escape" && event.preventDefault());
+    document.body.appendChild(editor);
+    editor.focus();
+    const { container } = render(<BoardOverlay />);
+    showCanvasIn("", { slug: "sign-in" });
+    await screen.findByText("Sign in");
+
+    expect(container.contains(document.activeElement)).toBe(true);
+    act(() => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => expect(container.firstChild).toBeNull());
+    expect(document.activeElement).toBe(editor);
+    editor.remove();
+  });
+
   it("follows the pane's own canvas switch", async () => {
     render(<BoardOverlay />);
     showCanvasIn("", { slug: "sign-in" });

@@ -10,7 +10,7 @@
  * each use Escape to step back and mark it handled first.
  */
 import { X } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { CanvasPane } from "@/components/canvas/canvas-pane";
 import { useBoardOverlay, WINDOW_HOST } from "@/lib/design/board-overlay";
@@ -18,6 +18,17 @@ import { useBoardOverlay, WINDOW_HOST } from "@/lib/design/board-overlay";
 export function BoardOverlay() {
   const open = useBoardOverlay((state) => state.canvas !== null);
   const hide = useBoardOverlay((state) => state.hide);
+  const root = useRef<HTMLDivElement | null>(null);
+
+  // It covers the chat, so it takes the keyboard from it: left in the composer under it, keys
+  // would type into a box no one can see, and its editor claims Escape before this sees it.
+  // Given back to whatever had it once it closes.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    root.current?.focus({ preventScroll: true });
+    return () => before?.focus({ preventScroll: true });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -31,7 +42,7 @@ export function BoardOverlay() {
   if (!open) return null;
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col bg-background">
+    <div ref={root} tabIndex={-1} className="absolute inset-0 z-40 flex flex-col bg-background outline-none">
       {/* A full-window overlay covers the app header, so it inherits the header's obligation:
           reserve the traffic lights' room, and be draggable like a title bar. See the contract
           in `index.css` — "New full-window overlay? It needs .window-controls-gap on its top
