@@ -8,11 +8,14 @@
  *
  * **Attributes.** `class` becomes `className` and `for` becomes `htmlFor`. An `on*` attribute
  * (`onClick`, which HTML spells `onclick`) binds a handler: its value must be a hole that names a
- * function. A literal boolean attribute (`<button disabled>`) keeps its HTML meaning. A literal
- * `value` or `checked` on an `<input>` is its starting value, not a controlled one: Preact
- * re-applies `value`/`checked` on every redraw, which would undo what he typed or ticked.
+ * function, and events mean what they mean in React (as preact/compat has them): `onChange` on a
+ * text field or `<textarea>` fires as he types (`input`), and `onDoubleClick` is `dblclick`.
+ * A literal boolean attribute (`<button disabled>`) keeps its HTML meaning. A literal `value` or
+ * `checked` on an `<input>`, and a literal `value` on a `<textarea>` or `<select>`, is where it
+ * starts, not where it is held: Preact re-applies `value`/`checked` on every redraw, which would
+ * undo what he typed, ticked or picked. A hole-bound one stays controlled.
  */
-import { Component, Fragment, h, type ComponentChild, type ComponentChildren } from "preact";
+import { Component, Fragment, h, type ComponentChild, type ComponentChildren, type VNode } from "preact";
 import { DCLogic, describe, hostOf, type LogicClass, type Props, type State } from "./component";
 import { SELF, bind, hasHole, interpolate, type Scope } from "./holes";
 import type { TNode, Attr } from "./template";
@@ -92,12 +95,37 @@ const fileOf = (url: string) => decodeURIComponent(new URL(url).pathname.split("
 
 const camel = (name: string) => name.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
-/** Literal attributes that are an `<input>`'s starting state, under the name that leaves it his. */
-const INPUT_DEFAULTS: Record<string, string> = { value: "defaultValue", checked: "defaultChecked" };
+/**
+ * Literal attributes that are a field's starting state, under the name that leaves it his. A
+ * `<select>` has no `defaultValue`: `toVNodes` turns it into its matching option's `selected`.
+ */
+const DEFAULTS: Record<string, Record<string, string>> = {
+  input: { value: "defaultValue", checked: "defaultChecked" },
+  textarea: { value: "defaultValue" },
+  select: { value: "defaultValue" },
+};
+
+/** Inputs whose `onChange` is the DOM's `change` in React too; every other one fires as he types. */
+const CHANGE_INPUTS = /^(checkbox|radio|file)$/i;
+
+/** React's names for events the DOM spells differently (HTML has already lowercased them). */
+const EVENT_NAMES: Record<string, string> = { ondoubleclick: "ondblclick" };
+
+type Handler = (...args: unknown[]) => unknown;
+
+/** The DOM event prop a template's `on*` attribute binds, on this element. */
+function eventProp(name: string, tag: string, type: unknown): string {
+  if (name === "onchange" && (tag === "textarea" || (tag === "input" && !CHANGE_INPUTS.test(String(type ?? ""))))) {
+    return "oninput";
+  }
+  return EVENT_NAMES[name] ?? name;
+}
 
 function elementProps(tag: string, attrs: Attr[], scope: Scope, ctx: Ctx): Record<string, unknown> {
   const holeReport = (message: string) => ctx.report("hole", message);
   const props: Record<string, unknown> = {};
+  const typeAttr = tag === "input" ? attrs.find((a) => a.name === "type") : undefined;
+  const type = typeAttr ? bind(typeAttr.value, scope, () => {}) : undefined;
   for (const { name, value } of attrs) {
     if (name === "ref") continue; // Preact would call or assign to it.
     if (name.length > 2 && name.startsWith("on")) {
@@ -106,16 +134,55 @@ function elementProps(tag: string, attrs: Attr[], scope: Scope, ctx: Ctx): Recor
         continue;
       }
       const handler = bind(value, scope, holeReport);
-      if (typeof handler === "function") props[name] = handler;
-      else if (handler !== undefined && handler !== null) holeReport(`${name}="${value}" is a ${typeof handler}, not a function`);
+      if (typeof handler === "function") {
+        const prop = eventProp(name, tag, type);
+        const before = props[prop] as Handler | undefined;
+        // `onChange` and `onInput` on one text field both land on `input`: run both.
+        props[prop] = before
+          ? (...args: unknown[]) => {
+              before(...args);
+              return (handler as Handler)(...args);
+            }
+          : handler;
+      } else if (handler !== undefined && handler !== null) {
+        holeReport(`${name}="${value}" is a ${typeof handler}, not a function`);
+      }
       continue;
     }
     const literal = !hasHole(value);
     const bound = BOOLEAN.has(name) && literal ? true : bind(value, scope, holeReport);
-    const prop = (literal && tag === "input" && INPUT_DEFAULTS[name]) || PROP_NAMES[name] || name;
+    const prop = (literal && DEFAULTS[tag]?.[name]) || PROP_NAMES[name] || name;
     props[prop] = bound;
   }
   return props;
+}
+
+const childList = (children: unknown): unknown[] => (Array.isArray(children) ? children : [children]);
+
+/** An option's value as the DOM reads it: its `value`, else its text, whitespace collapsed. */
+function optionValue(option: VNode<Record<string, unknown>>): string {
+  if (option.props.value !== undefined && option.props.value !== null) return String(option.props.value);
+  const text = childList(option.props.children)
+    .map((c) => (typeof c === "string" || typeof c === "number" ? String(c) : ""))
+    .join("");
+  return text.replace(/\s+/g, " ").trim();
+}
+
+/** Marks the first option (in groups and loops too) whose value is `value` as `selected`. */
+function selectOption(children: unknown[], value: string): boolean {
+  for (const child of children) {
+    if (!child || typeof child !== "object" || !("props" in child)) continue;
+    const vnode = child as VNode<Record<string, unknown>>;
+    if (vnode.type === "option") {
+      if (optionValue(vnode) === value) {
+        vnode.props.selected = true;
+        return true;
+      }
+    } else if ((vnode.type === "optgroup" || vnode.type === Fragment) && selectOption(childList(vnode.props.children), value)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function renderFor(node: Extract<TNode, { t: "for" }>, scope: Scope, ctx: Ctx): ComponentChild[] {
@@ -180,9 +247,17 @@ export function toVNodes(nodes: TNode[], scope: Scope, ctx: Ctx): ComponentChild
       case "text":
         out.push(interpolate(node.text, scope, (m) => ctx.report("hole", m)));
         break;
-      case "el":
-        out.push(h(node.tag, elementProps(node.tag, node.attrs, scope, ctx), ...toVNodes(node.children, scope, ctx)));
+      case "el": {
+        const props = elementProps(node.tag, node.attrs, scope, ctx);
+        const children = toVNodes(node.children, scope, ctx);
+        if (node.tag === "select" && "defaultValue" in props) {
+          // Selected once, as an option attribute would be: Preact sets `selected` only when it changes.
+          selectOption(children, String(props.defaultValue));
+          delete props.defaultValue;
+        }
+        out.push(h(node.tag, props, ...children));
         break;
+      }
       case "if":
         out.push(bind(node.value, scope, (m) => ctx.report("hole", m)) ? h(Fragment, null, ...toVNodes(node.children, scope, ctx)) : null);
         break;

@@ -475,6 +475,115 @@ describe("the .dc.html runtime", () => {
     expect(dc.errors).toEqual([]);
   });
 
+  it("onChange on a text field fires as he types, as in React, and a checkbox's still on change", async () => {
+    load(`
+      <x-dc>
+        <input id="q" value="{{q}}" onChange="{{setQ}}">
+        <textarea id="t" onChange="{{setNote}}"></textarea>
+        <input id="c" type="checkbox" onChange="{{tick}}">
+        <p id="echo">{{q}}|{{note}}|{{ticks}}</p>
+        <button id="other" onClick="{{other}}">{{n}}</button>
+      </x-dc>
+      ${logic(`class Component extends DCLogic {
+        state = { q: "", note: "", ticks: 0, n: 0 };
+        renderVals() {
+          return {
+            ...this.state,
+            setQ: (e) => this.setState({ q: e.target.value }),
+            setNote: (e) => this.setState({ note: e.target.value }),
+            tick: () => this.setState({ ticks: this.state.ticks + 1 }),
+            other: () => this.setState({ n: this.state.n + 1 }),
+          };
+        }
+      }`)}`);
+    const dc = boot();
+    await dc.ready;
+    const q = doc.querySelector("#q") as HTMLInputElement;
+    const note = doc.querySelector("#t") as HTMLTextAreaElement;
+
+    q.value = "hel";
+    q.dispatchEvent(new win.Event("input", { bubbles: true }));
+    note.value = "hi";
+    note.dispatchEvent(new win.Event("input", { bubbles: true }));
+    (doc.querySelector("#c") as HTMLInputElement).click();
+    await settle();
+    expect(text("#echo")).toBe("hel|hi|1");
+
+    // An unrelated redraw keeps what he typed: the state has it.
+    (doc.querySelector("#other") as HTMLButtonElement).click();
+    await settle();
+    expect(text("#other")).toBe("1");
+    expect(q.value).toBe("hel");
+    expect(dc.errors).toEqual([]);
+  });
+
+  it("onDoubleClick fires on a double click", async () => {
+    load(`
+      <x-dc><div id="d" onDoubleClick="{{open}}">{{count}}</div></x-dc>
+      ${logic(`class Component extends DCLogic {
+        state = { count: 0 };
+        renderVals() { return { count: this.state.count, open: () => this.setState({ count: this.state.count + 1 }) }; }
+      }`)}`);
+    const dc = boot();
+    await dc.ready;
+
+    doc.querySelector("#d")!.dispatchEvent(new win.MouseEvent("dblclick", { bubbles: true }));
+    await settle();
+    expect(text("#d")).toBe("1");
+  });
+
+  it("a literal value on a select or a textarea is where it starts, not where it is held", async () => {
+    load(`
+      <x-dc>
+        <select id="s" value="b"><option>a</option><option value="b">B</option><option value="c">C</option></select>
+        <textarea id="t" value="start"></textarea>
+        <button id="b" onClick="{{bump}}">{{n}}</button>
+      </x-dc>
+      ${logic(`class Component extends DCLogic {
+        state = { n: 0 };
+        renderVals() { return { n: this.state.n, bump: () => this.setState({ n: this.state.n + 1 }) }; }
+      }`)}`);
+    const dc = boot();
+    await dc.ready;
+    const select = doc.querySelector("#s") as HTMLSelectElement;
+    const area = doc.querySelector("#t") as HTMLTextAreaElement;
+    expect(select.value).toBe("b");
+    expect(area.value).toBe("start");
+
+    select.value = "c";
+    select.dispatchEvent(new win.Event("change", { bubbles: true }));
+    area.value = "typed";
+    (doc.querySelector("#b") as HTMLButtonElement).click();
+    await settle();
+    expect(text("#b")).toBe("1");
+    expect(select.value).toBe("c");
+    expect(area.value).toBe("typed");
+    expect(dc.errors).toEqual([]);
+  });
+
+  it("gives up on an import that never answers, after 8 seconds, so ready still resolves", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn((_url: string, _init?: { signal?: AbortSignal }) => new Promise(() => {}));
+      frameFetch().fetch = fetch;
+      load(`<x-dc><p id="p">here</p><dc-import name="Slow"></dc-import></x-dc>`);
+      const dc = boot();
+      let ready = false;
+      void dc.ready.then(() => (ready = true));
+
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(ready).toBe(false);
+      for (let i = 0; i < 5 && !ready; i++) await vi.advanceTimersByTimeAsync(2000);
+
+      expect(ready).toBe(true);
+      expect(text("#p")).toBe("here");
+      expect(dc.errors).toEqual([{ kind: "import", message: expect.stringContaining("8s") }]);
+      expect(fetch.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("test_helmet_moves_to_head", async () => {
     load(`
       <x-dc>

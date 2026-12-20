@@ -10,7 +10,7 @@
  * - `setProps(props)` merges into the root component's `this.props` and redraws. Calls that come
  *   before the first draw are kept for it.
  * - `ready` resolves once the first draw is done and every `<dc-import>` it started has arrived
- *   or failed. It always resolves.
+ *   or failed. It always resolves: an import that takes longer than `IMPORT_TIMEOUT_MS` fails.
  * - `errors`: `{kind: "hole"|"props"|"import"|"script", message}`, each distinct one once, at most
  *   `MAX_ERRORS`. Each is also announced as a `dc:error` event on the window, for the bridge.
  * - `define(name, factory)`: what the compiled logic calls (see `component.ts`).
@@ -34,6 +34,9 @@ export interface DCApi {
 }
 
 export const MAX_ERRORS = 50;
+
+/** How long a `<dc-import>` may take to arrive before it is given up as an `import` error. */
+export const IMPORT_TIMEOUT_MS = 8000;
 
 type Win = Window & typeof globalThis & { __dc?: DCApi };
 
@@ -135,15 +138,37 @@ async function fetchDef(frame: Frame, url: string, name: string): Promise<Def> {
   const file = `${name}.dc.html`;
   const shown = `<dc-import name="${name}">`;
   if (typeof win.fetch !== "function") throw new Error(`${shown}: this frame can't fetch ${file}`);
-  let response: Response;
+  const controller = typeof win.AbortController === "function" ? new win.AbortController() : undefined;
+
+  const arrive = async () => {
+    let response: Response;
+    try {
+      // `no-cache` revalidates, so an edited sibling shows when the frame reloads.
+      response = await win.fetch(url, { cache: "no-cache", signal: controller?.signal });
+    } catch (error) {
+      throw new Error(`${shown}: ${file} couldn't be fetched (${describe(error)})`);
+    }
+    if (!response.ok) throw new Error(`${shown}: ${file} answered ${response.status}`);
+    return response.text();
+  };
+  // A fetch (or its body) that never ends would hold `ready` forever. The timer is the frame's,
+  // and it rejects on its own, since a fetch may not heed the abort.
+  let timer: number | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = win.setTimeout(() => {
+      controller?.abort();
+      reject(new Error(`${shown}: ${file} didn't arrive within ${IMPORT_TIMEOUT_MS / 1000}s`));
+    }, IMPORT_TIMEOUT_MS);
+  });
+  const arriving = arrive();
+  arriving.catch(() => {}); // Lost the race to the timer: its rejection is already reported.
+  let text: string;
   try {
-    // `no-cache` revalidates, so an edited sibling shows when the frame reloads.
-    response = await win.fetch(url, { cache: "no-cache" });
-  } catch (error) {
-    throw new Error(`${shown}: ${file} couldn't be fetched (${describe(error)})`);
+    text = await Promise.race([arriving, late]);
+  } finally {
+    win.clearTimeout(timer);
   }
-  if (!response.ok) throw new Error(`${shown}: ${file} answered ${response.status}`);
-  const doc = new win.DOMParser().parseFromString(await response.text(), "text/html");
+  const doc = new win.DOMParser().parseFromString(text, "text/html");
   const parts = findComponent(doc);
   if (!parts) throw new Error(`${shown}: ${file} has no <x-dc> template`);
   hoistHelmets(parts.root, win.document.head);
