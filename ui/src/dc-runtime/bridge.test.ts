@@ -342,28 +342,54 @@ describe("what a frame reports as the parent sizes it", () => {
     expect(heights()).toEqual([916, 616, 1216, 716]);
   });
 
-  it("comes to rest when a followed page grows with its frame, at any multiple", () => {
+  it("comes to rest when a followed page grows with its frame, at any multiple, and stays there", () => {
     // Two `min-height: 100vh` sections under `body{margin:0}`: twice the frame. In Chromium,
     // followed, it went 1800, 3600, 7200, 12000 and stuck at the canvas's cap.
-    content((v) => 2 * v);
+    let extra = 0;
+    content((v) => 2 * v + extra);
     stop = start(win, post);
     mode(true);
     followed();
     expect(heights()).toEqual([1800]);
+    // A late image, a font swap, a ticking line: the content moves while the frame does not. Every
+    // one of those is still taller than the frame, and none may start the climb again.
+    for (const step of [50, -20, 400]) {
+      extra = step;
+      measure();
+      followed();
+    }
+    expect(heights()).toEqual([1800]);
+    // Until the viewport is set to anything but our own report: then the page's height there is news.
+    resize(600);
+    expect(heights()).toEqual([1800, 1200 + 400]);
   });
 
-  it("comes to rest for a screen one viewport tall, and still reports the content's own growth", () => {
+  it("comes to rest for a screen one viewport tall, and a small shrink does not grow it", () => {
     // In Chromium, followed, this climbed 30px a round to 9930 in two and a half seconds.
-    let extra = 0;
+    let extra = 100;
     content((v) => 8 + v + extra, "margin: 8px");
     stop = start(win, post);
     mode(true);
     followed();
-    expect(heights()).toEqual([916]);
-    extra = 100;
+    expect(heights()).toEqual([1016]);
+    // 50px less content is still taller than the frame (the frame + 66): nothing larger is reported.
+    extra = 50;
     measure();
     followed();
-    expect(heights()).toEqual([916, 916 + 100 + 16]);
+    expect(heights()).toEqual([1016]);
+  });
+
+  it("still reports the content's own growth in a followed page that is not bound to its viewport", () => {
+    let open = false;
+    content(() => (open ? 700 : 500));
+    stop = start(win, post);
+    mode(true);
+    followed();
+    expect(heights()).toEqual([500]);
+    open = true;
+    measure();
+    followed();
+    expect(heights()).toEqual([500, 700]);
   });
 
   it("still reports a followed page's own changes when it shrinks", () => {

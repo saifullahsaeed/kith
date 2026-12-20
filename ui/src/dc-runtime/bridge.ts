@@ -234,16 +234,19 @@ export function start(window_: Window, post?: Post): () => void {
   let follow = false;
   /** The viewport's height at the last measure. */
   let viewport = -1;
-  /** In a followed frame, the measure that showed the page grows with its viewport, while it holds. */
-  let bound: number | null = null;
+  /** A followed frame's page was still taller once the viewport reached our last report. */
+  let held = false;
   /**
    * A fixed frame reports every height it measures: the parent resizing it is the page's real
    * height at that size, and its overflow. A followed frame is sized to each report, so a page
    * that grows with its viewport (`min-height: 100vh` under a margin, two 100vh sections: any
    * multiple) would grow it every round, to the canvas's cap. So when the viewport has just been
-   * set to our own last report and the content is still taller, the page is bound to its viewport:
-   * nothing larger is reported until the viewport is set to something else. The content's own
-   * changes, at a viewport that did not move, are still reported, growing or shrinking.
+   * set to our own last report and the content is still taller, the page is bound to its viewport,
+   * and nothing larger is reported until the viewport is set to something else. That covers the
+   * content's own changes while it is held too (a late image, a font swap, a ticking line): each is
+   * still taller than the frame, and reporting it would start the climb again. A bound page already
+   * overflows its frame, so more of it lost below is not new. A measure below the last report is
+   * still reported; so is every change of a followed page that is not bound.
    */
   const reportSize = () => {
     // While `support.js` holds the template cloaked (`support.ts` adds this style at boot and takes
@@ -252,17 +255,11 @@ export function start(window_: Window, post?: Post): () => void {
     if (doc.querySelector("style[data-dc-cloak]")) return;
     const height = contentHeight(win);
     const now = win.innerHeight;
-    const moved = now !== viewport;
-    viewport = now;
-    if (follow) {
-      if (moved) {
-        bound = now === lastHeight && height > lastHeight ? height : null;
-        if (bound !== null) return;
-      } else if (bound !== null) {
-        if (height === bound) return;
-        bound = null;
-      }
+    if (now !== viewport) {
+      viewport = now;
+      held = follow && now === lastHeight && height > lastHeight;
     }
+    if (held && height > lastHeight) return;
     if (!(height > 0) || height === lastHeight) return;
     lastHeight = height;
     out({ type: "size", height });
@@ -270,8 +267,9 @@ export function start(window_: Window, post?: Post): () => void {
   const setFollow = (on: boolean) => {
     if (on === follow) return;
     follow = on;
-    bound = null;
-    // Turned off, a held-back height is the page's real one now; turned on, nothing changes.
+    // Judge the page afresh at the viewport it has now: turned off, a held-back height is the
+    // page's real one; turned on with the frame already at our report, the page may be bound.
+    viewport = -1;
     reportSize();
   };
   let observer: ResizeObserver | undefined;

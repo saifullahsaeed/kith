@@ -581,21 +581,31 @@ try {
     return [ok, `reports ${JSON.stringify(shown)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px`];
   });
 
-  await check("h6 a followed page twice its viewport's height comes to rest (any multiple, not only +margin)", async () => {
+  await check("h6 a followed page twice its viewport's height comes to rest (any multiple), and stays there when its content changes", async () => {
     const own = await context.newPage();
     watch(own, log);
     await openParent(own, SERVER, [{ id: "twice", src: `${frameBase}Twice.html`, w: 800, h: 900, follow: true }]);
-    await frameOf(own, "twice");
+    const twice = await frameOf(own, "twice");
     await until("a size from the page", async () => (await fromFrame(own, "twice", "size")).length > 0, 5000);
     await sleep(1500);
     const reports = (await fromFrame(own, "twice", "size")).map((m) => m.height);
     await sleep(700);
     const later = (await fromFrame(own, "twice", "size")).length - reports.length;
     const frameNow = await own.evaluate(() => document.querySelector("#twice").getBoundingClientRect().height);
+    // At rest, the content changes while the frame does not (a late image, a font swap): 50px more.
+    await twice.evaluate(() => {
+      const more = document.createElement("div");
+      more.style.height = "50px";
+      document.body.appendChild(more);
+    });
+    await sleep(1200);
+    const after = (await fromFrame(own, "twice", "size")).map((m) => m.height).slice(reports.length + later);
+    const frameAfter = await own.evaluate(() => document.querySelector("#twice").getBoundingClientRect().height);
     await own.close();
     const last = reports.at(-1);
-    const ok = later === 0 && reports.length <= 2 && last >= 1800 && last <= 1850 && frameNow === last;
-    return [ok, `reports ${JSON.stringify(reports.length > 12 ? [...reports.slice(0, 6), "…", ...reports.slice(-3)] : reports)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px`];
+    const ok = later === 0 && reports.length <= 2 && last >= 1800 && last <= 1850 && frameNow === last && after.length === 0 && frameAfter === last;
+    const list = (xs) => JSON.stringify(xs.length > 12 ? [...xs.slice(0, 6), "…", ...xs.slice(-3)] : xs);
+    return [ok, `reports ${list(reports)} (${reports.length})${later ? `, and ${later} more since` : ""}; frame ${frameNow}px; after 50px more content: reports ${list(after)}, frame ${frameAfter}px`];
   });
 
   await check("h7 a frame the parent resizes but does not follow reports each real height (900 -> 600 -> 1200)", async () => {
