@@ -477,6 +477,21 @@ def test_the_frame_route_needs_no_token_but_the_others_do(client, headers, canva
     assert client.get("/api/canvases", headers=headers).status_code == 200
 
 
+def test_the_window_reads_an_artboards_props_through_its_ticket(client, headers, canvas):
+    """Tweaks reads `data-props` from the artboard as its frame is served: a plain same-origin
+    fetch, no token, with the attribute as the file wrote it (`&#39;` and all)."""
+    props = '{"accent": {"editor": "color", "default": "#EBB65C"}, "q": {"default": "it&#39;s"}}'
+    (canvas.folder / "Card.dc.html").write_text(
+        f"<x-dc><p>{{{{q}}}}</p></x-dc>\n<script type=\"text/x-dc\" data-dc-script data-props='{props}'>class Component extends DCLogic {{}}</script>"
+    )
+    ticket = _ticket(client, headers, slug=canvas.slug)
+
+    answer = client.get(ticket["base"] + "Card.dc.html")
+
+    assert answer.status_code == 200
+    assert f"data-props='{props}'" in answer.get_data(as_text=True)
+
+
 def test_a_cross_site_request_is_refused_even_with_the_token(client, headers, canvas):
     ticket = _ticket(client, headers, slug=canvas.slug)
 

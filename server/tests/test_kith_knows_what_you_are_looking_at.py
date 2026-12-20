@@ -218,6 +218,12 @@ def test_the_newest_message_is_sent_once_with_its_line(db, client, started, monk
     # `canvas read` finds the same view.
     assert canvas_view.latest(conversation) == VIEW
 
+    # The next message is sent with another tab in front: he is not looking at the canvas now.
+    conversations.record(db, conversation, "assistant", "denser now")
+    _send(client, "and the copy?", None, conversation)  # type: ignore[arg-type]
+    assert canvas_view.latest(conversation) is None
+    assert _users(started[-1]())[-1] == "and the copy?"
+
 
 def test_the_first_message_is_sent_with_its_line(db, client, started, monkeypatch):
     monkeypatch.setattr(route, "AGENT_DB_PATH", db)

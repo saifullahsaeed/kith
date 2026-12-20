@@ -1512,8 +1512,8 @@ def chat(payload):
         # Kept beside his words, not in them: the transcript and the sidebar show what he wrote,
         # and the model reads it as one line ahead of them (`canvas_view`).
         view = canvas_view.parse(payload.get("canvasView"))
+        canvas_view.remember(conversation_id, view)
         if view:
-            canvas_view.remember(conversation_id, view)
             extra = {**(extra or {}), "canvas": view}
         conversations.record(AGENT_DB_PATH, conversation_id, "user", latest, extra=extra)
         # The message as the model reads it. Made from the recorded words and the recorded view by

@@ -154,13 +154,16 @@ def prefixed(view: Any, text: str) -> str:
     return f"{head}\n\n{text}" if head else text
 
 
-def remember(conversation_id: str, view: dict) -> None:
-    """Keep a conversation's newest view, for `canvas read`."""
-    kept = parse(view)
-    if not conversation_id or kept is None:
+def remember(conversation_id: str, view: dict | None) -> None:
+    """Keep a conversation's newest view, for `canvas read`. A message with no view (another tab
+    was in front) forgets the last one: he is not looking at the canvas now."""
+    if not conversation_id:
         return
+    kept = parse(view)
     with _lock:
         _latest.pop(conversation_id, None)
+        if kept is None:
+            return
         _latest[conversation_id] = kept
         while len(_latest) > KEPT:
             _latest.popitem(last=False)
