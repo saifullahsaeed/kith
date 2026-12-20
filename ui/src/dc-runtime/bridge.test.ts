@@ -486,6 +486,71 @@ describe("what a frame reports as the parent sizes it", () => {
     expect(heights()).toEqual([1800, 3600, 7200]);
   });
 
+  /** A canvas that applies late: by the time it sizes the frame to a report, the page has drawn `frames` more frames. */
+  const lateRound = (animate: () => void, frames = 3) => {
+    const target = heights().at(-1)!;
+    for (let k = 0; k < frames; k++) {
+      animate();
+      layout();
+    }
+    resize(target);
+  };
+
+  it("holds an animating bound page below the cap when the canvas applies late", () => {
+    // Twice.html plus a CSS height animation. In Chromium, under a parent applying on its next
+    // frame, every report was outrun by the next before the follow landed: no follow ever matched,
+    // and the frame climbed to the cap, then posted about 120 sizes a second.
+    let tick = 0;
+    content((v) => 2 * v + ((tick * 37) % 120));
+    begin();
+    mode(true);
+    for (let round = 0; round < 20; round++) lateRound(() => tick++);
+    const settled = heights().length;
+    expect(Math.max(...heights())).toBeLessThan(6000);
+    expect(settled).toBeLessThanOrEqual(4);
+    for (let round = 0; round < 20; round++) lateRound(() => tick++);
+    expect(heights().length).toBe(settled);
+  });
+
+  it("sends an animating page's changes at most once per round trip", () => {
+    // Not bound: its own animation, 0 to 119px, every frame.
+    let tick = 0;
+    content(() => 500 + ((tick * 37) % 120));
+    begin();
+    mode(true);
+    const start = heights().length;
+    for (let round = 0; round < 20; round++) lateRound(() => tick++);
+    expect(heights().length - start).toBeGreaterThan(0);
+    expect(heights().length - start).toBeLessThanOrEqual(20);
+  });
+
+  it("counts a follow that zoom rounds a pixel short as a follow", () => {
+    // At some zooms the frame sized to 1800 has an innerHeight of 1799.
+    Object.defineProperty(win, "innerHeight", { configurable: true, get: () => viewport - 1 });
+    content((v) => 2 * (v - 1));
+    begin();
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1798, 3594]);
+  });
+
+  it("sends what changed while it waited once the canvas has not followed in 500ms", () => {
+    vi.useFakeTimers();
+    let extra = 0;
+    content(() => 500 + extra);
+    begin();
+    mode(true);
+    extra = 100;
+    layout();
+    extra = 150;
+    layout();
+    extra = 200;
+    layout();
+    expect(heights()).toEqual([500, 600]);
+    vi.advanceTimersByTime(500);
+    expect(heights()).toEqual([500, 600, 700]);
+  });
+
   it("takes the mode from the parent only: a page cannot switch the guard on, or off", () => {
     content((v) => 2 * v);
     begin();

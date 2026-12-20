@@ -234,27 +234,47 @@ export function start(window_: Window, post?: Post): () => void {
   let follow = false;
   /** The viewport's height at the last measure. Kept fresh by `resize`, which every resize fires. */
   let viewport = -1;
+  /** The content's height at the last measure, reported or not (-1: judge the next one afresh). */
+  let measured = -1;
   /**
    * In a followed frame: follows in a row (the viewport set to our last report) that found the page
    * still taller. At `BOUND` the page is bound to its viewport.
    */
   let overshoots = 0;
+  /** A followed frame's report is out and the canvas has not sized the frame to it yet. */
+  let awaiting = false;
+  let giveUp: ReturnType<typeof setTimeout> | undefined;
+  const endWait = () => {
+    awaiting = false;
+    if (giveUp !== undefined) clearTimeout(giveUp);
+    giveUp = undefined;
+  };
   /**
    * A fixed frame reports every height it measures: the parent resizing it is the page's real
-   * height at that size, and its overflow. A followed frame is sized to each report, so a page
-   * that grows with its viewport (`min-height: 100vh` under a margin, two 100vh sections: any
-   * multiple) would grow it every round, to the canvas's cap.
+   * height at that size, and its overflow. Nothing below applies to it.
    *
-   * So a follow is judged: the viewport has just been set to our last report, and the content is
-   * still taller (an overshoot) or not. One overshoot can be chance, content that grew in the same
-   * frame as the follow (a late image), so it is reported. Two follows in a row that overshoot mean
-   * the page grows with its viewport: it is held, and nothing larger is reported, whatever the
-   * content does meanwhile (a carousel, a ticking line), since a bound page already overflows its
-   * frame. A measure below the last report is still reported. The hold ends when the viewport is
-   * set to anything but our last report, when a follow finds the page fits, or on a mode message.
-   * A followed page that is not bound reports every change.
+   * A followed frame is sized to each report, so a page that grows with its viewport
+   * (`min-height: 100vh` under a margin, two 100vh sections: any multiple) would grow it every
+   * round, to the canvas's cap. So in a followed frame:
+   * - One report per round trip. After a report nothing more is sent until the canvas has sized
+   *   the frame to it (`FOLLOW_WAIT` at most); what changes meanwhile is measured, and goes in the
+   *   next report. A page that changes every frame (an animation) otherwise outruns the canvas,
+   *   and no follow ever lands on the report it answers.
+   * - A follow is the viewport set to our last report, within `NEAR` (zoom rounds it). It is
+   *   judged: an overshoot is the content still taller than the report, and taller than it was
+   *   just before the viewport moved. The second half keeps what changed while we waited (an image
+   *   that landed) from counting: the viewport did not do that.
+   * - One overshoot can be chance (an image laid out in the same frame as the follow), so it is
+   *   reported. Two follows in a row that overshoot mean the page grows with its viewport: it is
+   *   held, and nothing larger is reported, whatever the content does meanwhile (a carousel, an
+   *   animation), since a bound page already overflows its frame. A measure below the report is
+   *   still reported. The hold ends when the viewport is set to anything but our report, when a
+   *   follow finds the page fits, or on a mode message. A page that is not bound reports every
+   *   change of more than `NEAR`.
    */
   const BOUND = 2;
+  const NEAR = 2;
+  const FOLLOW_WAIT = 500;
   const reportSize = () => {
     // While `support.js` holds the template cloaked (`support.ts` adds this style at boot and takes
     // it away once drawn), the page is an empty body: its height means nothing, and a page frame
@@ -262,20 +282,43 @@ export function start(window_: Window, post?: Post): () => void {
     if (doc.querySelector("style[data-dc-cloak]")) return;
     const height = contentHeight(win);
     const now = win.innerHeight;
+    const before = measured;
+    measured = height;
+    if (!follow) {
+      viewport = now;
+      if (!(height > 0) || height === lastHeight) return;
+      lastHeight = height;
+      out({ type: "size", height });
+      return;
+    }
     if (now !== viewport) {
       viewport = now;
-      overshoots = follow && now === lastHeight && height > lastHeight ? overshoots + 1 : 0;
+      if (lastHeight > 0 && Math.abs(now - lastHeight) <= NEAR) {
+        endWait();
+        const overshot = height > lastHeight + NEAR && height > before + NEAR;
+        overshoots = overshot ? overshoots + 1 : 0;
+      } else overshoots = 0;
     }
+    if (awaiting) return;
     if (overshoots >= BOUND && height > lastHeight) return;
-    if (!(height > 0) || height === lastHeight) return;
+    if (!(height > 0) || Math.abs(height - lastHeight) <= NEAR) return;
     lastHeight = height;
     out({ type: "size", height });
+    if (Math.abs(now - height) <= NEAR) return; // the frame is that size already: no round trip
+    awaiting = true;
+    giveUp = setTimeout(() => {
+      giveUp = undefined;
+      awaiting = false;
+      reportSize();
+    }, FOLLOW_WAIT);
   };
   /** Every mode message starts the judgment afresh, at the viewport the frame has now. */
   const setFollow = (on: boolean) => {
+    endWait();
     follow = on;
     overshoots = 0;
     viewport = -1;
+    measured = -1;
     reportSize();
   };
   let observer: ResizeObserver | undefined;
@@ -322,6 +365,7 @@ export function start(window_: Window, post?: Post): () => void {
   // does not reach the window, so this listens on the document, in capture.
   listen(doc, "load", reportSize, true);
   undo.push(() => {
+    endWait();
     observer?.disconnect();
     children?.disconnect();
   });

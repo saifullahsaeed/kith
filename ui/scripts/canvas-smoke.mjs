@@ -27,7 +27,8 @@
  *   c = canvases.load('smoke')
  *   canvases.update('smoke', lambda i: L.add(i, [{'file': 'Home.dc.html'}, {'file': 'Card.dc.html'},
  *       {'file': 'Fill.html', 'fill': True}, {'file': 'Broken.dc.html'}, {'file': 'Tall.dc.html', 'fill': True},
- *       {'file': 'Twice.html', 'fill': True}, {'file': 'Plain.html', 'fill': True}, {'file': 'Late.html', 'fill': True}],
+ *       {'file': 'Twice.html', 'fill': True}, {'file': 'Plain.html', 'fill': True}, {'file': 'Late.html', 'fill': True},
+ *       {'file': 'TwiceAnim.html', 'fill': True}, {'file': 'TallRaf.html', 'fill': True}, {'file': 'TallCss.html', 'fill': True}],
  *       c.folder)[0])"
  *
  * `late.svg` is never written: the smoke answers it itself, late (see h9).
@@ -207,6 +208,70 @@ class Component extends DCLogic {
 </body>
 </html>
 `,
+  // Twice.html with a CSS height animation below it: bound to its viewport, and never still.
+  "TwiceAnim.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Twice, animated</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  section { min-height: 100vh; }
+  #anim { background: #cfc; animation: swing 0.6s infinite alternate linear; }
+  @keyframes swing { from { height: 0; } to { height: 120px; } }
+</style>
+</head>
+<body>
+<section style="background: #eef">one viewport</section>
+<section style="background: #efe">and another</section>
+<div id="anim"></div>
+</body>
+</html>
+`,
+  // A screen exactly one viewport tall, with a CSS height animation below it (0 to 60px and back).
+  "TallCss.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tall, CSS-animated</title>
+<style>
+  html, body { margin: 0; padding: 0; }
+  #anim { background: #cfc; animation: swing 0.4s infinite alternate linear; }
+  @keyframes swing { from { height: 0; } to { height: 60px; } }
+</style>
+</head>
+<body>
+<div style="min-height: 100vh">one screen</div>
+<div id="anim"></div>
+</body>
+</html>
+`,
+  // A screen one viewport tall under the body's margin, with a block whose height a script changes
+  // every frame (requestAnimationFrame), 0 to 120px and back each second: bound, and never still.
+  // A triangle, not a sine: a sine's flat top gives two frames alike, and a follow can land there.
+  "TallRaf.html": `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tall, animated</title>
+<style>#anim { background: #fcc; }</style>
+</head>
+<body>
+<div style="min-height: 100vh"><h1>One screen</h1></div>
+<div id="anim"></div>
+<script>
+  const anim = document.getElementById("anim");
+  const start = performance.now();
+  const step = (now) => {
+    const phase = ((now - start) % 1000) / 500;
+    anim.style.height = Math.round(120 * (phase < 1 ? phase : 2 - phase)) + "px";
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+</script>
+</body>
+</html>
+`,
   // A screen whose height follows the frame's: a root with min-height 100vh, under the body's
   // default 8px margin, so its content is always the frame's height + 16. No height is right for
   // a frame sized to its content; the frame must still come to rest, near the board's own height.
@@ -301,9 +366,11 @@ async function ticket() {
  * sizes a page frame; `window.__follow` can be changed mid-run. Before it follows a frame it tells
  * it so (`{type: "mode", follow: true}`, as `protocol.sendMode` does), on the frame's first message,
  * and holds sizes back a moment so the mode lands before the frame is resized. When it stops
- * holding it applies the latest size, never the one the first message carried.
+ * holding it applies the latest size, never the one the first message carried. `apply` says when
+ * it applies a size after that: at once ("sync"), on its next frame ("raf"), or a number of ms
+ * later; a late apply takes the latest size then. Like the canvas, it caps a frame at 6000px.
  */
-function parentPage(frames) {
+function parentPage(frames, apply = "sync") {
   const tags = frames
     .map(
       (f) =>
@@ -318,8 +385,24 @@ function parentPage(frames) {
   const told = new Set();
   const holding = new Set();
   const latest = {};
+  const due = new Set();
+  const WHEN = ${JSON.stringify(apply)};
+  window.__applies = {};
   const apply = (frame) => {
-    if (window.__follow.has(frame.id) && latest[frame.id] !== undefined) frame.style.height = latest[frame.id] + "px";
+    if (!window.__follow.has(frame.id) || latest[frame.id] === undefined) return;
+    frame.style.height = Math.min(6000, latest[frame.id]) + "px";
+    window.__applies[frame.id] = (window.__applies[frame.id] || 0) + 1;
+  };
+  const later = (frame) => {
+    if (WHEN === "sync") return apply(frame);
+    if (due.has(frame.id)) return;
+    due.add(frame.id);
+    const go = () => {
+      due.delete(frame.id);
+      apply(frame);
+    };
+    if (WHEN === "raf") requestAnimationFrame(go);
+    else setTimeout(go, WHEN);
   };
   addEventListener("message", (event) => {
     const frame = Array.from(document.querySelectorAll("iframe")).find((f) => f.contentWindow === event.source);
@@ -329,7 +412,7 @@ function parentPage(frames) {
     if (!frame || !window.__follow.has(id)) return;
     if (data && data.dc === 1 && data.type === "size") latest[id] = data.height;
     if (told.has(id)) {
-      if (!holding.has(id)) apply(frame);
+      if (!holding.has(id)) later(frame);
       return;
     }
     told.add(id);
@@ -351,9 +434,9 @@ ${tags}
  * refuses a frame from loopback inside a page with no address space of its own, so nothing would
  * load at all. The JSON at `/api/health` is replaced wholesale; only its origin is kept.
  */
-async function openParent(page, origin, frames) {
+async function openParent(page, origin, frames, apply = "sync") {
   await page.goto(`${origin}/api/health`);
-  await page.setContent(parentPage(frames));
+  await page.setContent(parentPage(frames, apply));
 }
 
 /** Console lines, page errors and requests of one page, each stamped with the phase it came in. */
@@ -733,6 +816,93 @@ try {
     const shown = (short.length ? short : runs.slice(0, 2)).map((r) => `frame ${r.frame}/content ${r.content} ${JSON.stringify(r.reports)}`);
     return [ok, `short in ${short.length}/10 (at most 1 allowed, R33); ${short.length ? "short" : "e.g."}: ${shown.join("; ")}`];
   });
+
+  /**
+   * A followed page that is bound to its viewport and animates: it rests below the cap, posts few
+   * sizes once at rest, and never more than one per round trip (R34). Before R34 it raced the
+   * parent: whether it rested or climbed to the cap (then posting about 120 sizes a second) was
+   * timing, so the per-trip count is the check that does not depend on luck. Each run is its own
+   * page, at the top, so it is drawn.
+   */
+  const animated = async (ctx, file, apply, moving) => {
+    const own = await ctx.newPage();
+    watch(own, log);
+    await openParent(own, SERVER, [{ id: "anim", src: `${frameBase}${file}`, w: 800, h: 900, follow: true }], apply);
+    const frame = await frameOf(own, "anim");
+    await until("a size from the page", async () => (await fromFrame(own, "anim", "size")).length > 0, 5000);
+    const alive = await moving(frame);
+    await sleep(2500);
+    const settled = (await fromFrame(own, "anim", "size")).length;
+    await sleep(2000);
+    const reports = (await fromFrame(own, "anim", "size")).map((m) => m.height);
+    const frameNow = await own.evaluate(() => document.querySelector("#anim").getBoundingClientRect().height);
+    const applies = await own.evaluate(() => window.__applies.anim || 0);
+    await own.close();
+    const after = reports.length - settled;
+    const top = Math.max(...reports);
+    // R34: one report per round trip. Every report after the first answers a resize the parent made
+    // (or the 500ms wait running out), so there are no more of them than applies, give or take a
+    // few. A bridge that sends each animated frame posts about two per apply under a 30ms parent.
+    const perTrip = reports.length - 1 <= applies + 3;
+    const ok = alive && top < 6000 && frameNow < 6000 && after < 20 && perTrip;
+    const shown = reports.length > 10 ? [...reports.slice(0, 5), "…", ...reports.slice(-3)] : reports;
+    return { ok, text: `[${apply === "sync" ? "sync" : apply === "raf" ? "next frame" : `${apply}ms`}] animating ${alive}; reports ${JSON.stringify(shown)} (${reports.length}) against ${applies} applies, ${after} in the 2s after settling; frame ${frameNow}px` };
+  };
+  const cssMoving = (frame) => frame.evaluate(() => document.getAnimations().length > 0);
+  const rafMoving = async (frame) => {
+    const a = await frame.evaluate(() => document.getElementById("anim").getBoundingClientRect().height);
+    await sleep(120);
+    const b = await frame.evaluate(() => document.getElementById("anim").getBoundingClientRect().height);
+    return a !== b;
+  };
+  const both = async (ctx, file, moving, applies) => {
+    const runs = [];
+    for (const apply of applies) runs.push(await animated(ctx, file, apply, moving));
+    return [runs.every((r) => r.ok), runs.map((r) => r.text).join(" | ")];
+  };
+
+  await check("h10 Twice + a CSS height animation, followed by a parent applying late, rests below 6000 and goes quiet", () =>
+    both(context, "TwiceAnim.html", cssMoving, ["raf", 30]),
+  );
+  await check("h11 Tall + a height animation (requestAnimationFrame, then CSS), followed by a parent applying late, rests below 6000 and goes quiet", async () => {
+    const [rafOk, raf] = await both(context, "TallRaf.html", rafMoving, ["raf", 30]);
+    const [cssOk, css] = await both(context, "TallCss.html", cssMoving, ["raf", 30]);
+    return [rafOk && cssOk, `rAF: ${raf} || CSS: ${css}`];
+  });
+
+  // h12: the same two pages in a sandboxed frame running in its own process, as Chromium does with
+  // site isolation for sandboxed frames: size messages and resizes cross processes. Its own browser.
+  {
+    const args = ["--site-per-process", "--enable-features=IsolateSandboxedIframes"];
+    let isolated;
+    try {
+      isolated = await chromium.launch({ channel: "chromium", args });
+    } catch {
+      isolated = await chromium.launch({ args });
+    }
+    try {
+      const ctx = await isolated.newContext({ viewport: { width: 1400, height: 2400 } });
+      const probe = await ctx.newPage();
+      await openParent(probe, SERVER, [{ id: "anim", src: `${frameBase}Plain.html`, w: 800, h: 900, follow: true }]);
+      await frameOf(probe, "anim");
+      const cdp = await ctx.newCDPSession(probe);
+      const { targetInfos } = await cdp.send("Target.getTargets");
+      const outOfProcess = targetInfos.some((t) => t.type === "iframe");
+      await probe.close();
+      if (!outOfProcess) {
+        console.log(`NOTE h12 skipped: with ${args.join(" ")} this Chromium still runs the sandboxed frame in the page's process`);
+      } else {
+        await check("h12 out of process (site-isolated sandboxed frame): both animated pages rest below 6000 and go quiet", async () => {
+          const [twiceOk, twice] = await both(ctx, "TwiceAnim.html", cssMoving, ["sync"]);
+          const [tallOk, tall] = await both(ctx, "TallRaf.html", rafMoving, ["sync"]);
+          const [cssOk, css] = await both(ctx, "TallCss.html", cssMoving, ["sync"]);
+          return [twiceOk && tallOk && cssOk, `frame is its own target; Twice ${twice} | Tall rAF ${tall} | Tall CSS ${css}`];
+        });
+      }
+    } finally {
+      await isolated.close();
+    }
+  }
 
   // (d) before any deliberate violation: everything above is the frame's ordinary life.
   await check("d  no console line mentions the Content Security Policy or Refused", async () => {

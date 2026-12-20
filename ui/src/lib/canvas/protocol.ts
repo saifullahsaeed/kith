@@ -161,6 +161,10 @@ export function send(frame: HTMLIFrameElement, message: ParentMessage): void {
  * sizing the frame to exactly the reported height: if you hold sizes back for a moment, apply the
  * latest when you stop, never one kept from an earlier message. Each mode message restarts the
  * bridge's judgment of the page (a bound page may grow one step), so do not send it on every render.
+ *
+ * In a followed frame the bridge sends one size per round trip: after a report it waits until the
+ * frame has been sized to it (within 2px), or 500ms, before it sends the next. A parent that skips
+ * applying a report slows the frame to one report every 500ms.
  */
 export function sendMode(frame: HTMLIFrameElement, follow: boolean): void {
   send(frame, { dc: 1, type: "mode", follow });
