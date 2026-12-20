@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { leavesCanvas } from "./canvas-frames";
+import { leavesCanvas, refusesSubFrame } from "./canvas-frames";
 
 const KITH = "http://127.0.0.1:8611";
 const frame = `${KITH}/api/canvas/frame/c1.abc/Home.dc.html?v=12%3A3`;
@@ -49,5 +49,21 @@ describe("every other frame is left to the rules it had", () => {
 
   it("does not take a look-alike for a canvas frame", () => {
     expect(leavesCanvas("http://127.0.0.1:8611.evil.test/api/canvas/frame/x/a.html", "https://e.test/", KITH)).toBe(false);
+  });
+});
+
+describe("a sub-frame navigation the window cannot place", () => {
+  /* Electron hands `will-frame-navigate` a null `frame` once the frame has navigated or gone. Read
+     as "not an artboard", an artboard's own navigation to the web went to the system browser. */
+  it("is refused when it has no frame to say where it is from", () => {
+    expect(refusesSubFrame(false, null, "https://evil.test/?d=secret", KITH)).toBe(true);
+    expect(refusesSubFrame(false, undefined, `${KITH}/api/canvas/frame/c1.abc/a.html`, KITH)).toBe(true);
+  });
+
+  it("is an artboard's rule when it has one, and not this rule's for the main frame", () => {
+    expect(refusesSubFrame(false, { url: frame }, "https://evil.test/", KITH)).toBe(true);
+    expect(refusesSubFrame(false, { url: frame }, `${KITH}/api/canvas/frame/c1.abc/b.html`, KITH)).toBe(false);
+    expect(refusesSubFrame(false, { url: "https://www.youtube.com/embed/x" }, "https://www.youtube.com/watch", KITH)).toBe(false);
+    expect(refusesSubFrame(true, null, `${KITH}/`, KITH)).toBe(false);
   });
 });

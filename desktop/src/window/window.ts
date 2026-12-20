@@ -16,7 +16,7 @@ import { BrowserWindow, Menu, shell } from "electron";
 
 import { loadWhenReady, recoverFromBackendRestarts } from "../server/backend";
 import { BACKEND_ORIGIN, EXTERNAL_SCHEMES, PRELOAD, WINDOW } from "../config";
-import { leavesCanvas } from "./canvas-frames";
+import { refusesSubFrame } from "./canvas-frames";
 import { restoredBounds, trackWindowState } from "./window-state";
 
 let mainWindow_: BrowserWindow | null = null;
@@ -185,8 +185,9 @@ function hardenNavigation(window: BrowserWindow): void {
   // any sub-frame bypasses the check entirely.
   window.webContents.on("will-frame-navigate", (event) => {
     // First, and never opened elsewhere: a canvas artboard's own script can navigate it, and the
-    // address can carry what it read (see `canvas-frames.ts`).
-    if (!event.isMainFrame && leavesCanvas(event.frame?.url, event.url, BACKEND_ORIGIN)) {
+    // address can carry what it read; a sub-frame with no frame to place it may be one (see
+    // `canvas-frames.ts`).
+    if (refusesSubFrame(event.isMainFrame, event.frame, event.url, BACKEND_ORIGIN)) {
       event.preventDefault();
       return;
     }

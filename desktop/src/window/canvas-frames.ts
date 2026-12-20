@@ -33,3 +33,20 @@ function isCanvasFrame(url: string | undefined, origin: string): boolean {
 export function leavesCanvas(from: string | undefined, to: string, origin: string): boolean {
   return isCanvasFrame(from, origin) && !isCanvasFrame(to, origin);
 }
+
+/**
+ * Whether the window refuses a frame navigation outright, opening nothing: an artboard leaving its
+ * canvas, or a sub-frame Electron can no longer place (`frame` is null once the frame has
+ * navigated or gone). Unplaced, it could be an artboard, and read as "not an artboard" its
+ * navigation would go to the system browser with no click from anyone. The main frame is the
+ * window's other rules' business: `false`.
+ */
+export function refusesSubFrame(
+  isMainFrame: boolean,
+  frame: { url: string } | null | undefined,
+  to: string,
+  origin: string,
+): boolean {
+  if (isMainFrame) return false;
+  return !frame || leavesCanvas(frame.url, to, origin);
+}
