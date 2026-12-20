@@ -40,6 +40,7 @@ import { fetchConversation } from "@/lib/backend";
 import { fetchWorkspaceFile } from "@/lib/backend/brain";
 import { taskBoard } from "@/lib/design/board";
 import { useShowCanvas } from "@/components/design/canvas-panel";
+import { adhocOf } from "@/lib/design/canvas-panel";
 import { useConversationId } from "@/lib/conversation";
 import { looksLikeADesign } from "@/lib/design/detect";
 import { keys } from "@/lib/query-keys";
@@ -176,12 +177,14 @@ function Strip({ made }: { made: Made[] }) {
   /** Open a board with every design this turn put on it. */
   const open = (board: string) => {
     const on = made.filter((one) => one.board === board);
-    show({
-      board,
-      projectId: on.find((one) => one.projectId != null)?.projectId ?? fallback,
-      title: on.find((one) => one.note)?.note,
-      designs: on.map(({ file, title }) => ({ file, title })),
-    });
+    show(
+      adhocOf({
+        board,
+        projectId: on.find((one) => one.projectId != null)?.projectId ?? fallback,
+        title: on.find((one) => one.note)?.note,
+        designs: on.map(({ file, title }) => ({ file, title })),
+      }),
+    );
   };
 
   return (

@@ -199,10 +199,6 @@ export function Companions({
   const box = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(readWidth);
   const [dragging, setDragging] = useState(false);
-  /* The column taking the whole tab. Local and unstored on purpose: it is a fact about what you
-   * are doing right now, the way zoom is for a pane, and a tab that came back from storage
-   * already filled by a panel would read as a tab that had lost its conversation. */
-  const [expanded, setExpanded] = useState(false);
   const attach = useLayout((state) => state.attach);
   const surfaces = useChatSurfaces();
   const memo = conversationId ?? "";
@@ -242,13 +238,12 @@ export function Companions({
     const shownCanvas = panels.find((one) => slotOf(one.key) === "canvas");
     if (shownCanvas) setPicked(shownCanvas.key);
   }
-  /* And he can ask for the column across the whole tab (`full: true` on a show). */
-  const widen = useColumnWiden((state) => state.asks[hostKey] ?? 0);
-  const [widenSeen, setWidenSeen] = useState(widen);
-  if (widenSeen !== widen) {
-    setWidenSeen(widen);
-    setExpanded(true);
-  }
+  /* The column taking the whole tab: this row's button, his `full: true` on a show, or the
+   * canvas's own toggle. Shared through `lib/column.ts` so they all agree, and unstored on
+   * purpose: a tab that came back from storage already filled by a panel would read as a tab
+   * that had lost its conversation. */
+  const expanded = useColumnWiden((state) => state.wide[hostKey] ?? false);
+  const setWide = useColumnWiden((state) => state.setWide);
   useEffect(() => {
     if (picked) PICKED.set(memo, picked);
   }, [memo, picked]);
@@ -316,11 +311,11 @@ export function Companions({
   useEffect(() => {
     if (!expanded) return;
     const back = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) setExpanded(false);
+      if (event.key === "Escape" && !event.defaultPrevented) setWide(hostKey, false);
     };
     addEventListener("keydown", back);
     return () => removeEventListener("keydown", back);
-  }, [expanded]);
+  }, [expanded, hostKey, setWide]);
 
   const full = expanded && panels.length > 0;
 
@@ -361,7 +356,7 @@ export function Companions({
       id: "canvas",
       label: "Canvas",
       panel: bySlot("canvas"),
-      attach: bound && canvas.board ? { surface: "canvas", conversationId } : undefined,
+      attach: bound && canvas.canvas ? { surface: "canvas", conversationId } : undefined,
     },
     /* The project's folder. Attached like Browser, so it fills the column rather than leaving the
      * chat for a page about every project at once. */
@@ -416,9 +411,9 @@ export function Companions({
     shown: shown?.key ?? null,
     expanded: full,
     onPick: pick,
-    onExpand: () => setExpanded((was) => !was),
+    onExpand: () => setWide(hostKey, !expanded),
     onCloseAll: () => {
-      setExpanded(false);
+      setWide(hostKey, false);
       for (const one of panels) onClose(one.key);
     },
   };

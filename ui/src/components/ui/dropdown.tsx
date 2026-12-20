@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
+import { cn } from "@/lib/utils";
+
 export interface DropdownOption {
   value: string;
   label: ReactNode;
@@ -16,6 +18,8 @@ export function Dropdown({
   ariaLabel,
   align = "start",
   variant = "default",
+  trigger,
+  triggerClassName,
 }: {
   value: string;
   options: (DropdownOption | string)[];
@@ -24,6 +28,10 @@ export function Dropdown({
   ariaLabel?: string;
   align?: "start" | "end";
   variant?: "default" | "bare";
+  /** What the closed button shows, when that is not the chosen option's label. */
+  trigger?: ReactNode;
+  /** Merged over the button's own classes. */
+  triggerClassName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -52,13 +60,14 @@ export function Dropdown({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={
+        className={cn(
           variant === "bare"
             ? "flex w-full items-center justify-between gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground"
-            : "flex w-full items-center justify-between gap-1 rounded-md border bg-transparent px-2 py-1 text-sm outline-none transition-colors hover:border-ring focus-visible:border-ring"
-        }
+            : "flex w-full items-center justify-between gap-1 rounded-md border bg-transparent px-2 py-1 text-sm outline-none transition-colors hover:border-ring focus-visible:border-ring",
+          triggerClassName,
+        )}
       >
-        <span className="truncate">{current?.label ?? value}</span>
+        <span className="truncate">{trigger ?? current?.label ?? value}</span>
         <ChevronDown className={`size-3 shrink-0 opacity-60 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open ? (

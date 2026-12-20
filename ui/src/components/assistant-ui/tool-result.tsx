@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { DesignView } from "@/components/design/design-view";
 import { fetchWorkspaceFile } from "@/lib/backend/brain";
 import { useShowCanvas } from "@/components/design/canvas-panel";
+import { adhocOf } from "@/lib/design/canvas-panel";
 import { taskBoard } from "@/lib/design/board";
 import { useConversationProject } from "@/components/design/designs-in-turn";
 import { looksLikeADesign } from "@/lib/design/detect";
@@ -292,12 +293,14 @@ function Design({ value }: { value: Record<string, unknown> }) {
       <button
         type="button"
         onClick={() =>
-          show({
-            board: taskBoard(Number(value.task_id)),
-            projectId,
-            title: String(value.title),
-            designs: [{ file: path, title: String(value.title) }],
-          })
+          show(
+            adhocOf({
+              board: taskBoard(Number(value.task_id)),
+              projectId,
+              title: String(value.title),
+              designs: [{ file: path, title: String(value.title) }],
+            }),
+          )
         }
         className="group block w-full text-start"
       >

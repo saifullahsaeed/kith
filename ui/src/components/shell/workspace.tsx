@@ -1,5 +1,6 @@
 import { BoardOverlay, DesignBoardPage } from "@/components/design/board-overlay";
 import { CanvasPanel, hostForConversation, showCanvasIn } from "@/components/design/canvas-panel";
+import { adhocOf } from "@/lib/design/canvas-panel";
 import { useShowing, type ShowRequest } from "@/lib/design/use-showing";
 import { Lightbox } from "@/components/assistant-ui/lightbox";
 import { lazyScreen } from "@/lib/lazy-screen";
@@ -430,7 +431,7 @@ export function Workspace({
         .map((tab) => tab.conversationId ?? "")
         .filter(Boolean);
       const host = hostForConversation(conversation, chats, useAgentViews.getState().views, root);
-      if (host) showCanvasIn(host, board, full);
+      if (host) showCanvasIn(host, adhocOf(board), full);
     },
     [],
   );

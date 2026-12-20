@@ -1,0 +1,364 @@
+/**
+ * The canvas board: what it opens on, which frames it runs, when it reloads one, what it tells
+ * the server, and what Escape does to it.
+ *
+ * jsdom lays nothing out, so the surface's size is stubbed (every element measures as a 1000×600
+ * box at the origin) and positions are read off the styles the board sets. Frames are driven the
+ * way the bridge drives them: a `load`, then `postMessage`s from the frame's own window.
+ */
+import { FileText } from "lucide-react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { CanvasBoard } from "@/components/canvas/canvas-board";
+import { CanvasPane } from "@/components/canvas/canvas-pane";
+import { withCompanions } from "@/components/shell/companions";
+import { fetchCanvas, patchCanvas, reportFrame, ticketFor, type CanvasData, type CanvasIndex } from "@/lib/canvas/api";
+import { useCanvas } from "@/lib/canvas/store";
+import { useColumnWiden } from "@/lib/column";
+import { useCanvasPanel } from "@/lib/design/canvas-panel";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render";
+
+vi.mock("@/lib/canvas/api", async (original) => ({
+  ...(await original<typeof import("@/lib/canvas/api")>()),
+  fetchCanvases: vi.fn(async () => []),
+  fetchCanvas: vi.fn(),
+  ticketFor: vi.fn(),
+  patchCanvas: vi.fn(),
+  reportFrame: vi.fn(async () => {}),
+}));
+
+const SURFACE = { width: 1000, height: 600 };
+const BASE = "/api/canvas/frame/T/";
+
+function index(boards: CanvasIndex["boards"], extra: Partial<CanvasIndex> = {}): CanvasIndex {
+  return { title: "Sign in", pages: [], boards, order: Object.keys(boards), notes: {}, ...extra };
+}
+
+const screen1440 = (x: number, y = 0) => ({ x, y, w: 1440, h: 900 });
+
+beforeEach(() => {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    width: SURFACE.width,
+    height: SURFACE.height,
+    right: SURFACE.width,
+    bottom: SURFACE.height,
+    toJSON: () => ({}),
+  } as DOMRect);
+  useCanvas.setState({ byHost: {} });
+  useCanvasPanel.setState({ hosts: {} });
+  useColumnWiden.setState({ wide: {} });
+  vi.mocked(patchCanvas).mockReset();
+  vi.mocked(reportFrame).mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** Where the board drew each frame, in surface px: the world's offset plus the frame's own box. */
+function drawn(container: HTMLElement) {
+  const world = container.querySelector<HTMLElement>("[data-world]")!;
+  const [, tx, ty] = /translate\(([-\d.e]+)px, ([-\d.e]+)px\)/.exec(world.style.transform)!;
+  return Object.fromEntries(
+    [...container.querySelectorAll<HTMLElement>("[data-file]")].map((el) => {
+      const left = Number(tx) + parseFloat(el.style.left);
+      const top = Number(ty) + parseFloat(el.style.top);
+      return [
+        el.dataset.file!,
+        { left, top, right: left + parseFloat(el.style.width), bottom: top + parseFloat(el.style.height) },
+      ];
+    }),
+  );
+}
+
+const frameOf = (container: HTMLElement, file: string) =>
+  container.querySelector<HTMLElement>(`[data-file="${CSS.escape(file)}"]`);
+const iframeOf = (container: HTMLElement, file: string) => frameOf(container, file)?.querySelector("iframe") ?? null;
+
+/** What the bridge in `frame` would post. */
+function post(frame: HTMLIFrameElement, data: unknown) {
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { data, source: frame.contentWindow }));
+  });
+}
+
+describe("the canvas board", () => {
+  it("opens_fitted_to_the_current_page", () => {
+    const shown = index(
+      {
+        "a.html": screen1440(0),
+        "b.html": screen1440(1520),
+        "c.html": { ...screen1440(0, 1400), w: 390, h: 844 },
+        // On the other page, far off: fitting the page must not try to show it.
+        "elsewhere.html": { ...screen1440(90000, 9000), page: "p2" },
+      },
+      { pages: [{ id: "p1", name: "Round 1" }, { id: "p2", name: "Round 2" }] },
+    );
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1", "b.html": "1", "c.html": "1" }} base={BASE} />,
+    );
+
+    const boxes = drawn(container);
+    expect(Object.keys(boxes).sort()).toEqual(["a.html", "b.html", "c.html"]);
+    for (const box of Object.values(boxes)) {
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(SURFACE.width);
+      expect(box.bottom).toBeLessThanOrEqual(SURFACE.height);
+    }
+  });
+
+  it("only_frames_near_the_view_are_live", () => {
+    const boards = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`s${i}.html`, screen1440(i * 1520)]));
+    const files = Object.fromEntries(Object.keys(boards).map((file) => [file, "1"]));
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={index(boards)} files={files} base={BASE} />,
+    );
+
+    const live = Object.keys(boards).filter((file) => iframeOf(container, file));
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.length).toBeLessThan(60);
+    // A row 91,000px long cannot fit at the smallest zoom: the view is its middle.
+    expect(live).toContain("s30.html");
+    for (const far of ["s0.html", "s59.html"]) {
+      expect(iframeOf(container, far)).toBeNull();
+      expect(frameOf(container, far)).not.toBeNull();
+      expect(frameOf(container, far)!.querySelector("[data-placeholder]")).not.toBeNull();
+    }
+  });
+
+  it("a_changed_file_version_reloads_only_that_frame", () => {
+    const shown = index({ "a.html": screen1440(0), "b.html": screen1440(1520), "c.html": screen1440(3040) });
+    const files = { "a.html": "10:1", "b.html": "10:1", "c.html": "10:1" };
+    const props = { host: "chat:c1", slug: "s", version: "v1", index: shown, base: BASE };
+    const { container, rerender } = render(<CanvasBoard {...props} files={files} />);
+    const before = ["a.html", "b.html", "c.html"].map((file) => iframeOf(container, file)!);
+    const srcs = before.map((one) => one.getAttribute("src"));
+    expect(srcs[1]).toBe(`${BASE}b.html?v=10%3A1`);
+
+    rerender(<CanvasBoard {...props} files={{ ...files, "b.html": "12:2" }} />);
+
+    const after = ["a.html", "b.html", "c.html"].map((file) => iframeOf(container, file)!);
+    expect(after[0]).toBe(before[0]);
+    expect(after[2]).toBe(before[2]);
+    expect(after[0].getAttribute("src")).toBe(srcs[0]);
+    expect(after[2].getAttribute("src")).toBe(srcs[2]);
+    expect(after[1].getAttribute("src")).toBe(`${BASE}b.html?v=12%3A2`);
+  });
+
+  it("a_missing_file_shows_drawing_placeholder", () => {
+    // Laid out by Kith before he has written it: on the canvas, not on disk.
+    const shown = index({ "a.html": screen1440(0), "Next.dc.html": screen1440(1520) });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+
+    expect(iframeOf(container, "Next.dc.html")).toBeNull();
+    expect(frameOf(container, "Next.dc.html")).toHaveTextContent("drawing…");
+    expect(iframeOf(container, "a.html")).not.toBeNull();
+  });
+
+  it("a_frame_reports_once_per_file_version", () => {
+    const shown = index({ "a.html": screen1440(0) });
+    const props = { host: "chat:c1", slug: "s", version: "v1", index: shown, base: BASE };
+    const { container, rerender } = render(<CanvasBoard {...props} files={{ "a.html": "1" }} />);
+
+    const first = iframeOf(container, "a.html")!;
+    fireEvent.load(first);
+    post(first, { dc: 1, type: "size", height: 900 });
+    post(first, { dc: 1, type: "size", height: 900 });
+    post(first, { dc: 1, type: "size", height: 640 });
+
+    expect(reportFrame).toHaveBeenCalledTimes(1);
+    expect(reportFrame).toHaveBeenCalledWith("s", {
+      file: "a.html",
+      file_version: "1",
+      errors: [],
+      overflow: false,
+      height: 900,
+    });
+
+    rerender(<CanvasBoard {...props} files={{ "a.html": "2" }} />);
+    const second = iframeOf(container, "a.html")!;
+    fireEvent.load(second);
+    post(second, { dc: 1, type: "size", height: 1200 });
+    post(second, { dc: 1, type: "size", height: 1200 });
+
+    expect(reportFrame).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(reportFrame).mock.calls[1]).toEqual([
+      "s",
+      { file: "a.html", file_version: "2", errors: [], overflow: true, height: 1200 },
+    ]);
+  });
+
+  it("a_page_frame_is_its_reported_height_until_the_page_grows_with_its_viewport", () => {
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    const sent = vi.spyOn(frame.contentWindow!, "postMessage");
+    fireEvent.load(frame);
+    // Told it is a page frame on load, so its bridge measures for a frame that follows it.
+    expect(sent).toHaveBeenCalledWith({ dc: 1, type: "mode", follow: true }, "*");
+    expect(frame.style.height).toBe("900px");
+
+    post(frame, { dc: 1, type: "size", height: 1300.4 });
+    expect(frame.style.height).toBe("1300px");
+    // Past the height just set by 16, twice in a row: `min-height: 100vh` plus a margin.
+    post(frame, { dc: 1, type: "size", height: 1316 });
+    expect(frame.style.height).toBe("1316px");
+    post(frame, { dc: 1, type: "size", height: 1332 });
+    expect(frame.style.height).toBe("1316px");
+    post(frame, { dc: 1, type: "size", height: 1348 });
+    expect(frame.style.height).toBe("1316px");
+
+    // A reload starts afresh.
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 1500 });
+    expect(frame.style.height).toBe("1500px");
+  });
+
+  it("a_page_frame_height_is_saved_once_it_rests", () => {
+    vi.useFakeTimers();
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 1100 });
+    act(() => vi.advanceTimersByTime(600));
+    post(frame, { dc: 1, type: "size", height: 1350 });
+    act(() => vi.advanceTimersByTime(900));
+    expect(patchCanvas).not.toHaveBeenCalled();
+
+    act(() => vi.advanceTimersByTime(200));
+    expect(patchCanvas).toHaveBeenCalledTimes(1);
+    expect(patchCanvas).toHaveBeenCalledWith("s", "v1", [{ op: "arrange", artboards: [{ file: "a.html", h: 1350 }] }]);
+
+    // The same height again is nothing new to save.
+    post(frame, { dc: 1, type: "size", height: 1350 });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(patchCanvas).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_held_page_frame_is_never_saved", () => {
+    // Its height is an accident of the viewport it was held at; saved, it is the next open's
+    // viewport, and the page climbs a step or two every time the canvas opens.
+    vi.useFakeTimers();
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    // 120px of animation over a page one viewport tall: 900 → 1020, then 1020 → 1140, held.
+    post(frame, { dc: 1, type: "size", height: 1020 });
+    post(frame, { dc: 1, type: "size", height: 1140 });
+    expect(frame.style.height).toBe("1020px");
+    for (let tick = 0; tick < 30; tick++) {
+      act(() => vi.advanceTimersByTime(100));
+      post(frame, { dc: 1, type: "size", height: tick % 2 ? 1140 : 1020 });
+    }
+
+    expect(frame.style.height).toBe("1020px");
+    expect(patchCanvas).not.toHaveBeenCalled();
+  });
+
+  it("a_page_the_bridge_finds_bound_is_a_screen_tall_and_never_saved", () => {
+    // Twice.html: two 100vh sections. The bridge reports 1800, then 3600, then holds, and says so.
+    vi.useFakeTimers();
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 1800 });
+    post(frame, { dc: 1, type: "size", height: 3600 });
+    post(frame, { dc: 1, type: "bound" });
+
+    // Back to the screen it was drawn for, where the rows below already make room for it.
+    expect(frame.style.height).toBe("900px");
+    // What the page measures there is news for its overflow, not for its height.
+    post(frame, { dc: 1, type: "size", height: 1800 });
+    expect(frame.style.height).toBe("900px");
+    expect(frameOf(container, "a.html")).toHaveTextContent("overflows");
+    act(() => vi.advanceTimersByTime(5000));
+    expect(patchCanvas).not.toHaveBeenCalled();
+
+    // A reload starts afresh.
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 1300 });
+    expect(frame.style.height).toBe("1300px");
+  });
+
+  it("drag_release_patches_arrange_once", async () => {
+    const shown = index({ "a.html": screen1440(0), "b.html": screen1440(1520) });
+    vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1", "b.html": "1" }} base={BASE} />,
+    );
+    const handle = frameOf(container, "a.html")!.querySelector<HTMLElement>("[data-shield]")!;
+
+    fireEvent.pointerDown(handle, { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
+    for (const [x, y] of [[110, 104], [140, 120], [180, 150], [200, 160]]) {
+      fireEvent.pointerMove(handle, { clientX: x, clientY: y, pointerId: 1 });
+    }
+    expect(patchCanvas).not.toHaveBeenCalled();
+    fireEvent.pointerUp(handle, { clientX: 200, clientY: 160, pointerId: 1 });
+
+    expect(patchCanvas).toHaveBeenCalledTimes(1);
+    const [slug, version, ops] = vi.mocked(patchCanvas).mock.calls[0];
+    expect([slug, version]).toEqual(["s", "v1"]);
+    expect(ops).toHaveLength(1);
+    expect(ops[0].op).toBe("arrange");
+    const moved = (ops[0] as { artboards: { file: string; x: number; y: number }[] }).artboards;
+    expect(moved.map((one) => one.file)).toEqual(["a.html"]);
+    // 100px right and 60px down on screen, in board units at the fitted zoom.
+    expect(moved[0].x).toBeGreaterThan(100);
+    expect(moved[0].y).toBeGreaterThan(60);
+    expect(moved[0].x / moved[0].y).toBeCloseTo(100 / 60, 1);
+    await waitFor(() => expect(useCanvas.getState().byHost["chat:c1"]?.selected).toEqual(["a.html"]));
+    expect(patchCanvas).toHaveBeenCalledTimes(1);
+  });
+
+  it("escape_leaves_full_window_but_does_not_close", async () => {
+    const data: CanvasData = { index: index({ "a.html": screen1440(0) }), version: "v1", files: { "a.html": "1" } };
+    vi.mocked(fetchCanvas).mockResolvedValue(data);
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: BASE });
+    useCanvasPanel.getState().show("chat:c1", { slug: "sign-in" });
+    const closed = vi.fn();
+
+    render(
+      <>
+        {withCompanions(
+          { surface: "chat", conversationId: "c1" },
+          <p>the chat</p>,
+          [{ key: "canvas@c1", title: "Canvas", icon: FileText, body: <CanvasPane host="chat:c1" /> }],
+          closed,
+        )}
+      </>,
+    );
+    await screen.findByText("Sign in");
+
+    fireEvent.click(screen.getByRole("button", { name: "Canvas full width" }));
+    expect(useColumnWiden.getState().wide["chat:c1"]).toBe(true);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(useColumnWiden.getState().wide["chat:c1"]).toBe(false);
+    expect(screen.getByText("Sign in")).toBeInTheDocument();
+    expect(screen.getByText("the chat")).toBeInTheDocument();
+    expect(closed).not.toHaveBeenCalled();
+    expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({ slug: "sign-in" });
+  });
+});

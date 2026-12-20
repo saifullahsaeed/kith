@@ -1,0 +1,409 @@
+/**
+ * One artboard: a sealed, live page at its own width, scaled to the board's zoom.
+ *
+ * **The page is the file.** `<iframe sandbox="allow-scripts">`, never same-origin, loading the
+ * artboard from its ticket at `w` CSS px: its media queries and `100vw` see its own width, not
+ * the column's. Only the iframe is scaled (a `transform`, never CSS `zoom`); the name strip, the
+ * shadow and the selection are drawn at screen size, so they read the same at any zoom.
+ *
+ * **Heights** (the bridge's rulings, `lib/canvas/protocol.ts`):
+ * - A page frame (`expand: "fill"`) starts at its board `h` and is sized to exactly the height the
+ *   page reports, in whole px, with nothing on the iframe that could make it differ. A fixed one
+ *   stays at `h` and shows overflow as a badge.
+ * - The frame is told which it is on every load (a reload starts it afresh).
+ * - A page whose height follows its own viewport (`min-height: 100vh` plus a margin) grows the
+ *   frame by the same step on every report. Two reports in a row past the height just set, by
+ *   the same amount, mean that: the frame keeps its height until it reloads, and stays scrollable.
+ *   The bridge judges the same thing better (it sees its viewport), and says `bound`: the frame
+ *   goes back to the height it loaded at, the screen the page was drawn for.
+ * - Neither height is ever saved. A held height is an accident of the viewport the follows left
+ *   the page at; saved, it is where the next open starts, and the page climbs every open.
+ *
+ * **What it says.** Its first size for a version of the file says it drew; each new error says
+ * so again with every error since it loaded; no size within 5s of loading while on screen says
+ * it didn't render. A page frame whose height has rested is saved, so the rows below make room.
+ */
+import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+
+import type { CanvasBoard, FrameError, FrameReport } from "@/lib/canvas/api";
+import { accept, sendMode, type BridgeMessage } from "@/lib/canvas/protocol";
+import type { FrameLink, Picked } from "@/lib/canvas/store";
+import { cn } from "@/lib/utils";
+
+export type ReportWhy = "drawn" | "error" | "silent" | "again";
+
+/** How long a loaded frame on screen has to report a size before it is marked as not drawing. */
+export const SILENT_AFTER = 5000;
+/** A page frame whose height has not changed for this long has come to rest, and is saved. */
+export const REST_AFTER = 1000;
+/** And its height is saved at most this often. */
+export const SAVE_EVERY = 2000;
+/** Narrower than this on screen, the name strip keeps the name and the badges, not the size. */
+const ROOM_FOR_SIZE = 240;
+/** Overflow smaller than this is rounding, not content. */
+const SLACK = 2;
+const MAX_ERRORS = 20;
+const NOT_DRAWN: FrameError = { kind: "render", message: "It didn't render: no size within 5s of loading." };
+
+export interface CanvasFrameProps {
+  file: string;
+  board: CanvasBoard;
+  zoom: number;
+  /** Where a drag has it, until the move is saved. */
+  at?: { x: number; y: number };
+  /** The file's version; `undefined` while the file is not there yet; "" for a view with no versions. */
+  version: string | undefined;
+  base: string | null;
+  live: boolean;
+  visible: boolean;
+  selected: boolean;
+  /** Let the pointer through to the page (pick mode) rather than to the board. */
+  through: boolean;
+  pickOn: boolean;
+  /** Bumped when the canvas is shown again: say what the frame did once more. */
+  epoch: number;
+  onReport: (report: FrameReport, why: ReportWhy) => void;
+  onRest: (file: string, height: number) => void;
+  onLink: (link: FrameLink) => void;
+  onPick: (pick: Picked) => void;
+  onPointerDown: (event: ReactPointerEvent, file: string) => void;
+}
+
+type Status = "waiting" | "drawn" | "silent";
+
+/** What this version of the page has said since it was put on the board. */
+interface Runtime {
+  /** A page frame's height, in board px. */
+  height: number;
+  /** The page's last reported content height. */
+  measured: number | null;
+  status: Status;
+  errors: FrameError[];
+  overflow: boolean;
+  /** The frame has been told its mode since its document last loaded. */
+  told: boolean;
+  /** The height this document loaded at. */
+  start: number;
+  /** The guard: the height last set, the overshoot of the report before, and whether it holds. */
+  set: number;
+  overshoot: number | null;
+  held: boolean;
+  saved: number;
+  savedAt: number;
+}
+
+/** `a/b c.html` as a URL path. */
+function pathOf(file: string): string {
+  return file.split("/").map(encodeURIComponent).join("/");
+}
+
+function stem(file: string): string {
+  const name = file.split("/").pop() ?? file;
+  return name.replace(/\.dc\.html$/i, "").replace(/\.html?$/i, "");
+}
+
+export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
+  const { file, board, zoom, at, version, base, live, visible, selected, through, epoch } = props;
+  const follow = board.expand === "fill";
+  const latest = useRef(props);
+  latest.current = props;
+  const frame = useRef<HTMLIFrameElement | null>(null);
+  const st = useRef<Runtime>({
+    height: board.h,
+    measured: null,
+    status: "waiting",
+    errors: [],
+    overflow: false,
+    told: false,
+    start: board.h,
+    set: board.h,
+    overshoot: null,
+    held: false,
+    saved: board.h,
+    savedAt: 0,
+  });
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const [loaded, setLoaded] = useState(false);
+  const rest = useRef<number | undefined>(undefined);
+  const s = st.current;
+
+  const report = (why: ReportWhy) => {
+    const now = st.current;
+    const silent = now.status === "silent";
+    latest.current.onReport(
+      {
+        file,
+        file_version: version ?? "",
+        errors: silent ? [...now.errors, NOT_DRAWN] : [...now.errors],
+        overflow: now.overflow,
+        height: silent ? null : now.measured,
+      },
+      why,
+    );
+  };
+
+  /** A page frame's height has stopped changing: save it, unless the canvas has it already. */
+  const save = () => {
+    const now = st.current;
+    const height = now.height;
+    if (now.held || height === latest.current.board.h || height === now.saved) return;
+    const wait = now.savedAt + SAVE_EVERY - Date.now();
+    if (wait > 0) {
+      rest.current = window.setTimeout(save, wait);
+      return;
+    }
+    now.saved = height;
+    now.savedAt = Date.now();
+    latest.current.onRest(file, height);
+  };
+
+  const onSize = (reported: number) => {
+    const el = frame.current;
+    if (!el) return;
+    const now = st.current;
+    const height = Math.round(reported);
+    if (!now.told) {
+      now.told = true;
+      sendMode(el, follow);
+    }
+    now.measured = height;
+    let dirty = false;
+    let resized = false;
+    if (follow && !now.held) {
+      const overshoot = height - now.set;
+      if (overshoot > 0 && overshoot === now.overshoot) {
+        now.held = true;
+        window.clearTimeout(rest.current);
+      } else {
+        now.overshoot = overshoot > 0 ? overshoot : null;
+        if (height !== now.set) {
+          now.set = height;
+          now.height = height;
+          dirty = true;
+          resized = true;
+        }
+      }
+    }
+    const shown = follow ? now.height : latest.current.board.h;
+    const overflow = height > shown + SLACK;
+    if (overflow !== now.overflow) {
+      now.overflow = overflow;
+      dirty = true;
+    }
+    const first = now.status !== "drawn";
+    if (first) {
+      now.status = "drawn";
+      dirty = true;
+    }
+    if (dirty) redraw();
+    if (first) report("drawn");
+    // At rest is the frame's height, not the page's reports: a held frame, or a carousel the
+    // frame does not follow, reports forever and is still a frame of one height to save.
+    if (resized) {
+      window.clearTimeout(rest.current);
+      rest.current = window.setTimeout(save, REST_AFTER);
+    }
+  };
+
+  /** The bridge found the page grows with its viewport: a screen tall, as it loaded, and held. */
+  const onBound = () => {
+    const now = st.current;
+    if (!follow) return;
+    now.held = true;
+    window.clearTimeout(rest.current);
+    now.height = now.start;
+    now.set = now.start;
+    now.overflow = now.measured !== null && now.measured > now.height + SLACK;
+    redraw();
+  };
+
+  const onError = (kind: string, message: string) => {
+    const now = st.current;
+    if (now.errors.length >= MAX_ERRORS || now.errors.some((one) => one.kind === kind && one.message === message)) return;
+    now.errors = [...now.errors, { kind, message }];
+    redraw();
+    report("error");
+  };
+
+  const handle = (message: BridgeMessage) => {
+    switch (message.type) {
+      case "size":
+        return onSize(message.height);
+      case "bound":
+        return onBound();
+      case "error":
+        return onError(message.kind, message.message);
+      case "link":
+        return latest.current.onLink({
+          file,
+          href: message.href,
+          ...(message.external ? { external: true as const, host: message.host } : {}),
+        });
+      case "pick":
+        return latest.current.onPick({ file, selector: message.selector, text: message.text, tag: message.tag, rect: message.rect });
+    }
+  };
+  const handler = useRef(handle);
+  handler.current = handle;
+
+  // Everything the page posts comes to the parent window; only this frame's own window is it.
+  useEffect(() => {
+    if (!live) return;
+    const listen = (event: MessageEvent) => {
+      const el = frame.current;
+      if (!el) return;
+      const message = accept(event, el, latest.current.pickOn);
+      if (message) handler.current(message);
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, [live]);
+
+  // Away from the view the iframe goes; the next one is a new document that must be told again.
+  useEffect(() => {
+    if (live) return;
+    setLoaded(false);
+    st.current.told = false;
+  }, [live]);
+
+  const onLoad = () => {
+    const el = frame.current;
+    if (!el) return;
+    const now = st.current;
+    sendMode(el, follow);
+    now.told = true;
+    // A reload starts the guard afresh: the page may have changed.
+    now.start = now.height;
+    now.set = now.height;
+    now.overshoot = null;
+    now.held = false;
+    setLoaded(true);
+  };
+
+  // Kith turned a board into a page frame or back: the frame must hear it now, not on a reload.
+  const modeWas = useRef(follow);
+  useEffect(() => {
+    if (modeWas.current === follow) return;
+    modeWas.current = follow;
+    const el = frame.current;
+    if (el && loaded) sendMode(el, follow);
+    const now = st.current;
+    now.set = now.height;
+    now.overshoot = null;
+    now.held = false;
+  }, [follow, loaded]);
+
+  // Before the page has said anything, a page frame is as tall as its board says.
+  useEffect(() => {
+    const now = st.current;
+    if (now.measured !== null || now.height === board.h) return;
+    now.height = board.h;
+    now.start = board.h;
+    now.set = board.h;
+    now.saved = board.h;
+    redraw();
+  }, [board.h]);
+
+  // Loaded, on screen, and silent for 5s: it didn't render. Off screen Chromium draws nothing,
+  // so the clock runs only while it can be seen.
+  const status = s.status;
+  useEffect(() => {
+    if (!live || !loaded || !visible || status !== "waiting") return;
+    const timer = window.setTimeout(() => {
+      const now = st.current;
+      if (now.status !== "waiting") return;
+      now.status = "silent";
+      redraw();
+      report("silent");
+    }, SILENT_AFTER);
+    return () => window.clearTimeout(timer);
+    // `report` reads the latest of everything through refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, loaded, visible, status]);
+
+  // Shown again (`canvas read` asks whether anything has reported since): say it once more.
+  const lastEpoch = useRef(epoch);
+  useEffect(() => {
+    if (lastEpoch.current === epoch) return;
+    lastEpoch.current = epoch;
+    if (st.current.status !== "waiting") report("again");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
+
+  useEffect(() => () => window.clearTimeout(rest.current), []);
+
+  const missing = version === undefined;
+  const height = follow ? s.height : board.h;
+  const where = at ?? board;
+  const title = board.title || stem(file);
+  const src = base && !missing ? `${base}${pathOf(file)}${version ? `?v=${encodeURIComponent(version)}` : ""}` : null;
+
+  return (
+    <div
+      data-file={file}
+      // Selected (and so anything being dragged) above its neighbours.
+      className={cn("absolute", selected && "z-10")}
+      style={{ left: where.x * zoom, top: where.y * zoom, width: board.w * zoom, height: height * zoom }}
+      onPointerDown={(event) => latest.current.onPointerDown(event, file)}
+    >
+      <div className="absolute bottom-full left-0 flex w-full min-w-0 items-center gap-1.5 overflow-hidden pb-1.5 text-ui-xs whitespace-nowrap">
+        <span className={cn("min-w-0 truncate", selected ? "text-foreground" : "text-muted-foreground")}>{title}</span>
+        {board.w * zoom >= ROOM_FOR_SIZE ? (
+          <span className="text-muted-foreground/70 shrink-[2] truncate tabular-nums">
+            · {board.w}×{height}
+          </span>
+        ) : null}
+        <span className="ms-auto flex shrink-0 items-center gap-1">
+          {s.status === "silent" ? <Badge tone="bad">didn't render</Badge> : null}
+          {s.errors.length ? (
+            <Badge tone="bad" title={s.errors.map((one) => `${one.kind}: ${one.message}`).join("\n")}>
+              {s.errors.length} error{s.errors.length === 1 ? "" : "s"}
+            </Badge>
+          ) : null}
+          {s.overflow && s.measured !== null ? (
+            <Badge title={`The page is ${s.measured}px tall; the frame shows ${height}px.`}>overflows</Badge>
+          ) : null}
+        </span>
+      </div>
+      <div
+        className={cn(
+          "relative size-full overflow-hidden",
+          missing ? "bg-card/60 border border-dashed border-border" : "bg-white shadow-sm ring-1 ring-border",
+          selected && "ring-foreground/60 ring-2",
+        )}
+      >
+        {live && src ? (
+          <iframe
+            ref={frame}
+            sandbox="allow-scripts"
+            src={src}
+            title={title}
+            onLoad={onLoad}
+            className="absolute top-0 left-0 block origin-top-left border-0 p-0"
+            style={{ width: board.w, height, transform: `scale(${zoom})` }}
+          />
+        ) : (
+          <div data-placeholder className="absolute inset-0 grid place-items-center">
+            {missing ? <span className="text-muted-foreground text-ui-sm">drawing…</span> : null}
+          </div>
+        )}
+        {/* The board's, not the page's: select, drag and zoom work over a live page. */}
+        <div data-shield className={cn("absolute inset-0", through && "pointer-events-none")} />
+      </div>
+    </div>
+  );
+});
+
+function Badge({ tone, title, children }: { tone?: "bad"; title?: string; children: ReactNode }) {
+  return (
+    <span
+      title={title}
+      className={cn(
+        "rounded-sm px-1 text-ui-2xs leading-4 font-medium",
+        tone === "bad" ? "bg-destructive/10 text-destructive" : "bg-accent text-accent-foreground",
+      )}
+    >
+      {children}
+    </span>
+  );
+}
