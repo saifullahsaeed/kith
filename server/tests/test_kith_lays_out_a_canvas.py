@@ -134,7 +134,7 @@ def test_a_tall_frame_joined_to_an_earlier_row_pushes_the_rows_below_it(tmp_path
     assert index["notes"]["t2"]["y"] == c["y"] - 223
     assert index["notes"]["t2"]["y"] == before_notes["t2"]["y"] + 600
     assert index["notes"]["t1"]["y"] == 0  # the row's own title stays put
-    assert index["notes"]["n3"]["y"] == c["y"]  # c's sticky travels with c
+    assert index["notes"]["n3"]["y"] == c["y"] + c["h"] + 40  # c's sticky travels with c
     assert_nothing_overlaps(index)
 
 
@@ -161,26 +161,106 @@ def test_a_frame_nudged_into_the_gap_still_blocks_the_next_one(tmp_path):
     assert_nothing_overlaps(index)
 
 
-def test_a_sticky_beside_the_last_frame_is_stepped_past(tmp_path):
-    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
-    index = layout.notes(index, [{"id": "s", "text": "check it", "near": "a.dc.html"}])
+def test_a_sticky_at_a_rows_end_is_stepped_past(tmp_path):
+    """`near` a row's title puts the sticky at the end of the row: right of its last frame,
+    where the next frame would go, so the next frame goes past it."""
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "s", "text": "check it", "near": "t1"}])
+
+    a = index["boards"]["a.dc.html"]
+    sticky = index["notes"]["s"]
+    assert (sticky["x"], sticky["y"]) == (a["x"] + a["w"] + 80, a["y"])
 
     index, _ = layout.add(index, [desktop("b.dc.html")], tmp_path)
 
-    sticky = index["notes"]["s"]
     b = index["boards"]["b.dc.html"]
     assert b["x"] == sticky["x"] + layout.STICKY_SIZE[0] + 80
-    assert b["y"] == 0
+    assert b["y"] == 223
     assert_nothing_overlaps(index)
 
 
 def test_a_wide_sticky_is_stepped_past_by_its_own_width(tmp_path):
-    index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
-    index = layout.notes(index, [{"id": "s", "text": "long", "near": "a.dc.html", "w": 500}])
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "s", "text": "long", "near": "t1", "w": 500}])
 
     index, _ = layout.add(index, [desktop("b.dc.html")], tmp_path)
 
     assert index["boards"]["b.dc.html"]["x"] == index["notes"]["s"]["x"] + 500 + 80
+
+
+def test_a_sticky_near_an_empty_row_goes_under_its_title(tmp_path):
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index = layout.notes(index, [{"id": "s", "text": "why", "near": "t1"}])
+
+    title, sticky = index["notes"]["t1"], index["notes"]["s"]
+    assert (sticky["x"], sticky["y"]) == (title["x"], title["y"] + 223)
+
+
+def test_a_sticky_near_a_middle_frame_covers_no_frame(tmp_path):
+    """80px right of a frame is where the next frame in the row already is."""
+    index, _ = layout.add(
+        fresh(), [desktop("a.dc.html"), desktop("b.dc.html"), desktop("c.dc.html")], tmp_path
+    )
+    index = layout.notes(index, [{"id": "s", "text": "too dense", "near": "b.dc.html"}])
+
+    b, sticky = index["boards"]["b.dc.html"], index["notes"]["s"]
+    assert (sticky["x"], sticky["y"]) == (b["x"], b["y"] + b["h"] + 40)
+    assert_nothing_overlaps(index)
+
+
+def test_stickies_about_one_frame_sit_side_by_side(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html"), desktop("b.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "s1", "text": "one", "near": "a.dc.html"}])
+    index = layout.notes(
+        index,
+        [
+            {"id": "s2", "text": "two", "near": "a.dc.html"},
+            {"id": "s3", "text": "three", "near": "a.dc.html"},
+        ],
+    )
+
+    a = index["boards"]["a.dc.html"]
+    step = layout.STICKY_SIZE[0] + 24
+    xs = [index["notes"][n]["x"] for n in ("s1", "s2", "s3")]
+    assert xs == [a["x"], a["x"] + step, a["x"] + 2 * step]
+    assert {index["notes"][n]["y"] for n in ("s1", "s2", "s3")} == {a["y"] + a["h"] + 40}
+    stickies = [
+        {"x": n["x"], "y": n["y"], "w": layout.STICKY_SIZE[0], "h": layout.STICKY_SIZE[1]}
+        for n in index["notes"].values()
+    ]
+    for i, one in enumerate(stickies):
+        for other in stickies[i + 1 :]:
+            assert not overlaps(one, other)
+    assert_nothing_overlaps(index)
+
+
+def test_moving_a_sticky_to_another_frame_does_not_step_past_itself(tmp_path):
+    index, _ = layout.add(fresh(), [desktop("a.dc.html"), desktop("b.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "s", "text": "x", "near": "a.dc.html"}])
+    index = layout.notes(index, [{"id": "s", "near": "a.dc.html"}])
+
+    a = index["boards"]["a.dc.html"]
+    assert index["notes"]["s"]["x"] == a["x"]
+
+
+def test_a_sticky_under_a_frame_stays_under_it_when_a_taller_frame_joins_the_row(tmp_path):
+    index = layout.notes(fresh(), [{"id": "t1", "kind": "title1", "text": "One"}])
+    index, _ = layout.add(index, [desktop("a.dc.html")], tmp_path)
+    index = layout.notes(index, [{"id": "t2", "kind": "title1", "text": "Two"}])
+    index = layout.notes(index, [{"id": "s", "text": "about a", "near": "a.dc.html"}])
+
+    index, _ = layout.add(
+        index,
+        [{"file": "tall.dc.html", "title": "tall", "size": {"w": 500, "h": 1500}, "row": "t1"}],
+        tmp_path,
+    )
+
+    a = index["boards"]["a.dc.html"]
+    assert index["notes"]["s"]["y"] == a["y"] + a["h"] + 40
+    assert index["notes"]["t2"]["y"] > index["notes"]["s"]["y"]  # the row below still moved
+    assert_nothing_overlaps(index)
 
 
 def test_a_tall_frame_joins_its_row_even_when_the_row_below_has_two_frames(tmp_path):
@@ -370,7 +450,7 @@ def test_a_canvas_without_pages_keeps_boards_pageless(tmp_path):
         layout.add(index, [desktop("b.dc.html", page="p1")], tmp_path)
 
 
-def test_a_sticky_near_an_artboard_lands_beside_it(tmp_path):
+def test_a_sticky_near_an_artboard_lands_under_it(tmp_path):
     index, _ = layout.add(fresh(), [desktop("a.dc.html")], tmp_path)
 
     index = layout.notes(index, [{"text": "check the empty state", "near": "a.dc.html"}])
@@ -378,8 +458,8 @@ def test_a_sticky_near_an_artboard_lands_beside_it(tmp_path):
     ((note_id, note),) = index["notes"].items()
     assert note_id == "n1"
     board = index["boards"]["a.dc.html"]
-    assert note["x"] == board["x"] + board["w"] + 80
-    assert note["y"] == board["y"]
+    assert note["x"] == board["x"]
+    assert note["y"] == board["y"] + board["h"] + 40
     assert "kind" not in note
 
 

@@ -51,6 +51,10 @@ NOTE_KINDS = ("title1",)
 #: How much room a note takes when it declares no size: the footprint a frame must clear.
 STICKY_SIZE = (240, 200)
 TITLE_SIZE = (600, 120)
+#: A sticky about a frame sits this far under it; more about the same frame sit side by side,
+#: this far apart. Never beside the frame: 80px right of it is the next frame's place.
+STICKY_DROP = 40
+STICKY_STEP = 24
 _NOTE_KEYS = ("text", "kind", "x", "y", "w", "maxW", "fill", "page", "by")
 
 
@@ -369,9 +373,9 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
             )
             overflow = row_y + height - tallest
             if overflow > 0:
-                # Items inside the row's band (nudged frames, their stickies) stay; rows start
-                # at or after its bottom.
-                new = push_rows_below(new, page, max(tallest - 1, row_y), overflow)
+                # Items inside the row's band (nudged frames, the stickies under its frames)
+                # stay; the rows below start well past its bottom (a title 277px under it).
+                new = push_rows_below(new, page, max(tallest + STICKY_DROP, row_y), overflow)
         # Measured after the push: before it, the rows below sit inside a tall frame's range and
         # would count as "in the way", sending it to the far end of the row beneath.
         x = _next_x(new, page, row_y, height)
@@ -499,16 +503,63 @@ def pages(index: dict, op: str, page: dict) -> dict:
 # ---------------------------------------------------------------------------------- notes
 
 
-def _place_near(index: dict, note: dict, near) -> None:
-    """A sticky goes 80px right of the artboard it is about."""
-    board = index["boards"].get(near) if isinstance(near, str) else None
-    if board is None:
-        have = ", ".join(index["boards"]) or "none yet"
-        raise LayoutError(f"near {near!r} is not an artboard on this canvas (artboards: {have}).")
-    if "page" in board:
-        note.setdefault("page", board["page"])
-    note["x"] = board["x"] + board["w"] + GAP
-    note["y"] = board["y"]
+def _place_near(index: dict, note: dict, near, note_id: str | None = None) -> None:
+    """Place a sticky by what it is about.
+
+    `near` an artboard: under it, at its left edge, `STICKY_DROP` below its bottom. Never 80px
+    right of it, which is where the next frame in the row sits. A second sticky about the same
+    frame goes beside the first, `STICKY_STEP` apart.
+
+    `near` a row (its `title1` note's id): at the row's end, 80px right of its rightmost frame,
+    where the next frame would go (so `add` steps past it); under the title when the row has no
+    frames yet.
+
+    Either way it steps right past any note or frame it would land on.
+    """
+    boards = index["boards"]
+    title = index["notes"].get(near) if isinstance(near, str) else None
+    if isinstance(near, str) and near in boards:
+        board = boards[near]
+        if "page" in board:
+            note.setdefault("page", board["page"])
+        x, y = board["x"], board["y"] + board["h"] + STICKY_DROP
+    elif isinstance(title, dict) and title.get("kind") == "title1":
+        page = _page_of(index, title)
+        if page is not None:
+            note.setdefault("page", page)
+        row_y = title["y"] + TITLE_BAND
+        top, bottom = _band_at(index, page, row_y)
+        in_row = [b for b in _boards_on(index, page) if b["y"] < bottom and b["y"] + b["h"] > top]
+        if in_row:
+            last = max(in_row, key=lambda b: b["x"] + b["w"])
+            x, y = last["x"] + last["w"] + GAP, last["y"]
+        else:
+            x, y = title["x"], row_y
+    else:
+        have = ", ".join(boards) or "none yet"
+        rows = [i for i, n in index["notes"].items() if n.get("kind") == "title1"]
+        also = f"; or a row title's id: {', '.join(rows)}" if rows else ""
+        raise LayoutError(f"near {near!r} is not an artboard on this canvas (artboards: {have}{also}).")
+    note["x"], note["y"] = _clear_spot(index, note, x, y, note_id)
+
+
+def _clear_spot(index: dict, note: dict, x: int, y: int, note_id: str | None) -> tuple[int, int]:
+    """`x, y`, or as far right of it as it takes for the note to land on nothing."""
+    page = _page_of(index, note)
+    width, height = note.get("w", STICKY_SIZE[0]), STICKY_SIZE[1]
+    others = [
+        (ox, oy, ow, oh)
+        for other_id, other in index["notes"].items()
+        if other_id != note_id and _page_of(index, other) == page
+        for ox, oy, ow, oh in [_note_box(other)]
+    ] + [(b["x"], b["y"], b["w"], b["h"]) for b in _boards_on(index, page)]
+    moved = True
+    while moved:
+        moved = False
+        for ox, oy, ow, oh in others:
+            if x < ox + ow and ox < x + width and y < oy + oh and oy < y + height:
+                x, moved = ox + ow + STICKY_STEP, True
+    return x, y
 
 
 def _open_row(index: dict, note: dict) -> None:
@@ -534,8 +585,9 @@ def notes(index: dict, notes: list[dict]) -> dict:
     """Add or update notes: stickies, and `title1` titles over rows.
 
     `id` is optional (minted as `n<k>`); an id that exists is updated. Place a note with x/y or
-    with `near` (an artboard file; a sticky lands 80px to its right). A `title1` note with no
-    position starts a new row below the page's last: that is how rows are made.
+    with `near`: an artboard's file (the sticky goes under it) or a row title's id (at the row's
+    end); see `_place_near`. A `title1` note with no position starts a new row below the page's
+    last: that is how rows are made.
     """
     new = _start(index)
     for entry in notes or []:
@@ -572,7 +624,7 @@ def notes(index: dict, notes: list[dict]) -> dict:
                     "A title starts a new row, so it takes no near: add it with no position and "
                     "the next artboards go under it."
                 )
-            _place_near(new, note, entry["near"])
+            _place_near(new, note, entry["near"], note_id)
         elif existing is None and not ("x" in note and "y" in note):
             if note.get("kind") != "title1":
                 raise LayoutError("Say where the note goes: x and y, or near an artboard's file name.")

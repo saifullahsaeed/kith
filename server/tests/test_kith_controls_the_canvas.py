@@ -456,6 +456,31 @@ def test_a_row_title_is_named_so_the_next_add_can_use_it(db):
     assert sticky["by"] == "kith"
 
 
+def test_stickies_about_a_middle_frame_land_on_nothing(db):
+    """Beside a frame is the next frame's place: a sticky about one goes under it, and the
+    second goes beside the first."""
+    with session_context.working_in("c-14b"):
+        run(db, "open", title="Middle")
+        run(db, "add", artboards=[{"file": f"{n}.dc.html", "title": n} for n in ("A", "B", "C")])
+        said = run(
+            db, "note", notes=[{"text": "one", "near": "B.dc.html"}, {"text": "two", "near": "B.dc.html"}]
+        )
+    boards = {one["file"]: one for one in said["layout"]["artboards"]}
+    first, second = (next(n for n in said["layout"]["notes"] if n["id"] == made) for made in said["made"])
+    b = boards["B.dc.html"]
+    assert (first["x"], first["y"]) == (b["x"], b["y"] + b["h"] + canvas_layout.STICKY_DROP)
+    assert second["x"] == first["x"] + canvas_layout.STICKY_SIZE[0] + canvas_layout.STICKY_STEP
+    w, h = canvas_layout.STICKY_SIZE
+    for note in (first, second):
+        for board in boards.values():
+            assert not (
+                note["x"] < board["x"] + board["w"]
+                and board["x"] < note["x"] + w
+                and note["y"] < board["y"] + board["h"]
+                and board["y"] < note["y"] + h
+            ), (note["id"], board["file"])
+
+
 def test_pages(db):
     with session_context.working_in("c-15"):
         run(db, "open", title="Paged")

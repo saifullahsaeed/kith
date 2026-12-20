@@ -123,6 +123,41 @@ class TestAWriteIsNeverAStall:
         assert "nothing was done" in answer["error"]
 
 
+class TestACanvasChangeIsAChange:
+    """`read → add → read` is two questions about two canvases, and the add is a write.
+
+    A canvas's index and folder are on disk, so the actions that change them move the epoch on
+    like a file write, and, being writes, are never refused as repeats. `read` and `list` stay
+    reads: asked three times with nothing changed, that is still a stall.
+    """
+
+    CHANGES = (
+        ("add", {"artboards": [{"file": "A.dc.html"}]}),
+        ("arrange", {"artboards": [{"file": "A.dc.html", "x": 0}]}),
+        ("remove", {"files": ["A.dc.html"]}),
+        ("pages", {"op": "add", "name": "Two"}),
+        ("note", {"notes": [{"text": "1 · In", "kind": "title1"}]}),
+        ("tweak", {"artboards": [{"file": "A.dc.html", "props": {"dense": True}}]}),
+    )
+
+    def test_every_change_to_a_canvas_moves_the_epoch(self):
+        for action, arguments in self.CHANGES:
+            key = tools.dispatched("canvas", {"action": action, **arguments})
+            assert key == f"canvas.{action}", key
+            assert key in agent_loop._CHANGES_FILES, key
+
+    def test_and_is_never_refused_as_a_repeat(self):
+        for action, arguments in self.CHANGES:
+            key = tools.dispatched("canvas", {"action": action, **arguments})
+            assert agent_loop._is_repeat(key, seen=5) is False, key
+
+    def test_reading_it_is_still_a_read(self):
+        for action in ("read", "list"):
+            key = tools.dispatched("canvas", {"action": action})
+            assert key not in agent_loop._CHANGES_FILES
+            assert agent_loop._is_repeat(key, seen=2) is True, key
+
+
 class TestAPluginsStateIsAChangeToo:
     """`look → resize → look` was refused as a repeat: a resize changes the page, not a file."""
 

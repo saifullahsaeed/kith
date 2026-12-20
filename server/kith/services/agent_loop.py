@@ -279,8 +279,24 @@ _VANISHED_CALL_DIRECTIVE = (
 #: so every repeat would land under a fresh signature and running `ls` forty times would never
 #: be caught. The loop worth rescuing — check, edit, check — passes through `edit_files`, and
 #: that is enough to move the epoch.
+#:
+#: A canvas's index and folder are on disk too, so the `canvas` actions that change them are
+#: here: `read → add → read` is two questions about two canvases, not one asked twice.
 _CHANGES_FILES = frozenset(
-    {"write_file", "edit_files", "delete_file", "search.rename", "apply_patch", "design.update"}
+    {
+        "write_file",
+        "edit_files",
+        "delete_file",
+        "search.rename",
+        "apply_patch",
+        "design.update",
+        "canvas.add",
+        "canvas.arrange",
+        "canvas.remove",
+        "canvas.pages",
+        "canvas.note",
+        "canvas.tweak",
+    }
 )
 
 #: Tools the thrash-guard never blocks, because being wrong about them is not symmetrical.

@@ -591,35 +591,6 @@ def _pages(path: Path, args: dict):
     return _result(saved, adopted, then=then)
 
 
-def _row_end(index: dict, entry: dict) -> dict:
-    """A note `near` a row (its title's id), as `canvas_layout.notes` places one: near the row's
-    last artboard, or under the title when the row has none yet."""
-    near = entry.get("near")
-    notes = index.get("notes") or {}
-    title = notes.get(near) if isinstance(near, str) else None
-    if near in (index.get("boards") or {}) or not isinstance(title, dict) or title.get("kind") != "title1":
-        return entry
-    first = _first_page(index)
-    page = title.get("page") or first
-    row_y = title["y"] + canvas_layout.TITLE_BAND
-    in_row = [
-        (file, board)
-        for file, board in (index.get("boards") or {}).items()
-        if (board.get("page") or first) == page
-        and board["y"] <= row_y + canvas_layout.GAP
-        and board["y"] + board["h"] > row_y
-    ]
-    if in_row:
-        last = max(in_row, key=lambda pair: pair[1]["x"] + pair[1]["w"])[0]
-        return {**entry, "near": last}
-    placed = {key: value for key, value in entry.items() if key != "near"}
-    placed.setdefault("x", title["x"])
-    placed.setdefault("y", row_y)
-    if page is not None:
-        placed.setdefault("page", page)
-    return placed
-
-
 def _note(path: Path, args: dict):
     canvas = _load(_slug_for(args))
     entries = []
@@ -638,7 +609,7 @@ def _note(path: Path, args: dict):
 
     def apply(index: dict) -> dict:
         before = set(index.get("notes") or {})
-        new = canvas_layout.notes(index, [_row_end(index, e) if isinstance(e, dict) else e for e in entries])
+        new = canvas_layout.notes(index, entries)
         held["made"] = [note for note in new["notes"] if note not in before]
         return new
 
@@ -827,7 +798,7 @@ _NOTE = {
         },
         "near": {
             **STR,
-            "description": "An artboard's file, or a row title's id: a sticky goes just right of it.",
+            "description": "An artboard's file (the sticky goes under it), or a row title's id (at the row's end).",
         },
         "fill": {"type": "string", "enum": list(canvas_layout.FILLS)},
         "page": STR,
