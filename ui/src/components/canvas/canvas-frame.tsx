@@ -67,7 +67,9 @@ export interface CanvasFrameProps {
   pickOn: boolean;
   /** Bumped when the canvas is shown again: say what the frame did once more. */
   epoch: number;
-  onReport: (report: FrameReport, why: ReportWhy) => void;
+  /** `build` makes the report as the frame is when it is called: a report queued now and sent
+   *  later says what is true when it goes, not what was true when it was queued. */
+  onReport: (file: string, build: () => FrameReport, why: ReportWhy) => void;
   onRest: (file: string, height: number) => void;
   onLink: (link: FrameLink) => void;
   onPick: (pick: Picked) => void;
@@ -135,20 +137,18 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   const rest = useRef<number | undefined>(undefined);
   const s = st.current;
 
-  const report = (why: ReportWhy) => {
+  const build = (): FrameReport => {
     const now = st.current;
     const silent = now.status === "silent";
-    latest.current.onReport(
-      {
-        file,
-        file_version: version ?? "",
-        errors: silent ? [...now.errors, NOT_DRAWN] : [...now.errors],
-        overflow: now.overflow,
-        height: silent ? null : now.measured,
-      },
-      why,
-    );
+    return {
+      file,
+      file_version: version ?? "",
+      errors: silent ? [...now.errors, NOT_DRAWN] : [...now.errors],
+      overflow: now.overflow,
+      height: silent ? null : now.measured,
+    };
   };
+  const report = (why: ReportWhy) => latest.current.onReport(file, build, why);
 
   /** A page frame's height has stopped changing: save it, unless the canvas has it already. */
   const save = () => {

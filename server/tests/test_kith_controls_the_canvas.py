@@ -326,9 +326,9 @@ def test_read_reports_frame_errors(db):
 
 
 def test_a_frame_that_did_not_render_is_not_rendered(db):
-    # The window says a frame didn't draw (no size within 5s of loading) the only way a report
-    # can: no height, and a `render` error. That is a report for this version, and it is not one
-    # that says the file drew.
+    # Rendered is a size: the window reports one once the file has drawn. A report for this
+    # version with no height (no size within 5s of loading, or an error before the first size) is
+    # not one that says the file drew.
     with session_context.working_in("c-9"):
         opened = run(db, "open", title="Silent things")
         slug = opened["canvas"]["slug"]
@@ -343,6 +343,11 @@ def test_a_frame_that_did_not_render_is_not_rendered(db):
         assert read["frames"]["A.html"] == {"rendered": False, "errors": [silent], "overflow": False}
         # It did report: the window has it open.
         assert "window" not in read
+
+        # An error it said before it had a size (a .dc.html's broken hole) is not a drawing either.
+        hole = {"kind": "hole", "message": "missing.hole is unknown"}
+        canvas_frames.report(slug, "A.html", version, [hole], False, None)
+        assert run(db, "read")["frames"]["A.html"] == {"rendered": False, "errors": [hole], "overflow": False}
 
         # Then it drew after all.
         canvas_frames.report(slug, "A.html", version, [], False, 640)

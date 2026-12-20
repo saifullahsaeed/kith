@@ -106,36 +106,53 @@ function shifted(points: Record<string, Point>, dx: number, dy: number, zoom: nu
 /**
  * What the frames say, sent to the server: a frame's first size once per version of its file, its
  * errors once they stop arriving, and anything else as it comes. A temporary view reports nothing.
+ *
+ * The server keeps one report per frame, each replacing the last, so a report is made when it is
+ * sent: an error waiting out its quiet time goes as the frame is then (its size may have come in
+ * meanwhile), a report sent for the frame before then carries it and replaces it, and one still
+ * waiting when the board goes is sent on the way out rather than lost.
  */
 function useReports(slug: string | null) {
   const drawn = useRef(new Map<string, string>());
-  const waiting = useRef(new Map<string, number>());
+  const waiting = useRef(new Map<string, { timer: number; send: () => void }>());
   useEffect(() => {
-    const timers = waiting.current;
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
+    const pending = waiting.current;
+    return () => {
+      for (const { timer, send } of pending.values()) {
+        window.clearTimeout(timer);
+        send();
+      }
+      pending.clear();
+    };
   }, []);
   return useCallback(
-    (report: FrameReport, why: ReportWhy) => {
+    (file: string, build: () => FrameReport, why: ReportWhy) => {
       if (!slug) return;
-      const send = () => void Promise.resolve(reportFrame(slug, report)).catch(() => {});
-      if (why === "drawn") {
-        if (drawn.current.get(report.file) === report.file_version) return;
-        drawn.current.set(report.file, report.file_version);
+      const send = () => void Promise.resolve(reportFrame(slug, build())).catch(() => {});
+      const now = () => {
+        const queued = waiting.current.get(file);
+        if (queued) window.clearTimeout(queued.timer);
+        waiting.current.delete(file);
         send();
+      };
+      if (why === "drawn") {
+        const version = build().file_version;
+        if (drawn.current.get(file) === version) return;
+        drawn.current.set(file, version);
+        now();
         return;
       }
       if (why === "error") {
-        window.clearTimeout(waiting.current.get(report.file));
-        waiting.current.set(
-          report.file,
-          window.setTimeout(() => {
-            waiting.current.delete(report.file);
-            send();
-          }, ERROR_QUIET),
-        );
+        const queued = waiting.current.get(file);
+        if (queued) window.clearTimeout(queued.timer);
+        const timer = window.setTimeout(() => {
+          waiting.current.delete(file);
+          send();
+        }, ERROR_QUIET);
+        waiting.current.set(file, { timer, send });
         return;
       }
-      send();
+      now();
     },
     [slug],
   );

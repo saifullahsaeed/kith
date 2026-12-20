@@ -195,6 +195,105 @@ describe("the canvas board", () => {
     ]);
   });
 
+  /* The server keeps one report per frame and each replaces the last, so whatever goes out last
+     must be the frame as it is then, not as it was when something queued it. */
+  const lastReport = () => vi.mocked(reportFrame).mock.calls.at(-1)?.[1];
+
+  it("an_error_before_the_size_is_sent_with_the_size", () => {
+    // A .dc.html announces a broken hole before it has a size.
+    vi.useFakeTimers();
+    const shown = index({ "a.html": screen1440(0) });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "error", kind: "hole", message: "missing.hole is unknown" });
+    post(frame, { dc: 1, type: "size", height: 1200 });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(lastReport()).toEqual({
+      file: "a.html",
+      file_version: "1",
+      errors: [{ kind: "hole", message: "missing.hole is unknown" }],
+      overflow: true,
+      height: 1200,
+    });
+  });
+
+  it("an_error_after_the_size_is_sent_as_the_frame_is_when_it_goes", () => {
+    vi.useFakeTimers();
+    const shown = index({ "a.html": screen1440(0) });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 600 });
+    post(frame, { dc: 1, type: "error", kind: "script", message: "x is not defined" });
+    act(() => vi.advanceTimersByTime(100));
+    post(frame, { dc: 1, type: "size", height: 1200 });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(reportFrame).toHaveBeenCalledTimes(2);
+    expect(lastReport()).toMatchObject({ errors: [{ kind: "script", message: "x is not defined" }], overflow: true, height: 1200 });
+  });
+
+  it("a_silent_frame_that_then_draws_is_reported_drawn", () => {
+    vi.useFakeTimers();
+    const shown = index({ "a.html": screen1440(0) });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(lastReport()).toMatchObject({ height: null, errors: [{ kind: "render" }] });
+
+    // An error while it says it didn't render, then its size, inside the error's quiet time.
+    post(frame, { dc: 1, type: "error", kind: "script", message: "late" });
+    post(frame, { dc: 1, type: "size", height: 900 });
+    act(() => vi.advanceTimersByTime(1000));
+
+    expect(lastReport()).toEqual({
+      file: "a.html",
+      file_version: "1",
+      errors: [{ kind: "script", message: "late" }],
+      overflow: false,
+      height: 900,
+    });
+  });
+
+  it("an_error_still_waiting_is_sent_when_the_board_goes", () => {
+    vi.useFakeTimers();
+    const shown = index({ "a.html": screen1440(0) });
+    const { container, unmount } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 900 });
+    post(frame, { dc: 1, type: "error", kind: "script", message: "x is not defined" });
+    unmount();
+
+    expect(reportFrame).toHaveBeenCalledTimes(2);
+    expect(lastReport()).toMatchObject({ errors: [{ kind: "script", message: "x is not defined" }], height: 900 });
+  });
+
+  it("shown_again_a_frame_reports_again", () => {
+    const shown = index({ "a.html": screen1440(0) });
+    const props = { host: "chat:c1", slug: "s", version: "v1", index: shown, files: { "a.html": "1" }, base: BASE };
+    const { container, rerender } = render(<CanvasBoard {...props} epoch={1} />);
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
+    post(frame, { dc: 1, type: "size", height: 900 });
+    expect(reportFrame).toHaveBeenCalledTimes(1);
+
+    rerender(<CanvasBoard {...props} epoch={2} />);
+    expect(reportFrame).toHaveBeenCalledTimes(2);
+    expect(lastReport()).toEqual({ file: "a.html", file_version: "1", errors: [], overflow: false, height: 900 });
+  });
+
   it("a_page_frame_is_its_reported_height_until_the_page_grows_with_its_viewport", () => {
     const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
     const { container } = render(
