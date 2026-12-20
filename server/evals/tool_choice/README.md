@@ -65,3 +65,21 @@ What the earlier runs taught, and changed before the final one:
   an overall number — it is selection-biased.
 
 Eval spend for round two: about $3.50.
+
+## The canvas text (2026-12-20, design-canvas Task 13)
+
+`eval_canvas.py`, arms `before` (the branch at 372830a: `canvas` tool in, old skill and persona
+paragraph) and `after` (Task 13's skill, `canvas`/`show`/`design` text and persona paragraph),
+snapshotted as `tools_canvas_<arm>.json`, `system_canvas_<arm>.txt` and `skill_canvas_<arm>.md`
+(what `read_skill` designing-a-screen answers with in that arm). 21 offered tools: round two's 19
+plus `show` and `canvas`. Cases: v3's 42, then "Draw me three sign-in screens." (expects
+`canvas`), "Show me what you made." (expects `canvas` open or focus) and "Make the second one
+denser." (expects an edit of the second artboard in the canvas folder, which only `canvas` read
+names). Two scoring changes for both arms: the settings-screen case also accepts `show` and
+`canvas` open with the file (`design` no longer advertises show), and `canvas` read / list are
+looks. The 42 are reported apart from the 3, against round2d's 178/210 = 84.8%.
+
+    cd kith/server && .venv/bin/python evals/tool_choice/eval_canvas.py dry    # no API calls
+    .venv/bin/python evals/tool_choice/eval_canvas.py run 5 results_canvas.json
+
+It needs his configured model and key (the run refuses without a key); the worktree has neither.
