@@ -42,20 +42,19 @@ _MOST = 12
     "show",
     (
         "Put files in front of them. Pictures (png, jpg, gif, webp, svg) are drawn in the chat "
-        "under your reply, where a click opens them full screen; a page (.html) runs live on a "
-        "temporary canvas; any other file — a report, a PDF, code — opens beside the chat in "
-        "their Files panel. Use it whenever you "
+        "under your reply, where a click opens them full screen; any other file — a report, a "
+        "PDF, code — opens beside the chat in their Files panel. Use it whenever you "
         "have made or found something they should look at: a chart you drew, a screenshot, a "
         "file you wrote for them. Naming a path in a sentence makes them go and find it; this "
-        "puts it on their screen. `full: true` opens the panel across the whole window. HTML "
-        "screen designs go on a `canvas` instead; the browser comes forward with `browser` "
-        "show."
+        "puts it on their screen. A page (.html) opens live on a temporary canvas, saved nowhere; "
+        "screens you are designing go on a `canvas` of their own instead. The browser comes "
+        "forward with `browser` show."
     ),
     {
         "files": {**LIST_STR, "description": "The files, by path — relative ones are in this project."},
         "full": {
             **BOOL,
-            "description": "Open the panel across the whole window rather than beside the chat.",
+            "description": "Open the Files panel across the whole window rather than beside the chat (not pages, which open on a canvas).",
         },
     },
     required=("files",),

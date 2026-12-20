@@ -886,17 +886,19 @@ _NOTE = {
 @tool(
     "canvas",
     (
-        "Design canvases: titled boards of live screens beside the chat. `list` them; `open` one "
-        "by title (made if new; this chat's canvas from then on); `add` artboards; `note` row "
-        "titles and stickies; `arrange`; `remove`; `pages`; `tweak` saved props; `focus` his "
-        "view; `read` what he wrote, tweaked, and what broke.\n\n"
+        "Design canvases: titled boards of live screens beside the chat, where he plays them, "
+        "tweaks them, picks an element and leaves stickies. `list` them; `open` one by title "
+        "(made if new; this chat's canvas from then on) — also how you show him one again; `add` "
+        "artboards; `note` row titles and stickies; `arrange`; `remove`; `pages`; `tweak` saved "
+        "props; `focus` his view on one artboard; `read` what he wrote, tweaked, and what broke.\n\n"
         "Frame by frame: 1. `open` with a real title. 2. `note` a title1 per row and `add` every "
         "planned artboard, so he sees the plan as empty frames. 3. Write the shared stylesheet "
         "into the canvas folder first. 4. Write the artboards one at a time with `write_file`, "
-        "into the folder every result names; each draws within a second, and `read` says if it "
-        "broke. 5. End each row with a sticky saying why. A whole rework goes on a new page "
-        '("Round 2"); a small fix edits the file in place. Directions are one row, titled '
-        "A/B/C/D."
+        "into the folder every result names — one artboard per file, each linking the "
+        "stylesheet; each draws within a second, and `read` says if it broke. 5. End each row "
+        'with a sticky saying why. A whole rework goes on a new page ("Round 2"); a small fix '
+        "edits the file in place. Directions are one row, titled A/B/C/D. The designing-a-screen "
+        "skill has the .dc.html format."
     ),
     {
         "action": actions.action(_ACTIONS, "What to do."),

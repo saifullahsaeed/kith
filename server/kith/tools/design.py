@@ -256,7 +256,7 @@ _SHOW_NOTE = "`design` show is now `canvas` open — same job, so this ran as th
         "components": {
             "type": "object",
             "description": 'update: {"card.metric": {"html": "<markup>", "use": "when to reach for it"}}. '
-            "Screens use one as <k-use name=…>; the designing-a-screen skill has the dialect.",
+            "A plain .html screen uses one as <k-use name=…>; the designing-a-screen skill has how.",
         },
         "conventions": {**STR, "description": "update: markdown, short; replaces the file whole."},
         "replace": {**BOOL, "description": "update: replace each section given instead of merging."},
