@@ -97,3 +97,11 @@ model and key given as environment:
       .venv/bin/python evals/tool_choice/eval_canvas.py run 5 results_canvas.json
 
 The run refuses without a key.
+
+Run 2 (2026-12-20, deepseek/deepseek-v4.1-flash-1214, effort max, k=5, up to 5 moves;
+`results_canvas.json`, `results_canvas_summary.json`): on the 42, before 160/210 (76.2%), after
+166/210 (79.0%), +2.9 points: PASS. The 3 new cases: before 2/15, after 5/15 ("Show me what you
+made." went 2/5 → 5/5; "Draw me three sign-in screens." and "Make the second one denser." are 0/5
+in both arms, the 5-move cap ending them while he is still reading the skill, the design system
+or the canvas). Cases that moved on the 42, before → after: 18 2→3, 25 2→5, 31 0→1, 39 4→5.
+Spend $0.24. (Run 1 crashed in the harness after the first case's requests.)
