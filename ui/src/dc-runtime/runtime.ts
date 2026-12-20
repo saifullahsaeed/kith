@@ -1,0 +1,231 @@
+/**
+ * The runtime of one frame: `window.__dc`, and drawing the document's `<x-dc>` component.
+ *
+ * `install(win)` creates `window.__dc` (once); `start(win)` draws (once). `support.ts` calls both
+ * when the document is ready. Nothing here runs on import: every function takes the frame's
+ * window, because the window a component's compiled logic runs in is the one whose `__dc` it
+ * calls (and in tests that is jsdom's, not the test's global).
+ *
+ * `window.__dc`:
+ * - `setProps(props)` merges into the root component's `this.props` and redraws. Calls that come
+ *   before the first draw are kept for it.
+ * - `ready` resolves once the first draw is done and every `<dc-import>` it started has arrived
+ *   or failed. It always resolves.
+ * - `errors`: `{kind: "hole"|"props"|"import"|"script", message}`, each distinct one once, at most
+ *   `MAX_ERRORS`. Each is also announced as a `dc:error` event on the window, for the bridge.
+ * - `define(name, factory)`: what the compiled logic calls (see `component.ts`).
+ */
+import { h, render } from "preact";
+import { DCLogic, Registry, ScriptError, describe, type Factory, type LogicClass, type Props } from "./component";
+import { PropsError, parseDataProps } from "./props";
+import { DCHost, identity, type Ctx, type Def, type ErrorKind, type Runtime } from "./render";
+import { dataPropsOf, findComponent, hoistHelmets, parseTemplate, type ComponentParts } from "./template";
+
+export interface DCError {
+  kind: ErrorKind;
+  message: string;
+}
+
+export interface DCApi {
+  setProps(props: Record<string, unknown>): void;
+  ready: Promise<void>;
+  errors: DCError[];
+  define(name: string, factory: Factory): void;
+}
+
+export const MAX_ERRORS = 50;
+
+type Win = Window & typeof globalThis & { __dc?: DCApi };
+
+interface Frame {
+  win: Win;
+  api: DCApi;
+  registry: Registry;
+  started: boolean;
+  rootProps: Props;
+  redraw?: () => void;
+  seen: Set<string>;
+  cache: Map<string, Promise<Def>>;
+  done: Map<string, Def>;
+  pending: Set<Promise<unknown>>;
+  resolveReady: () => void;
+}
+
+const frames = new WeakMap<DCApi, Frame>();
+
+/** `window.__dc`, created the first time. */
+export function install(window: Window): DCApi {
+  const win = window as Win;
+  if (win.__dc) return win.__dc;
+  const registry = new Registry(win);
+  let resolveReady!: () => void;
+  const ready = new Promise<void>((resolve) => (resolveReady = resolve));
+  const frame = {} as Frame;
+  const api: DCApi = {
+    errors: [],
+    ready,
+    define: registry.define,
+    setProps(props) {
+      if (!props || typeof props !== "object") return;
+      frame.rootProps = { ...frame.rootProps, ...props };
+      frame.redraw?.();
+    },
+  };
+  Object.assign(frame, {
+    win,
+    api,
+    registry,
+    started: false,
+    rootProps: {},
+    seen: new Set(),
+    cache: new Map(),
+    done: new Map(),
+    pending: new Set(),
+    resolveReady,
+  } satisfies Frame);
+  frames.set(api, frame);
+  win.__dc = api;
+  return api;
+}
+
+function report(frame: Frame, kind: ErrorKind, message: string) {
+  const key = `${kind}\n${message}`;
+  if (frame.seen.has(key) || frame.api.errors.length >= MAX_ERRORS) return;
+  frame.seen.add(key);
+  const error = { kind, message: message.slice(0, 500) };
+  frame.api.errors.push(error);
+  try {
+    frame.win.dispatchEvent(new frame.win.CustomEvent("dc:error", { detail: error }));
+  } catch {
+    // An event nobody can construct is not worth losing the record over.
+  }
+}
+
+/** The file's name without `.dc.html`, for messages and the compiled script's name. */
+function stem(url: string): string {
+  const file = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+  return file.replace(/\.dc\.html$/i, "").replace(/\.html?$/i, "") || "Component";
+}
+
+/** The logic class a component document carries, or `DCLogic` itself (reported) when it has none that works. */
+function logicOf(frame: Frame, name: string, parts: ComponentParts): LogicClass {
+  const code = parts.script?.text ?? "";
+  if (!code.trim()) return DCLogic;
+  try {
+    return frame.registry.compile(name, code);
+  } catch (error) {
+    report(frame, "script", error instanceof ScriptError ? error.message : `${name}: ${describe(error)}`);
+    return DCLogic;
+  }
+}
+
+function checkProps(frame: Frame, name: string, parts: ComponentParts, root: boolean) {
+  try {
+    parseDataProps(dataPropsOf(parts));
+  } catch (error) {
+    const message = error instanceof PropsError ? error.message : describe(error);
+    report(frame, "props", root ? message : `${name}.dc.html: ${message}`);
+  }
+}
+
+async function fetchDef(frame: Frame, url: string, name: string): Promise<Def> {
+  const { win } = frame;
+  const file = `${name}.dc.html`;
+  const shown = `<dc-import name="${name}">`;
+  if (typeof win.fetch !== "function") throw new Error(`${shown}: this frame can't fetch ${file}`);
+  let response: Response;
+  try {
+    // `no-cache` revalidates, so an edited sibling shows when the frame reloads.
+    response = await win.fetch(url, { cache: "no-cache" });
+  } catch (error) {
+    throw new Error(`${shown}: ${file} couldn't be fetched (${describe(error)})`);
+  }
+  if (!response.ok) throw new Error(`${shown}: ${file} answered ${response.status}`);
+  const doc = new win.DOMParser().parseFromString(await response.text(), "text/html");
+  const parts = findComponent(doc);
+  if (!parts) throw new Error(`${shown}: ${file} has no <x-dc> template`);
+  hoistHelmets(parts.root, win.document.head);
+  checkProps(frame, name, parts, false);
+  return { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts) };
+}
+
+function runtimeOf(frame: Frame): Runtime {
+  return {
+    loaded: (url) => frame.done.get(url),
+    load(url, name) {
+      let loading = frame.cache.get(url);
+      if (!loading) {
+        loading = fetchDef(frame, url, name).then(
+          (def) => {
+            frame.done.set(url, def);
+            return def;
+          },
+          (error: unknown) => {
+            report(frame, "import", describe(error));
+            throw error;
+          },
+        );
+        frame.cache.set(url, loading);
+        const settled = loading.catch(() => {});
+        frame.pending.add(settled);
+        void settled.then(() => frame.pending.delete(settled));
+      }
+      return loading;
+    },
+  };
+}
+
+/** Waits for the draw to finish: Preact's batched renders, and every import they start. */
+async function settle(frame: Frame) {
+  const tick = () => new Promise<void>((resolve) => frame.win.setTimeout(resolve, 0));
+  for (let round = 0; round < 64; round++) {
+    await tick();
+    if (!frame.pending.size) return;
+    await Promise.allSettled([...frame.pending]);
+  }
+}
+
+/** Draws the document's `<x-dc>` component in place of it. A page with none is left alone. */
+export function start(window: Window): DCApi {
+  const api = install(window);
+  const frame = frames.get(api);
+  if (!frame || frame.started) return api;
+  frame.started = true;
+  const { win } = frame;
+  const doc = win.document;
+
+  try {
+    const parts = findComponent(doc);
+    if (!parts) return api;
+    const url = identity(doc.baseURI || win.location.href);
+    const name = stem(url);
+
+    hoistHelmets(parts.root, doc.head);
+    checkProps(frame, name, parts, true);
+    const def: Def = { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts) };
+
+    const mount = doc.createElement("div");
+    mount.setAttribute("data-dc-root", "");
+    parts.root.replaceWith(mount);
+
+    const ctx: Ctx = {
+      rt: runtimeOf(frame),
+      chain: [url],
+      base: url,
+      report: (kind, message) => report(frame, kind, message),
+    };
+    frame.redraw = () => {
+      try {
+        render(h(DCHost, { def, props: frame.rootProps, ctx }), mount);
+      } catch (error) {
+        report(frame, "script", `${name}: ${describe(error)}`);
+      }
+    };
+    frame.redraw();
+  } catch (error) {
+    report(frame, "script", describe(error));
+  } finally {
+    void settle(frame).finally(frame.resolveReady);
+  }
+  return api;
+}

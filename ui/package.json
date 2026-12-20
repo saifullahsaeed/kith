@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && vite build && npm run build:runtime && cp -R dist-dc dist/dc",
+    "build:runtime": "vite build -c vite.runtime.config.ts --mode support && vite build -c vite.runtime.config.ts --mode bridge",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
@@ -31,6 +32,7 @@
     "markdown-it": "^15.0.0",
     "mermaid": "^11.16.1",
     "mermaid-animator": "^0.9.0",
+    "preact": "10.29.8",
     "prosemirror-markdown": "^1.13.5",
     "radix-ui": "^1.6.7",
     "react": "^19.2.7",
