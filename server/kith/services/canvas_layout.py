@@ -430,14 +430,20 @@ def _back_on(index: dict, files: list[str]) -> None:
         index.pop(KEPT_OFF, None)
 
 
-def arrange(index: dict, artboards: list[dict]) -> dict:
-    """Move, resize, retitle or re-page artboards already on the canvas."""
+def arrange(index: dict, artboards: list[dict], make_room: bool = False) -> dict:
+    """Move, resize, retitle or re-page artboards already on the canvas.
+
+    `make_room` is the window's: it saves a page frame's height once the frame has grown to its
+    content, and a frame made taller than its row was pushes the rows under it down by the
+    difference, as `add` does, so it never runs into the next row. A shorter one moves nothing.
+    """
     new = _start(index)
     for entry in artboards or []:
         file = entry.get("file") if isinstance(entry, dict) else None
         board = new["boards"].get(file)
         if board is None:
             raise LayoutError(f"{file} is not on this canvas — add it first.")
+        was = board["h"]
         for key in ("x", "y", "w", "h"):
             if key in entry:
                 board[key] = _number(entry[key], key)
@@ -461,7 +467,28 @@ def arrange(index: dict, artboards: list[dict]) -> dict:
                 board["expand"] = "fill"
             else:
                 board.pop("expand", None)
+        if make_room and board["h"] > was:
+            new = _room_below(new, file, was)
     return new
+
+
+def _room_below(index: dict, file: str, was: int) -> dict:
+    """Push the rows under `file` down by however far it now reaches past its row's old bottom."""
+    board = index["boards"][file]
+    page = _page_of(index, board)
+    grown = board["h"]
+    # The row as it was, this frame at its old height: another frame may already reach further.
+    board["h"] = was
+    top, bottom = _band_at(index, page, board["y"])
+    tallest = max(
+        (b["y"] + b["h"] for b in _boards_on(index, page) if b["y"] < bottom and b["y"] + b["h"] > top),
+        default=board["y"] + was,
+    )
+    board["h"] = grown
+    overflow = board["y"] + grown - tallest
+    if overflow <= 0:
+        return index
+    return push_rows_below(index, page, max(tallest + STICKY_DROP, board["y"]), overflow)
 
 
 def remove(index: dict, files: list[str]) -> dict:

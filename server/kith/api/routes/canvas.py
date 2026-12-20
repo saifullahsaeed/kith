@@ -239,7 +239,8 @@ def read_canvas(slug: str):
 def _apply(index: dict, op: dict) -> dict:
     kind = op.get("op")
     if kind == "arrange":
-        return canvas_layout.arrange(index, op.get("artboards") or [])
+        # A height from the window is a page frame grown to its content: the rows under it move.
+        return canvas_layout.arrange(index, op.get("artboards") or [], make_room=True)
     if kind == "notes":
         # Every note the window creates or changes is his. Stamped here rather than trusted from
         # the body, because `canvas read` tells Kith which stickies he wrote by this field.

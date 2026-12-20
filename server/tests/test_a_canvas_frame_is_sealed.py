@@ -669,6 +669,50 @@ def test_patch_with_a_stale_version_retries_or_answers_409(client, headers, monk
     assert refused.get_json()["index"]["boards"]["A.html"]["x"] == 5000
 
 
+def test_a_page_frame_that_grows_pushes_the_rows_below_it_down(client, headers):
+    """R8: the window saves a page frame's rested height with `arrange`, and the rows under it make
+    room, the way `add` does, so a page grown to its content never runs into the next row."""
+    board = canvases.open_or_create("Grows")
+    for name in ("A.html", "B.html", "C.html"):
+        (board.folder / name).write_text(f"<p>{name}</p>")
+
+    def lay(index):
+        index = canvas_layout.notes(index, [{"id": "t1", "kind": "title1", "text": "1 · Getting in"}])
+        index, _ = canvas_layout.add(index, [{"file": "A.html", "fill": True}, {"file": "C.html"}], board.folder)
+        index = canvas_layout.notes(index, [{"id": "t2", "kind": "title1", "text": "2 · Inside"}])
+        index, _ = canvas_layout.add(index, [{"file": "B.html"}], board.folder)
+        return index
+
+    canvases.update(board.slug, lay)
+    before = canvases.load(board.slug).index
+    a, b, c = (before["boards"][name] for name in ("A.html", "B.html", "C.html"))
+    assert a["y"] == c["y"] and a["h"] == c["h"] and b["y"] > a["y"] + a["h"]
+
+    def height(h: int):
+        answer = client.patch(
+            f"/api/canvas/{board.slug}",
+            json={"ops": [{"op": "arrange", "artboards": [{"file": "A.html", "h": h}]}]},
+            headers=headers,
+        )
+        assert answer.status_code == 200, answer.get_json()
+        return canvases.load(board.slug).index
+
+    grown = height(a["h"] + 600)
+    assert grown["boards"]["A.html"] == {**a, "h": a["h"] + 600}
+    assert grown["boards"]["C.html"] == c, "its own row stays where it was"
+    assert grown["notes"]["t1"] == before["notes"]["t1"]
+    assert grown["boards"]["B.html"]["y"] == b["y"] + 600, "the next row keeps its gap"
+    assert grown["notes"]["t2"]["y"] == before["notes"]["t2"]["y"] + 600, "and its title goes with it"
+
+    # The same height again moves nothing; a shorter one leaves the rows where they are.
+    assert height(a["h"] + 600)["boards"]["B.html"]["y"] == b["y"] + 600
+    assert height(a["h"])["boards"]["B.html"]["y"] == b["y"] + 600
+
+    # Taller than it was but not past its row's tallest frame: there is room already.
+    canvases.update(board.slug, lambda i: canvas_layout.arrange(i, [{"file": "C.html", "h": a["h"] + 900}]))
+    assert height(a["h"] + 800)["boards"]["B.html"]["y"] == b["y"] + 600
+
+
 def test_every_note_the_window_writes_is_his(client, headers):
     """`canvas read` tells Kith which stickies he wrote by `by`, so the server stamps it."""
     board = canvases.open_or_create("Whose")
