@@ -1,0 +1,413 @@
+/**
+ * The canvas in a reply: one quiet row under a turn that touched a canvas — its title, and small
+ * live thumbnails of the artboards the turn added.
+ *
+ * "Canvas" is what the person and Kith call it. The name used to belong to the ```html fence, then
+ * to the derived design board; a canvas is a titled folder of artboards now (`canvas` tool), and
+ * this is where a turn's work on one shows.
+ *
+ * ── Why this is not the tool result ─────────────────────────────────────────────────────────
+ *
+ * Tool calls are grouped into a chain and the chain is a closed disclosure — a turn reads
+ * "3 tasks · 12 commands · 1 skill · 5 files", one line, shut. So he made eight screens, the app
+ * held a live thumbnail of every one of them, and what a person saw was a sentence containing
+ * the word "attached". A design is the output — the reason the turn happened — and it belongs at
+ * the level of the answer, next to the prose about it, open. A tool row only links here
+ * (`CanvasLinks`), opening the canvas the same way.
+ *
+ * ── The envelope, which this file got wrong first time ──────────────────────────────────────
+ *
+ * `part.result` is not what the tool returned; it is `{ok, result}` around it. Reading the outer
+ * object made every field `undefined`, the guard rejected every part, and the strip rendered
+ * nothing at all — for a week, with no error anywhere. `unwrap` is in `lib/tool-envelope.ts`
+ * because this was the second time it happened.
+ *
+ * ── Why it reads the parts rather than being handed them ────────────────────────────────────
+ *
+ * The message already holds every call it made, with arguments and results. Anything else — an
+ * adapter field, a side channel from the stream — would be a second copy of a fact the transcript
+ * already carries, and would be missing on every turn that happened before it was added. Read
+ * this way, a conversation from last week shows its designs too: an old `show_canvas` /
+ * `show_board` / `add_deliverable` opens as a temporary canvas of the files it named.
+ *
+ * ── The thumbnails ──────────────────────────────────────────────────────────────────────────
+ *
+ * Each is the canvas's own sealed frame (`CanvasFrame`) at thumbnail scale, so a screen looks here
+ * as it does on the canvas. Inert — the click is the thumbnail's, and opens the canvas on that
+ * artboard — and silent: only the canvas says what its frames did. A thread holds many turns, so
+ * one strip runs at most four frames and says how many more there are.
+ */
+import { Frame } from "lucide-react";
+import { useAuiState } from "@assistant-ui/react";
+import { useQuery } from "@tanstack/react-query";
+
+import { CanvasFrame } from "@/components/canvas/canvas-frame";
+import { useShowCanvas } from "@/components/design/canvas-panel";
+import { fetchConversation } from "@/lib/backend";
+import { fetchCanvas, ticketFor, type CanvasBoard, type CanvasIndex } from "@/lib/canvas/api";
+import { adhocOf, canvasKey, type AdhocCanvas, type CanvasRef } from "@/lib/design/canvas-panel";
+import { useConversationId } from "@/lib/conversation";
+import { looksLikeADesign } from "@/lib/design/detect";
+import { keys } from "@/lib/query-keys";
+import { unwrap } from "@/lib/tool-envelope";
+import { legacyCall } from "@/lib/tool-legacy";
+
+/** A canvas a turn touched: what opens, what to call it, and the artboards to show. */
+export interface Touched {
+  canvas: CanvasRef;
+  title: string;
+  /** A saved canvas's artboards the turn added, by their names on it. A temporary view's are its
+   *  files, named as its ticket names them, so they are not listed here. */
+  files: string[];
+}
+
+/** How many frames one strip runs. */
+const LIVE = 4;
+/** A thumbnail's height, and the widest one may be. */
+const THUMB_H = 96;
+const THUMB_W = 176;
+const ORIGIN = { x: 0, y: 0 };
+const nothing = () => {};
+
+/**
+ * The project of the conversation a message belongs to — the anchor for a design whose result
+ * did not name one, so its relative path is found in the right folder.
+ *
+ * A cache read only: the pane has already fetched this record, and it is the whole transcript.
+ */
+export function useConversationProject(): number | null {
+  const id = useConversationId();
+  const { data } = useQuery({
+    queryKey: keys.conversation(id),
+    queryFn: () => fetchConversation(id),
+    enabled: false,
+  });
+  return data?.projectId ?? null;
+}
+
+// ---------------------------------------------------------------------------------- reading
+
+type Part = { type?: unknown; toolName?: unknown; args?: unknown; result?: unknown };
+type Row = Record<string, unknown>;
+
+/** A design an old call showed, before canvases were folders. */
+interface Shown {
+  file: string;
+  title: string;
+  /** The board it was on: `chat-<id>`, `adhoc-<id>` (a temporary view `canvas` open made), or
+   *  `task-<id>` from an older show or an `add_deliverable`. */
+  board: string;
+  projectId: number | null;
+  /** The note he showed it with — the view's title. */
+  note?: string;
+}
+
+const text = (value: unknown): string => (typeof value === "string" ? value : "");
+
+/** An artboard named by a call, as the canvas names it: an absolute path inside its folder, or the
+ *  name itself. Matched against the canvas's own names, the longest that the path ends with. */
+function nameOn(names: string[], given: string): string | null {
+  if (names.includes(given)) return given;
+  return names.filter((name) => given.endsWith(`/${name}`)).sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+/** An old show call's designs: `show_canvas` and `show_board`, and `canvas` open with files, which
+ *  reads back as `show_canvas`. */
+function shownBy(args: Row, row: Row): Shown[] {
+  // Today's result names its board. An older one was about a task, named by `args.id`, and its
+  // board is that task's — the same name it always had.
+  const taskId = Number(args.id);
+  const board = text(row.board) || (args.id != null && Number.isFinite(taskId) ? `task-${taskId}` : "");
+  if (!board || !Array.isArray(row.designs)) return [];
+  const projectId = typeof row.project_id === "number" ? row.project_id : null;
+  const note = text(args.note) || undefined;
+  return row.designs.flatMap((one: unknown) => {
+    const design = (one ?? {}) as Row;
+    if (typeof design.file !== "string" || !looksLikeADesign("file", design.file)) return [];
+    return [{ file: design.file, title: String(design.title ?? design.file), board, projectId, note }];
+  });
+}
+
+/** A design attached to a task, from before tasks were removed. */
+function attachedBy(row: Row): Shown[] {
+  const { kind, content, task_id: taskId } = row;
+  if (typeof kind !== "string" || typeof content !== "string") return [];
+  if (typeof taskId !== "number" || !looksLikeADesign(kind, content)) return [];
+  const projectId = typeof row.project_id === "number" ? row.project_id : null;
+  return [{ file: content, title: String(row.title ?? content), board: `task-${taskId}`, projectId }];
+}
+
+/**
+ * The canvases these calls touched, in the order the turn touched them.
+ *
+ * `every` is a tool row's question — any call naming a saved canvas links to it. The strip asks
+ * only about the calls that put one in front of him or added to it: `open` and `add`.
+ */
+export function touchedBy(parts: readonly unknown[], fallback: number | null, every = false): Touched[] {
+  const saved = new Map<string, Touched>();
+  const shown: Shown[] = [];
+  for (const one of parts) {
+    const part = (one ?? {}) as Part;
+    if (part.type !== "tool-call" || typeof part.toolName !== "string") continue;
+    const { value, failed } = unwrap(part.result);
+    if (failed || !value || typeof value !== "object" || Array.isArray(value)) continue;
+    const row = value as Row;
+    const { name, args } = legacyCall(part.toolName, (part.args ?? {}) as Row);
+    if (name === "show_canvas" || name === "show_board") shown.push(...shownBy(args, row));
+    else if (name === "add_deliverable") shown.push(...attachedBy(row));
+    else if (name === "canvas") {
+      const about = (row.canvas ?? {}) as Row;
+      const slug = text(about.slug);
+      const action = text(args.action).trim();
+      if (!slug || row.temporary === true || !(every || action === "open" || action === "add")) continue;
+      const names = Array.isArray((row.layout as Row | undefined)?.artboards)
+        ? ((row.layout as Row).artboards as Row[]).map((board) => text(board?.file)).filter(Boolean)
+        : [];
+      const added =
+        action === "add" && Array.isArray(args.artboards)
+          ? (args.artboards as Row[]).flatMap((board) => {
+              const named = nameOn(names, text(board?.file));
+              return named ? [named] : [];
+            })
+          : [];
+      const was = saved.get(slug);
+      saved.set(slug, {
+        canvas: { slug },
+        title: text(about.title) || was?.title || slug,
+        files: [...new Set([...(was?.files ?? []), ...added])],
+      });
+    }
+  }
+
+  // Attached and then shown in the same turn is one design, not two; one view per board.
+  const unique = shown.filter((one, at) => shown.findIndex((other) => other.file === one.file) === at);
+  const boards = [...new Set(unique.map((one) => one.board))];
+  const temporary = boards.map((board): Touched => {
+    const on = unique.filter((one) => one.board === board);
+    const note = on.find((one) => one.note)?.note;
+    return {
+      canvas: adhocOf({
+        board,
+        projectId: on.find((one) => one.projectId != null)?.projectId ?? fallback,
+        title: note,
+        designs: on.map(({ file, title }) => ({ file, title })),
+      }),
+      title: note || (on.length === 1 ? on[0].title : `${on.length} designs`),
+      files: [],
+    };
+  });
+  return [...saved.values(), ...temporary];
+}
+
+// ---------------------------------------------------------------------------------- drawing
+
+export function CanvasStrip() {
+  const fallback = useConversationProject();
+  /* One subscription returning one string, for the reason `ActivityRun` gives: the state selector
+   * compares by identity, so building an array here would be a new array every render and
+   * therefore a render every render, on a thread that re-renders per streamed chunk. Stringified
+   * whole, never joined by a separator: titles contain any separator, and a split that shattered
+   * the JSON once took the whole conversation down to its error boundary. */
+  const packed = useAuiState((state) => JSON.stringify(touchedBy(state.message.parts, fallback)));
+  let touched: Touched[] = [];
+  try {
+    touched = JSON.parse(packed) as Touched[];
+  } catch {
+    touched = [];
+  }
+  if (!touched.length) return null;
+
+  // Four frames between them, in the order the turn touched them.
+  let left = LIVE;
+  return (
+    <div className="mt-3 flex flex-col gap-3">
+      {touched.map((one) => {
+        const live = Math.min(left, "adhoc" in one.canvas ? one.canvas.adhoc.files.length : one.files.length);
+        left -= live;
+        return <Strip key={canvasKey(one.canvas)} touched={one} live={live} />;
+      })}
+    </div>
+  );
+}
+
+/** One canvas: its title, which opens it, and the thumbnails, which open it on their artboard. */
+function Strip({ touched, live }: { touched: Touched; live: number }) {
+  const show = useShowCanvas();
+  const open = (file?: string) => show(touched.canvas, false, file ? { file } : undefined);
+  const { canvas } = touched;
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <button
+        type="button"
+        onClick={() => open()}
+        title="Open the canvas"
+        className="text-muted-foreground hover:text-foreground text-ui-sm inline-flex max-w-full items-center gap-1.5 self-start transition-colors"
+      >
+        <Frame className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{touched.title}</span>
+      </button>
+      {"slug" in canvas ? (
+        touched.files.length ? <SavedThumbs slug={canvas.slug} files={touched.files} live={live} onOpen={open} /> : null
+      ) : (
+        <TemporaryThumbs adhoc={canvas.adhoc} live={live} onOpen={open} />
+      )}
+    </div>
+  );
+}
+
+function SavedThumbs({ slug, files, live, onOpen }: { slug: string; files: string[]; live: number; onOpen: (file?: string) => void }) {
+  const { data } = useQuery({ queryKey: keys.canvas(slug), queryFn: () => fetchCanvas(slug) });
+  const { data: ticket } = useQuery({
+    queryKey: keys.canvasTicket(slug),
+    queryFn: () => ticketFor(slug),
+    staleTime: Infinity,
+    enabled: live > 0,
+  });
+  // A canvas that can no longer be read keeps its title, which still opens it and says why.
+  if (!data) return null;
+  // An artboard taken off since is not one to show.
+  const on = files.filter((file) => data.index.boards[file]);
+  return <Thumbs index={data.index} files={on} versions={data.files} base={ticket?.base ?? null} live={live} onOpen={onOpen} />;
+}
+
+function TemporaryThumbs({ adhoc, live, onOpen }: { adhoc: AdhocCanvas; live: number; onOpen: (file?: string) => void }) {
+  const project = adhoc.project ?? null;
+  const { data: ticket } = useQuery({
+    queryKey: keys.canvasTicket(canvasKey({ adhoc }), project),
+    queryFn: () => ticketFor({ files: adhoc.files.map((one) => one.file), project, title: adhoc.title }),
+    staleTime: Infinity,
+    enabled: live > 0,
+  });
+  if (!live) return <More count={adhoc.files.length} onOpen={() => onOpen()} />;
+  // The view names its pages by their path under the files' common folder: those names are what
+  // its focus takes, so the thumbnails are read from it, never matched to the files by position.
+  if (!ticket?.index) return null;
+  return <Thumbs index={ticket.index} files={ticket.index.order} versions={null} base={ticket.base} live={live} onOpen={onOpen} />;
+}
+
+function Thumbs({
+  index,
+  files,
+  versions,
+  base,
+  live,
+  onOpen,
+}: {
+  index: CanvasIndex;
+  files: string[];
+  /** A saved canvas's file versions; a temporary view has none. */
+  versions: Record<string, string> | null;
+  base: string | null;
+  live: number;
+  onOpen: (file?: string) => void;
+}) {
+  const running = files.slice(0, live);
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      {running.map((file) => (
+        <Thumb
+          key={file}
+          file={file}
+          board={index.boards[file]}
+          version={versions ? versions[file] : ""}
+          base={base}
+          onOpen={() => onOpen(file)}
+        />
+      ))}
+      <More count={files.length - running.length} onOpen={() => onOpen()} />
+    </div>
+  );
+}
+
+function More({ count, onOpen }: { count: number; onOpen: () => void }) {
+  if (count <= 0) return null;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`${count} more on the canvas`}
+      className="text-muted-foreground hover:text-foreground text-ui-xs self-center px-1 tabular-nums transition-colors"
+    >
+      +{count}
+    </button>
+  );
+}
+
+function stem(file: string): string {
+  const name = file.split("/").pop() ?? file;
+  return name.replace(/\.dc\.html$/i, "").replace(/\.html?$/i, "");
+}
+
+/** One artboard, as the canvas draws it, small enough to sit in a row. Its whole frame fits the
+ *  box: a phone is a narrow thumbnail, not a cropped wide one. */
+function Thumb({
+  file,
+  board,
+  version,
+  base,
+  onOpen,
+}: {
+  file: string;
+  board: CanvasBoard;
+  version: string | undefined;
+  base: string | null;
+  onOpen: () => void;
+}) {
+  const zoom = Math.min(THUMB_H / board.h, THUMB_W / board.w);
+  const title = board.title || stem(file);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={title}
+      title={title}
+      className="relative shrink-0 overflow-hidden rounded-md shadow-sm transition-shadow hover:shadow-md"
+      style={{ width: Math.round(board.w * zoom), height: Math.round(board.h * zoom) }}
+    >
+      {/* A picture of the page: nothing in it can be clicked, and it never reports. Its name
+          strip sits above the frame, outside this box. */}
+      <div className="pointer-events-none" aria-hidden>
+        <CanvasFrame
+          file={file}
+          board={board}
+          zoom={zoom}
+          at={ORIGIN}
+          version={version}
+          base={base}
+          live
+          visible
+          selected={false}
+          through={false}
+          pickOn={false}
+          epoch={0}
+          onRest={nothing}
+          onLink={nothing}
+          onPick={nothing}
+          onPointerDown={nothing}
+        />
+      </div>
+    </button>
+  );
+}
+
+/** A tool row's way onto the canvases its call touched: opened as the strip opens them. */
+export function CanvasLinks({ touched }: { touched: Touched[] }) {
+  const show = useShowCanvas();
+  if (!touched.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {touched.map((one) => (
+        <button
+          key={canvasKey(one.canvas)}
+          type="button"
+          onClick={() => show(one.canvas, false, one.files.length ? { file: one.files[0] } : undefined)}
+          title="Open the canvas"
+          className="text-muted-foreground hover:text-foreground hover:bg-accent text-ui-xs inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 ring-1 ring-border/60 transition-colors"
+        >
+          <Frame className="size-3.5 shrink-0" aria-hidden />
+          <span className="truncate">{one.title}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

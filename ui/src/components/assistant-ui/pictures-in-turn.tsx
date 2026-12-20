@@ -2,12 +2,12 @@
  * The pictures he showed you this turn, under his reply.
  *
  * His `show` puts a picture in the chat. Read from the call's result rather than from his prose,
- * for the reason `DesignsInTurn` gives: a tool call folds into the run strip, and a picture inside
+ * for the reason `CanvasStrip` gives: a tool call folds into the run strip, and a picture inside
  * a closed disclosure is a picture nobody sees. A click opens it full screen.
  */
 import { useAuiState } from "@assistant-ui/react";
 
-import { useConversationProject } from "@/components/design/designs-in-turn";
+import { useConversationProject } from "@/components/canvas/canvas-strip";
 import { FilePicture } from "@/components/assistant-ui/inline-picture";
 import { unwrap } from "@/lib/tool-envelope";
 

@@ -1,12 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { DesignView } from "@/components/design/design-view";
-import { fetchWorkspaceFile } from "@/lib/backend/brain";
-import { useShowCanvas } from "@/components/design/canvas-panel";
-import { adhocOf } from "@/lib/design/canvas-panel";
-import { taskBoard } from "@/lib/design/board";
-import { useConversationProject } from "@/components/design/designs-in-turn";
+import { CanvasLinks, touchedBy, useConversationProject } from "@/components/canvas/canvas-strip";
 import { looksLikeADesign } from "@/lib/design/detect";
 import { unwrap } from "@/lib/tool-envelope";
 import { memo, useState, type FC, type ReactNode } from "react";
@@ -14,7 +8,7 @@ import { formatBytes } from "@/lib/bytes";
 import { useThreadRuntime } from "@assistant-ui/react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { BookOpenText, Check, Copy, Frame } from "lucide-react";
+import { BookOpenText, Check, Copy } from "lucide-react";
 
 import { PluginOutcome, splitPluginTool } from "@/components/assistant-ui/plugin-outcome";
 import {
@@ -264,70 +258,25 @@ function looksLikeDesign(value: Record<string, unknown>): boolean {
 }
 
 /**
- * A design he attached, shown as the design.
- *
- * The board was three clicks away — control panel, tasks, the task, open board — which for a
- * thing produced *in the conversation* is the same as not existing. He made four screens and the
- * chat showed a paragraph about four filenames; the work and the place to look at the work were
- * in different rooms.
- *
- * So the result renders the screen itself, small and live, and the board opens beside the chat
- * from here. Live rather than a screenshot for the same reason the board's frames are: it is the thing
- * that will be built, it follows the theme, and it costs one more render of markup that is
- * already parsed.
+ * A design he attached to a task, from before tasks were removed: a link onto the temporary
+ * canvas of it, opened the way the strip under the turn opens it (`canvas-strip.tsx`). The strip
+ * draws the design itself, live, at the level of the answer; a second frame in here, inside the
+ * chain's closed disclosure, would only be another page loading.
  */
 function Design({ value }: { value: Record<string, unknown> }) {
-  const path = String(value.content);
-  const show = useShowCanvas();
-  // The deliverable's own project when it carried one, else the conversation's — a board needs an
-  // anchor before it writes its arrangement, or the file lands at the workspace root.
   const fallback = useConversationProject();
-  const projectId = typeof value.project_id === "number" ? value.project_id : fallback;
-  const file = useQuery({
-    queryKey: ["design", path, null],
-    queryFn: () => fetchWorkspaceFile(path),
-  });
+  return <CanvasLinks touched={touchedBy([{ type: "tool-call", toolName: "add_deliverable", result: value }], fallback)} />;
+}
 
+/** A `canvas` call (or an old show call) as its row: a link onto the canvas it named, opened the
+ *  way the strip opens it, above what the call said. */
+function CanvasCall({ name, args, value }: { name: string; args: Args; value: Record<string, unknown> }) {
+  const fallback = useConversationProject();
+  const touched = touchedBy([{ type: "tool-call", toolName: name, args, result: value }], fallback, true);
   return (
-    <div className="overflow-hidden rounded-xl ring-1 ring-border/60">
-      <button
-        type="button"
-        onClick={() =>
-          show(
-            adhocOf({
-              board: taskBoard(Number(value.task_id)),
-              projectId,
-              title: String(value.title),
-              designs: [{ file: path, title: String(value.title) }],
-            }),
-          )
-        }
-        className="group block w-full text-start"
-      >
-        <div className="relative h-44 overflow-hidden border-b border-border/60 bg-muted/30">
-          {file.data?.content ? (
-            // Inert: this is a picture of the design, and a click belongs to the button.
-            <div
-              className="pointer-events-none origin-top-left"
-              style={{ transform: "scale(0.34)", width: 1200 }}
-            >
-              <DesignView html={file.data.content} />
-            </div>
-          ) : (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-              {file.error ? "couldn't read that design" : "…"}
-            </div>
-          )}
-          <span className="absolute end-2 bottom-2 rounded-md bg-background/90 px-2 py-1 text-ui-xs font-medium opacity-0 shadow-sm transition-opacity group-hover:opacity-100">
-            Open canvas
-          </span>
-        </div>
-        <div className="flex items-baseline gap-2 px-3 py-2">
-          <Frame className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate text-xs font-medium">{String(value.title)}</span>
-          <span className="truncate font-mono text-ui-xs text-muted-foreground">{path}</span>
-        </div>
-      </button>
+    <div className="space-y-1.5">
+      <CanvasLinks touched={touched} />
+      <Fields value={readableResult(value, args)} />
     </div>
   );
 }
@@ -1223,6 +1172,10 @@ function keyedCard(name: string, args: Args, result: unknown): ReactNode | null 
     case "read_design_system":
     case "update_design_system":
       return object ? <DesignSystemCard value={object} /> : null;
+    case "canvas":
+    case "show_canvas":
+    case "show_board":
+      return object ? <CanvasCall name={name} args={args} value={object} /> : null;
     case "remember":
       return object && typeof object.content === "string" ? <MemoriesCard items={[object]} /> : null;
     case "recall":

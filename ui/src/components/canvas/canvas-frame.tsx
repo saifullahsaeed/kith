@@ -72,8 +72,10 @@ export interface CanvasFrameProps {
   /** Bumped when the canvas is shown again: say what the frame did once more. */
   epoch: number;
   /** `build` makes the report as the frame is when it is called: a report queued now and sent
-   *  later says what is true when it goes, not what was true when it was queued. */
-  onReport: (file: string, build: () => FrameReport, why: ReportWhy) => void;
+   *  later says what is true when it goes, not what was true when it was queued. Absent for a
+   *  frame that is only a picture of the page (the chat's thumbnails, the file viewer): only the
+   *  canvas says what its frames did. */
+  onReport?: (file: string, build: () => FrameReport, why: ReportWhy) => void;
   onRest: (file: string, height: number) => void;
   onLink: (link: FrameLink) => void;
   onPick: (pick: Picked) => void;
@@ -147,7 +149,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
       height: silent ? null : now.measured,
     };
   };
-  const report = (why: ReportWhy) => latest.current.onReport(file, build, why);
+  const report = (why: ReportWhy) => latest.current.onReport?.(file, build, why);
 
   /** A page frame's height has stopped changing: save it, unless the canvas has it already. */
   const save = () => {

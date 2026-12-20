@@ -13,7 +13,7 @@
  */
 import { ImageIcon, ImageOff } from "lucide-react";
 
-import { useConversationProject } from "@/components/design/designs-in-turn";
+import { useConversationProject } from "@/components/canvas/canvas-strip";
 import { useOpenFile } from "@/lib/file-panel";
 import { linkTarget } from "@/lib/files";
 import { useLightbox } from "@/lib/lightbox";

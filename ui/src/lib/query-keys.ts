@@ -27,6 +27,10 @@ export const keys = {
   canvas: (slug: string) => ["canvas", slug] as const,
   /** Every canvas, as the list answers. */
   canvases: () => ["canvases"] as const,
+  /** Where a canvas's frames load from: a saved canvas's slug, or a temporary view (`canvasKey`)
+   *  and the project its relative paths are in. Not under `["canvas"]`: a ticket names the
+   *  canvas, not what is in it, so a `canvas` change does not make it stale. */
+  canvasTicket: (target: string, project: number | null = null) => ["canvasTicket", target, project] as const,
   /** One artboard's `data-props` (Tweaks), at a version of its file. Not under `["canvas"]`: a
    *  version's props cannot change, and a new version is a new key, so a `canvas` change (every
    *  drag and every tweak saved) has nothing here to refetch. */

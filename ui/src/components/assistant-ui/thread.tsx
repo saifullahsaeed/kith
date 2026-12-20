@@ -1,6 +1,6 @@
 "use client";
 
-import { DesignsInTurn } from "@/components/design/designs-in-turn";
+import { CanvasStrip } from "@/components/canvas/canvas-strip";
 import { PicturesInTurn } from "@/components/assistant-ui/pictures-in-turn";
 import { AttachmentUI, UserMessageAttachments } from "@/components/assistant-ui/attachment";
 import { AgentsWorking } from "@/components/assistant-ui/agents-working";
@@ -943,7 +943,7 @@ const AssistantMessage: FC = () => {
         )}
         {/* What the turn *made*, under the turn, open. A design is not a step worth auditing —
             it is the output, and it was invisible inside the tool chain's closed disclosure. */}
-        <DesignsInTurn />
+        <CanvasStrip />
         <PicturesInTurn />
         <MessageError />
         <TurnFooter />
