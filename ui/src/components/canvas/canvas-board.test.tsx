@@ -209,13 +209,14 @@ describe("the canvas board", () => {
 
     post(frame, { dc: 1, type: "size", height: 1300.4 });
     expect(frame.style.height).toBe("1300px");
-    // Past the height just set by 16, twice in a row: `min-height: 100vh` plus a margin.
+    // Past the height just set by 16, at once, twice in a row: `min-height: 100vh` plus a margin.
     post(frame, { dc: 1, type: "size", height: 1316 });
     expect(frame.style.height).toBe("1316px");
     post(frame, { dc: 1, type: "size", height: 1332 });
-    expect(frame.style.height).toBe("1316px");
+    // Held, and back to the height it loaded at (R39).
+    expect(frame.style.height).toBe("900px");
     post(frame, { dc: 1, type: "size", height: 1348 });
-    expect(frame.style.height).toBe("1316px");
+    expect(frame.style.height).toBe("900px");
 
     // A reload starts afresh.
     fireEvent.load(frame);
@@ -248,9 +249,9 @@ describe("the canvas board", () => {
     expect(patchCanvas).toHaveBeenCalledTimes(1);
   });
 
-  it("a_held_page_frame_is_never_saved", () => {
-    // Its height is an accident of the viewport it was held at; saved, it is the next open's
-    // viewport, and the page climbs a step or two every time the canvas opens.
+  it("a_page_that_grows_on_its_own_clock_is_followed_not_held", () => {
+    // steps.html: 200px more every 400ms, from 600. Equal steps, but none of them answers a
+    // resize: each comes long after the frame was last sized (R37).
     vi.useFakeTimers();
     const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
     vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
@@ -259,16 +260,44 @@ describe("the canvas board", () => {
     );
     const frame = iframeOf(container, "a.html")!;
     fireEvent.load(frame);
-    // 120px of animation over a page one viewport tall: 900 → 1020, then 1020 → 1140, held.
+    post(frame, { dc: 1, type: "size", height: 600 });
+    for (let step = 1; step <= 6; step++) {
+      act(() => vi.advanceTimersByTime(400));
+      post(frame, { dc: 1, type: "size", height: 600 + 200 * step });
+    }
+
+    expect(frame.style.height).toBe("1800px");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(patchCanvas).toHaveBeenCalledTimes(1);
+    expect(patchCanvas).toHaveBeenCalledWith("s", "v1", [{ op: "arrange", artboards: [{ file: "a.html", h: 1800 }] }]);
+  });
+
+  it("a_page_that_grows_right_after_each_resize_is_held_and_never_saved", () => {
+    // 120px past each height, each within 50ms of the frame being sized to it: the page grows
+    // with its viewport. Its height is an accident of the viewport it was held at; saved, it is
+    // the next open's viewport, and the page climbs every time the canvas opens.
+    vi.useFakeTimers();
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const frame = iframeOf(container, "a.html")!;
+    fireEvent.load(frame);
     post(frame, { dc: 1, type: "size", height: 1020 });
+    act(() => vi.advanceTimersByTime(50));
     post(frame, { dc: 1, type: "size", height: 1140 });
-    expect(frame.style.height).toBe("1020px");
+    expect(frame.style.height).toBe("1140px");
+    act(() => vi.advanceTimersByTime(50));
+    post(frame, { dc: 1, type: "size", height: 1260 });
+
+    // Held, back at the height it loaded at, whatever the page says after.
+    expect(frame.style.height).toBe("900px");
     for (let tick = 0; tick < 30; tick++) {
       act(() => vi.advanceTimersByTime(100));
       post(frame, { dc: 1, type: "size", height: tick % 2 ? 1140 : 1020 });
     }
-
-    expect(frame.style.height).toBe("1020px");
+    expect(frame.style.height).toBe("900px");
     expect(patchCanvas).not.toHaveBeenCalled();
   });
 
@@ -301,9 +330,10 @@ describe("the canvas board", () => {
     expect(frame.style.height).toBe("1300px");
   });
 
-  it("a_held_page_frame_starts_again_at_its_board_height_when_it_comes_back_into_view", () => {
-    // Kept at its held height, the next document is laid out at that viewport and grows a step
-    // past it: a step for every pan away and back.
+  it("a_page_frame_starts_again_at_its_board_height_when_it_comes_back_into_view", () => {
+    // A page frame starts at its board's height. Kept at the height it had followed to, the next
+    // document is laid out at that viewport, and a page bound to it grows a step past it: a
+    // step for every pan away and back.
     const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
     const { container } = render(
       <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
@@ -312,7 +342,6 @@ describe("the canvas board", () => {
     const first = iframeOf(container, "a.html")!;
     fireEvent.load(first);
     post(first, { dc: 1, type: "size", height: 1020 });
-    post(first, { dc: 1, type: "size", height: 1140 });
     expect(first.style.height).toBe("1020px");
 
     fireEvent.wheel(surface, { deltaX: 50000, deltaY: 0 });

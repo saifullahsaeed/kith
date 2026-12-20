@@ -12,12 +12,15 @@
  *   stays at `h` and shows overflow as a badge.
  * - The frame is told which it is on every load (a reload starts it afresh).
  * - A page whose height follows its own viewport (`min-height: 100vh` plus a margin) grows the
- *   frame by the same step on every report. Two reports in a row past the height just set, by
- *   the same amount, mean that: the frame keeps its height until it reloads, and stays scrollable.
- *   The bridge judges the same thing better (it sees its viewport), and says `bound`: the frame
- *   goes back to the height it loaded at, the screen the page was drawn for.
- * - Neither height is ever saved. A held height is an accident of the viewport the follows left
- *   the page at; saved, it is where the next open starts, and the page climbs every open.
+ *   frame by the same step on every report, right after each resize. Two reports in a row past
+ *   the height just set, by the same amount, each within `PROMPT` of the frame being sized to it,
+ *   mean that (R37). A later report is the page growing on its own (images, a list in batches)
+ *   and starts the count again. The bridge judges the same thing better (it sees its viewport)
+ *   and says `bound`. Either way the frame goes back to the height it loaded at, the screen the
+ *   page was drawn for, and stays there, scrollable, until it reloads (R39).
+ * - A held frame's height is never saved: it is an accident of the viewport the follows left the
+ *   page at, and saved it is where the next open starts, so the page climbs every open. Out of
+ *   view, a page frame starts again at its board's height, for the same reason.
  *
  * **What it says.** Its first size for a version of the file says it drew; each new error says
  * so again with every error since it loaded; no size within 5s of loading while on screen says
@@ -40,6 +43,8 @@ export const REST_AFTER = 1000;
 export const SAVE_EVERY = 2000;
 /** Narrower than this on screen, the name strip keeps the name and the badges, not the size. */
 const ROOM_FOR_SIZE = 240;
+/** A report this soon after the frame was sized answers that resize (R37). */
+export const PROMPT = 200;
 /** Overflow smaller than this is rounding, not content. */
 const SLACK = 2;
 const MAX_ERRORS = 20;
@@ -84,8 +89,10 @@ interface Runtime {
   told: boolean;
   /** The height this document loaded at. */
   start: number;
-  /** The guard: the height last set, the overshoot of the report before, and whether it holds. */
+  /** The guard: the height last set and when the frame was sized to it (-Infinity: not by a
+   *  follow), the prompt overshoot of the report before, and whether it holds. */
   set: number;
+  setAt: number;
   overshoot: number | null;
   held: boolean;
   saved: number;
@@ -117,6 +124,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     told: false,
     start: board.h,
     set: board.h,
+    setAt: -Infinity,
     overshoot: null,
     held: false,
     saved: board.h,
@@ -157,6 +165,15 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     latest.current.onRest(file, height);
   };
 
+  /** The page grows with its viewport: a screen tall, as it loaded, held, and never saved. */
+  const hold = () => {
+    const now = st.current;
+    now.held = true;
+    window.clearTimeout(rest.current);
+    now.height = now.start;
+    now.set = now.start;
+  };
+
   const onSize = (reported: number) => {
     const el = frame.current;
     if (!el) return;
@@ -171,13 +188,16 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     let resized = false;
     if (follow && !now.held) {
       const overshoot = height - now.set;
-      if (overshoot > 0 && overshoot === now.overshoot) {
-        now.held = true;
-        window.clearTimeout(rest.current);
+      const prompt = Date.now() - now.setAt <= PROMPT;
+      if (overshoot > 0 && prompt && overshoot === now.overshoot) {
+        hold();
+        dirty = true;
       } else {
-        now.overshoot = overshoot > 0 ? overshoot : null;
+        // Only a prompt overshoot counts; anything else starts the count again.
+        now.overshoot = overshoot > 0 && prompt ? overshoot : null;
         if (height !== now.set) {
           now.set = height;
+          now.setAt = Date.now();
           now.height = height;
           dirty = true;
           resized = true;
@@ -205,14 +225,11 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     }
   };
 
-  /** The bridge found the page grows with its viewport: a screen tall, as it loaded, and held. */
+  /** The bridge found it so. */
   const onBound = () => {
     const now = st.current;
-    if (!follow) return;
-    now.held = true;
-    window.clearTimeout(rest.current);
-    now.height = now.start;
-    now.set = now.start;
+    if (!follow || now.held) return;
+    hold();
     now.overflow = now.measured !== null && now.measured > now.height + SLACK;
     redraw();
   };
@@ -260,20 +277,23 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   }, [live]);
 
   // Away from the view the iframe goes; the next one is a new document that must be told again.
-  // A held height was an accident of the viewport it was held at: the next document starts at
-  // the board's height, as any page frame does, or it lays out there and grows a step past it.
+  // It starts at the board's height, as any page frame does: kept at the height it had followed
+  // to, a page bound to its viewport lays out there and grows a step past it.
   useEffect(() => {
     if (live) return;
     setLoaded(false);
     const now = st.current;
     now.told = false;
-    if (!now.held) return;
-    const h = latest.current.board.h;
+    const { board: was } = latest.current;
+    if (was.expand !== "fill") return;
+    const h = was.h;
     now.held = false;
     now.overshoot = null;
-    now.height = h;
+    now.setAt = -Infinity;
     now.start = h;
     now.set = h;
+    if (now.height === h) return;
+    now.height = h;
     redraw();
   }, [live]);
 
@@ -283,9 +303,10 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     const now = st.current;
     sendMode(el, follow);
     now.told = true;
-    // A reload starts the guard afresh: the page may have changed.
+    // A reload starts the guard afresh: the page may have changed, and a load is no resize.
     now.start = now.height;
     now.set = now.height;
+    now.setAt = -Infinity;
     now.overshoot = null;
     now.held = false;
     setLoaded(true);
@@ -300,6 +321,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     if (el && loaded) sendMode(el, follow);
     const now = st.current;
     now.set = now.height;
+    now.setAt = -Infinity;
     now.overshoot = null;
     now.held = false;
   }, [follow, loaded]);
