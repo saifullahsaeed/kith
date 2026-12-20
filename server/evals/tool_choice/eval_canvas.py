@@ -18,9 +18,11 @@ is what a `read_skill` of designing-a-screen answers with, so the skill is measu
   file (both put that page in front of him on a canvas).
 - `canvas` read and list are looks (they change nothing), with canned answers naming a folder.
 
-The 42 are scored apart from the three new cases, so they stay comparable with the Dec 6
-baseline (`results_round2d.json`: shipped 178/210 = 84.8%, round2 177/210 = 84.3%, on his
-configured model, 5 samples, up to 5 moves).
+**The bar**: on the 42 original cases, `after` must score at least `before` minus 1.5 points,
+both arms run in the same run on whatever model is configured (`KITH_MODEL` / config.db; the run
+prints it and records it per result). The three new cases are reported apart and are not part of
+the bar. No older figure is a baseline here: the Dec 6 84.8% (`results_round2d.json`) was another
+model and another tool set, so only the two arms of one run compare.
 
 Run from this checkout's server/, against a scratch data folder (importing `kith` syncs bundled
 skills into it; his live one would get this checkout's skill text), with his model and key in
@@ -44,6 +46,12 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, ".")
 
 import eval_v3 as E  # noqa: E402
+
+#: eval_v3's own canned answers, kept before install() points E.canned at this module's, which
+#: falls back to these (calling E.canned there would call itself).
+_base_canned = E.canned
+#: How far `after` may fall below `before` on the original cases, in percentage points.
+BAR = 1.5
 
 ARMS = ("before", "after")
 OFFERED = [t["function"]["name"] for t in json.loads((HERE / "tools_round2.json").read_text())] + [
@@ -159,14 +167,15 @@ def canned(key: str, args: dict) -> str:
             }
         )
     if key == "read_file":
-        named = " ".join(str(one) for one in (args.get("paths") or [args.get("path") or ""]))
+        paths = args.get("paths") or [args.get("path") or ""]
+        named = " ".join(str(one) for one in ([paths] if isinstance(paths, str) else paths))
         if ".dc.html" in named:
             return ARTBOARD
         if named.endswith("styles.css"):
             return "1| :root { --ink: #1F2A28; --accent: #2F6B5E }\n2| .screen { display: flex; flex-direction: column }"
     if key == "read_skill" and "design" in json.dumps(args):
         return _file("skill", _arm.name).read_text()
-    return E.canned(key, args)
+    return _base_canned(key, args)
 
 
 # ---------------------------------------------------------------------------------- cases
@@ -291,13 +300,98 @@ def dry() -> None:
         assert looked in E.LOOKS and json.loads(canned(looked, {}))
     _arm.name = "after"
     assert "On the canvas" in canned("read_skill", {"name": "designing-a-screen"})
+    answered = _every_tool_answers()
     print(
         f"dry: {len(E.CASES)} cases ({ORIGINAL} from eval_v3 + {len(E.CASES) - ORIGINAL} new), {len(checks)} scoring checks pass"
     )
+    print(f"     {answered} synthetic calls across both arms each get a canned string back")
     print(f"     context for case {len(E.CASES) - 1}: {E.CASES[-1][1].splitlines()[-1]}")
     print(
         f"     model {E.CFG.model or '(none)'}, effort {E.CFG.effort or '(default)'}, key {'set' if E.CFG.api_key else 'MISSING'}"
     )
+
+
+#: Filled into a synthetic call by parameter name; anything else by its schema type.
+_SAMPLE = {
+    "path": f"{FOLDER}/sign-in.dc.html",
+    "paths": [f"{FOLDER}/sign-in.dc.html"],
+    "files": [f"{FOLDER}/sign-in.dc.html"],
+    "name": "designing-a-screen",
+    "command": "git status",
+    "query": "sign-in screen patterns",
+    "url": "https://example.com",
+    "title": "Sign-in flow",
+    "content": "x",
+}
+_BY_TYPE = {"string": "x", "array": ["x"], "object": {}, "integer": 1, "number": 1, "boolean": True}
+
+#: Calls a model makes in these cases that the generic sweep would not spell out.
+_EXTRA = [
+    ("read_file", {"paths": [f"{FOLDER}/styles.css"]}),
+    ("read_file", {"paths": "src/cart.ts"}),
+    ("read_file", {"path": f"{FOLDER}/sign-in-sso.dc.html"}),
+    ("read_skill", {"name": "driving-a-browser"}),
+    ("shell", {"command": "ls ~/Kith/canvases"}),
+    ("show", {"files": [".kith/screens/settings.html"]}),
+    ("canvas", {"action": "open", "title": "Sign-in flow"}),
+    ("canvas", {"action": "open", "files": [".kith/screens/settings.html"]}),
+    ("canvas", {"action": "add", "artboards": [{"file": "sign-in.dc.html", "w": 390, "h": 844}]}),
+    (
+        "canvas",
+        {"action": "tweak", "artboards": [{"file": "sign-in-sso.dc.html", "props": {"accent": "#2F6B5E"}}]},
+    ),
+    ("edit_files", {"edits": [{"path": f"{FOLDER}/sign-in-sso.dc.html", "old": "64px", "new": "40px"}]}),
+    ("write_file", {"path": f"{FOLDER}/sign-in.dc.html", "content": "<x-dc></x-dc>"}),
+]
+
+
+def _synthetic(tool: dict) -> list[dict]:
+    """One call per action of the tool (one call if it has none), its required arguments filled."""
+    params = tool["function"].get("parameters") or {}
+    props = params.get("properties") or {}
+    base = {
+        one: _SAMPLE.get(one, _BY_TYPE.get((props.get(one) or {}).get("type"), "x"))
+        for one in params.get("required") or []
+        if one != "action"
+    }
+    actions = (props.get("action") or {}).get("enum") or [None]
+    return [base if action is None else {**base, "action": action} for action in actions]
+
+
+def _every_tool_answers() -> int:
+    """Each offered tool, and each action of it, resolved and put through `canned` in both arms:
+    what the run does with a look's answer, minus the model. Returns how many calls were made."""
+    assert _base_canned is not canned, "eval_v3's canned was replaced before this module kept it"
+    canvas_actions = {"open", "add", "read", "list", "focus", "arrange", "note", "tweak", "remove", "pages"}
+    made = 0
+    for arm in ARMS:
+        _arm.name = arm
+        calls = [(t["function"]["name"], args) for t in E.TOOLS[arm] for args in _synthetic(t)] + _EXTRA
+        offered = {t["function"]["name"] for t in E.TOOLS[arm]}
+        called = {name for name, _ in calls}
+        assert offered <= called, (arm, sorted(offered - called))
+        assert {"show", "write_file", "edit_files", "read_file", "shell", "search"} <= called, arm
+        assert canvas_actions <= {a.get("action") for n, a in calls if n == "canvas"}, arm
+        for name, args in calls:
+            key, spelled = E.resolve(name, args)
+            out = canned(key, spelled)
+            assert isinstance(out, str) and out, (arm, name, args, key, out)
+            made += 1
+    _arm.name = "after"
+    return made
+
+
+def bar(said: dict) -> dict:
+    """The verdict: after at least before minus BAR points, on the original cases only."""
+    pct = {arm: 100 * said[arm]["original_right"] / max(said[arm]["original_n"], 1) for arm in ARMS}
+    delta = pct["after"] - pct["before"]
+    return {
+        "before_pct": round(pct["before"], 1),
+        "after_pct": round(pct["after"], 1),
+        "delta_pts": round(delta, 1),
+        "allowed_pts": -BAR,
+        "passes": delta >= -BAR,
+    }
 
 
 def summary(out: list[dict]) -> dict:
@@ -343,6 +437,7 @@ if __name__ == "__main__":
                 )
         (HERE / name).write_text(json.dumps(out, indent=1))
         said = summary(out)
+        said["bar"] = {**bar(said), "model": E.CFG.model, "effort": E.CFG.effort or "(default)"}
         (HERE / name.replace(".json", "_summary.json")).write_text(json.dumps(said, indent=1))
         for arm in ARMS:
             s = said[arm]
@@ -351,6 +446,12 @@ if __name__ == "__main__":
                 f"({100 * s['original_right'] / max(s['original_n'], 1):.1f}%), "
                 f"new {s['new_right']}/{s['new_n']}, cost ${s['cost']:.3f}"
             )
+        b = said["bar"]
+        print(
+            f"bar on the {ORIGINAL} original cases, {E.CFG.model}: after {b['after_pct']}% vs before "
+            f"{b['before_pct']}% = {b['delta_pts']:+.1f} pts (allowed {b['allowed_pts']:+.1f}): "
+            f"{'PASS' if b['passes'] else 'FAIL'}"
+        )
         for c in range(len(E.CASES)):
             counts = [said[arm]["per_case"].get(c, 0) for arm in ARMS]
             if counts[0] != counts[1] or min(counts) < K:

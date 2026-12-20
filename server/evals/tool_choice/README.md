@@ -77,7 +77,13 @@ plus `show` and `canvas`. Cases: v3's 42, then "Draw me three sign-in screens." 
 denser." (expects an edit of the second artboard in the canvas folder, which only `canvas` read
 names). Two scoring changes for both arms: the settings-screen case also accepts `show` and
 `canvas` open with the file (`design` no longer advertises show), and `canvas` read / list are
-looks. The 42 are reported apart from the 3, against round2d's 178/210 = 84.8%.
+looks. The 42 are reported apart from the 3.
+
+The bar: on the 42, `after` scores at least `before` minus 1.5 points, both arms in one run on
+whatever model is configured (the run prints it, records it per result and in the summary's
+`bar`, with PASS/FAIL). The 84.8% from round2d was another model and tool set, so it is not a
+baseline here; only the two arms of the same run compare. `dry` also puts a synthetic call for
+every offered tool, and every action of it, through the canned answers in both arms.
 
 Importing `kith` syncs bundled skills into the data folder, so run it against a scratch one,
 never his live data (it would put this checkout's skill text into his running Kith), with the
