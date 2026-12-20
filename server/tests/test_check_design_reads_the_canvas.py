@@ -48,8 +48,14 @@ PLAIN = "<!doctype html><html><body><main>Plain</main></body></html>"
 def _canvas(root: Path, boards: dict) -> Path:
     folder = root / "canvases" / "sign-in"
     folder.mkdir(parents=True)
-    index = {"v": 3, "title": "Sign in", "pages": [{"id": "p1", "name": "Page 1"}], "boards": boards,
-             "order": list(boards), "notes": {}}
+    index = {
+        "v": 3,
+        "title": "Sign in",
+        "pages": [{"id": "p1", "name": "Page 1"}],
+        "boards": boards,
+        "order": list(boards),
+        "notes": {},
+    }
     (folder / "canvas.json").write_text(json.dumps(index), encoding="utf-8")
     return folder
 
@@ -96,7 +102,10 @@ def test_an_artboard_in_a_subfolder_is_named_by_its_path_in_the_canvas(checker, 
     assert frame["root"] == folder.resolve()
 
 
-def test_a_file_in_the_folder_but_not_on_the_canvas_is_sized_by_what_it_declares(checker, tmp_path):
+def test_a_file_in_the_folder_but_not_on_the_canvas_is_drawn_as_the_canvas_will_place_it(checker, tmp_path):
+    """The next `canvas` call adopts it (or an `add` with no size places it): `$preview`, else its
+    `data-k-frame`, else 1440x900 for a component and 1200x900 for a plain page, as a fixed frame
+    (`canvas_layout.size_of`). Not drawn whole at a size the canvas will never give it."""
     folder = _canvas(tmp_path, {})
     page = folder / "draft.dc.html"
     page.write_text(COMPONENT, encoding="utf-8")
@@ -104,7 +113,146 @@ def test_a_file_in_the_folder_but_not_on_the_canvas_is_sized_by_what_it_declares
     frame = checker._frame_for(page, COMPONENT)
 
     assert (frame["w"], frame["h"], frame["props"]) == (1440, 900, {})  # its `$preview`, desktop
+    assert frame["fill"] is False
+    assert frame["name"] == "unplaced"
     assert frame["root"] == folder.resolve()
+
+    phone = folder / "phone.dc.html"
+    text = COMPONENT.replace('"desktop"', '"mobile"')
+    phone.write_text(text, encoding="utf-8")
+    assert (checker._frame_for(phone, text)["w"], checker._frame_for(phone, text)["h"]) == (390, 844)
+
+    bare = folder / "bare.dc.html"
+    text = "<x-dc><h1>Hi</h1></x-dc>"
+    bare.write_text(text, encoding="utf-8")
+    assert [checker._frame_for(bare, text)[k] for k in ("w", "h", "fill")] == [1440, 900, False]
+
+    plain = folder / "about.html"
+    plain.write_text(PLAIN, encoding="utf-8")
+    assert [checker._frame_for(plain, PLAIN)[k] for k in ("w", "h", "fill")] == [1200, 900, False]
+
+    framed = folder / "tablet.html"
+    text = '<html><body data-k-frame="tablet"><main>t</main></body></html>'
+    framed.write_text(text, encoding="utf-8")
+    # The canvas's tablet (a frame, 834x1194), not the checker's old viewport (834x1112).
+    assert (checker._frame_for(framed, text)["w"], checker._frame_for(framed, text)["h"]) == (834, 1194)
+
+
+def test_the_canvas_names_its_project_s_design_system(checker, tmp_path, monkeypatch):
+    """A canvas folder sits in `~/Kith/canvases/`, nowhere near its project, so walking up from
+    it finds the workspace's system (or none) and never the project's. The `canvas` tool writes
+    the one its project resolves to into `canvas.json` as `system`; the checker takes that first."""
+    monkeypatch.delenv("KITH_DESIGN_SYSTEM", raising=False)
+    monkeypatch.setattr(checker, "_SKILLS_DIR", str(tmp_path / "no-skills"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "design-system.json").write_text(json.dumps({"name": "Walked", "colors": {"ink": "#000000"}}))
+    project = tmp_path / "pace" / ".kith" / "design" / "system.json"
+    project.parent.mkdir(parents=True)
+    project.write_text(json.dumps({"name": "Pace", "colors": {"ink": "#123456"}}))
+
+    folder = _canvas(tmp_path, {"home.html": _board(1440, 900, expand="fill")})
+    index = json.loads((folder / "canvas.json").read_text())
+    (folder / "canvas.json").write_text(json.dumps({**index, "project": 3, "system": str(project)}))
+    page = folder / "home.html"
+    page.write_text(PLAIN, encoding="utf-8")
+
+    frame = checker._frame_for(page, PLAIN)
+    assert frame["system"] == str(project)
+    assert checker._system(page, frame["system"])["name"] == "Pace"
+    # A file not on the canvas yet belongs to it all the same.
+    stray = folder / "stray.html"
+    stray.write_text(PLAIN, encoding="utf-8")
+    assert checker._frame_for(stray, PLAIN)["system"] == str(project)
+
+    # Gone since it was written down: the walk, as before, rather than no system at all.
+    project.unlink()
+    assert checker._system(page, frame["system"])["name"] == "Walked"
+    # Off a canvas there is nothing written down.
+    loose = tmp_path / "loose.html"
+    loose.write_text(PLAIN, encoding="utf-8")
+    assert checker._frame_for(loose, PLAIN)["system"] is None
+
+
+def test_a_page_is_shown_to_the_canvas_s_height_cap(checker):
+    """A page frame grows with its content up to 6000px (`MAX_HEIGHT` in the canvas protocol);
+    the checker's picture stops where the canvas does. A fixed frame shows its own height."""
+    page = {"w": 1440, "h": 900, "fill": True}
+    assert checker._shown(page, 2400) == 2400
+    assert checker._shown(page, 9000) == 6000
+    assert checker._shown({**page, "fill": False}, 9000) == 900
+
+
+class _Route:
+    """What `_serve` is handed by Playwright, holding what it answered."""
+
+    def __init__(self, url: str):
+        self.request = type("Request", (), {"url": url})()
+        self.answer: dict | None = None
+        self.went_on = False
+
+    def fulfill(self, **answer):
+        self.answer = answer
+
+    def continue_(self):
+        self.went_on = True
+
+    def abort(self):
+        self.answer = {"aborted": True}
+
+
+def test_the_checker_seals_the_page_as_the_canvas_does(checker, tmp_path):
+    """Served under the canvas's own policy (`seal.canvas_policy` for its origin): `sandbox
+    allow-scripts` gives the page an opaque origin, so `localStorage`, an iframe or a form fails
+    in the checker as it fails on the canvas, and every file it is served carries CORS, so a
+    `<dc-import>` fetch from that opaque origin still arrives."""
+    from kith.domain import seal
+
+    base = checker._ORIGIN + "/"
+    assert seal.canvas_policy(base) == checker._POLICY
+
+    (tmp_path / "styles.css").write_text("p{}", encoding="utf-8")
+    runtime = tmp_path / "dc"
+    runtime.mkdir()
+    (runtime / "support.js").write_text("/* runtime */", encoding="utf-8")
+
+    def served(rel: str) -> _Route:
+        route = _Route(base + rel)
+        checker._serve(route, tmp_path, "a.dc.html", "<x-dc></x-dc>", runtime)
+        return route
+
+    page = served("a.dc.html").answer
+    assert page["headers"]["Content-Security-Policy"] == checker._POLICY
+    assert page["body"] == "<x-dc></x-dc>"
+    for rel in ("a.dc.html", "styles.css", "support.js", "deep/support.js"):
+        headers = served(rel).answer["headers"]
+        assert headers["Access-Control-Allow-Origin"] == "*", rel
+        assert headers["X-Content-Type-Options"] == "nosniff", rel
+    # A file that is not there is a 404 without CORS, as the canvas's own 404 is.
+    missing = served("nope.css").answer
+    assert missing["status"] == 404
+    assert "Access-Control-Allow-Origin" not in (missing.get("headers") or {})
+    # Google Fonts goes through; anything else on the network does not.
+    fonts = _Route("https://fonts.googleapis.com/css2?family=Inter")
+    checker._serve(fonts, tmp_path, "a.dc.html", "", runtime)
+    assert fonts.went_on
+    elsewhere = _Route("https://example.com/x.png")
+    checker._serve(elsewhere, tmp_path, "a.dc.html", "", runtime)
+    assert elsewhere.answer == {"aborted": True}
+
+
+def test_a_sealed_page_that_reaches_for_local_storage_is_a_runtime_error(checker, tmp_path, capsys):
+    """Drawn for real, where Playwright is installed (the suite's venv has none)."""
+    pytest.importorskip("playwright.sync_api")
+    page = tmp_path / "saved.html"
+    page.write_text(
+        "<!doctype html><html><head><title>S</title></head><body><main>x</main>"
+        "<script>localStorage.setItem('k', '1')</script></body></html>",
+        encoding="utf-8",
+    )
+    checker.check(page)
+    said = capsys.readouterr().out
+    runtime = next(line for line in said.splitlines() if line.startswith("runtime"))
+    assert "localStorage" in runtime, said
 
 
 def test_a_broken_index_is_no_canvas_and_no_crash(checker, tmp_path):

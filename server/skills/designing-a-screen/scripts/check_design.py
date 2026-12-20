@@ -15,8 +15,9 @@ So this renders the file the way the canvas draws it and reports the measurable 
     parts      components used from the project's inventory, and any named that do not exist
     overflow   anything wider than what contains it, or taller than a fixed frame
     viewport   vh/vw lengths, which measure a window the design is not in
-    runtime    for a .dc.html component: what the canvas runtime refused (a bad hole, bad
-               data-props, a failed dc-import, a script error)
+    runtime    what the frame reports as an error on the canvas: what the .dc.html runtime
+               refused (a bad hole, bad data-props, a failed dc-import), and any script error
+               (`localStorage`, say, which a sealed frame does not have)
     frame      the size it was drawn at: its board on the canvas, or what the file declares
     height     what the screen comes to, at a narrow and a wide column
     shot       two PNGs — wide and narrow — that you can open with read_file
@@ -24,9 +25,12 @@ So this renders the file the way the canvas draws it and reports the measurable 
 
 A file inside a canvas folder is drawn as its board there: the `w`×`h` in that folder's
 `canvas.json`, a page (`expand: "fill"`) growing with its content and a fixed frame clipped at
-its height, with the tweak values he saved. Its relative links (`styles.css`, a sibling
-`<dc-import>`) resolve inside the canvas folder, and a component runs on the same `support.js`
-the canvas serves.
+its height, with the tweak values he saved; a file in the folder that is not on the canvas yet is
+drawn as the canvas will place it. Its relative links (`styles.css`, a sibling `<dc-import>`)
+resolve inside the canvas folder, a component runs on the same `support.js` the canvas serves,
+and the page is sealed by the canvas's own policy, so what a frame may not do (storage, iframes,
+forms, the network but Google Fonts) fails here too. The design system is the one the canvas's
+project resolves to, which the `canvas` tool writes into `canvas.json`.
 
 It writes the pictures because it already has the page open. There is no screenshot tool in
 Kith: `read_file` will *show* you a PNG, but nothing on the machine produces one — the window's
@@ -49,6 +53,7 @@ iterate. Height is reported, never judged — a long page is a decision, not a d
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import re
 import sys
@@ -64,16 +69,15 @@ from urllib.parse import quote, unquote, urlsplit
 #: things that are worth reading once.
 SHOTS = Path(os.environ.get("KITH_SCRATCH") or Path.home() / "Kith" / ".kith" / "scratch" / "shots")
 
-#: The two column widths a design is looked at in: the editor with both panels, and without.
-#: The size a design gets when it does not say. 1200 because that is what every design on this
-#: machine was implicitly authored against before `data-k-frame` existed; changing it would
-#: resize work nobody touched.
+#: The two widths a file outside any canvas is drawn at when it declares no size: the wide one,
+#: and a narrow one, where a row that fits at 1200 shows whether it breaks. 1200 because that is
+#: what every screen on this machine was authored against before sizes were declared; changing
+#: it would resize work nobody touched.
 WIDE = 1200
 NARROW = 720
 
-#: The named sizes, kept identical to `PRESETS` in `ui/src/lib/design/frame.ts`. A design that
-#: renders at one size here and another in the editor is the failure this whole file exists to
-#: prevent, one level up.
+#: The sizes a `data-k-frame` names on a file outside any canvas (a screen from before canvases),
+#: as that file was drawn when it was made. On a canvas, sizes are `_CANVAS_PRESETS` below.
 _PRESETS = {
     "desktop": (1440, 900),
     "laptop": (1280, 800),
@@ -124,8 +128,13 @@ _CANVAS_PRESETS = {
     "mobile": (390, 844),
     "email": (720, 900),
 }
-#: What a component with no declared size gets on a canvas (`canvas_layout.DEFAULT_COMPONENT`).
+#: What a file with no declared size gets on a canvas: a component is a screen
+#: (`canvas_layout.DEFAULT_COMPONENT`), a plain `.html` a document (`DEFAULT_PLAIN`).
 _COMPONENT_DEFAULT = (1440, 900)
+_PLAIN_DEFAULT = (1200, 900)
+#: The tallest the canvas draws a page frame (`MAX_HEIGHT` in `ui/src/lib/canvas/protocol.ts`):
+#: it grows with its content up to this, and what is below is not shown.
+_PAGE_MAX = 6000
 
 #: A component, which the runtime draws; anything else is a plain page. The server's own test
 #: (`canvas_frames._COMPONENT`), on the raw text, so the two never disagree about a file.
@@ -160,6 +169,15 @@ def _canvas_of(path: Path) -> tuple[Path, dict, str] | None:
     return None
 
 
+def _declared(text: str) -> tuple[int, int] | None:
+    """A size a string declares as the canvas reads one (`canvas_layout._named_size`): a preset,
+    or `WIDTHxHEIGHT` within a board's bounds."""
+    named = text.strip().lower()
+    exact = re.fullmatch(r"(\d{2,5})\s*[x\u00d7]\s*(\d{2,5})", named)
+    found = _CANVAS_PRESETS.get(named) or (exact and (int(exact.group(1)), int(exact.group(2))))
+    return found if found and all(_BOARD_MIN <= n <= _BOARD_MAX for n in found) else None
+
+
 def _preview(source: str) -> tuple[int, int] | None:
     """A component's `$preview` from its `data-props`, as `canvas_layout._preview_size` reads it."""
     for hit in re.finditer(r"""data-props\s*=\s*(?:'([^']*)'|"([^"]*)")""", source, re.I):
@@ -170,9 +188,7 @@ def _preview(source: str) -> tuple[int, int] | None:
         preview = props.get("$preview") if isinstance(props, dict) else None
         found = None
         if isinstance(preview, str):
-            named = preview.strip().lower()
-            exact = re.fullmatch(r"(\d{2,5})\s*[x\u00d7]\s*(\d{2,5})", named)
-            found = _CANVAS_PRESETS.get(named) or (exact and (int(exact.group(1)), int(exact.group(2))))
+            found = _declared(preview)
         elif isinstance(preview, dict):
             found = (preview.get("w", preview.get("width")), preview.get("h", preview.get("height")))
         elif isinstance(preview, list) and len(preview) == 2:
@@ -182,19 +198,34 @@ def _preview(source: str) -> tuple[int, int] | None:
     return None
 
 
+def _placed(name: str, source: str) -> tuple[int, int]:
+    """The size the canvas gives a file it places with no size named (`canvas_layout.size_of`):
+    its `$preview`, else its `data-k-frame`, else the default for its kind, read from its name."""
+    hit = re.search(r"""data-k-frame\s*=\s*["']([^"']{1,40})["']""", source, re.I)
+    declared = _preview(source) or (_declared(hit.group(1)) if hit else None)
+    if declared:
+        return declared
+    plain = name.endswith(".html") and not name.endswith(".dc.html")
+    return _PLAIN_DEFAULT if plain else _COMPONENT_DEFAULT
+
+
 def _frame_for(path: Path, source: str) -> dict:
-    """How this file is drawn: `{w, h, name, fill, props, root}`.
+    """How this file is drawn: `{w, h, name, fill, props, root, system}`.
 
     On a canvas, its board: the `w`×`h` and saved `props` in the folder's `canvas.json`, and
-    `fill` when the board is a page (`expand: "fill"`) rather than a frame that clips at `h`.
-    Off a canvas (or not on it yet), what the file declares, drawn whole, as it always was; a
+    `fill` when the board is a page (`expand: "fill"`) rather than a frame that clips at `h`. In a
+    canvas folder but not on the canvas yet, the fixed frame the next `canvas` call will adopt it
+    as (`name` "unplaced"). Off a canvas, what the file declares, drawn whole, as it always was; a
     component is sized the way `canvas add` would place it. `root` is the folder its relative
-    links resolve in: the canvas folder, or the file's own.
+    links resolve in: the canvas folder, or the file's own. `system` is the design-system file
+    the canvas recorded for its project, or None.
     """
     found = _canvas_of(path)
     root = found[0] if found else path.resolve().parent
     if found:
         _, index, rel = found
+        named = index.get("system")
+        system = named if isinstance(named, str) and named else None
         board = (index.get("boards") or {}).get(rel)
         if isinstance(board, dict):
             w, h = board.get("w"), board.get("h")
@@ -207,7 +238,18 @@ def _frame_for(path: Path, source: str) -> dict:
                     "fill": board.get("expand") == "fill",
                     "props": dict(props) if isinstance(props, dict) else {},
                     "root": root,
+                    "system": system,
                 }
+        w, h = _placed(path.name, source)
+        return {
+            "w": w,
+            "h": h,
+            "name": "unplaced",
+            "fill": False,
+            "props": {},
+            "root": root,
+            "system": system,
+        }
     if _is_component(source):
         preview = _preview(source)
         if preview:
@@ -218,7 +260,13 @@ def _frame_for(path: Path, source: str) -> dict:
             w, h, name = *_COMPONENT_DEFAULT, "default"
     else:
         w, h, name = _frame(source)
-    return {"w": w, "h": h, "name": name, "fill": True, "props": {}, "root": root}
+    return {"w": w, "h": h, "name": name, "fill": True, "props": {}, "root": root, "system": None}
+
+
+def _shown(frame: dict, content: int) -> int:
+    """How much of the drawing the canvas shows: a fixed frame its height, a page its content up
+    to `_PAGE_MAX`."""
+    return min(content, _PAGE_MAX) if frame["fill"] else frame["h"]
 
 
 # ── The runtime: `support.js`, which draws a .dc.html component ─────────────────────────────────
@@ -307,6 +355,59 @@ _ORIGIN = "http://check.kith.invalid"
 _FONTS = frozenset({"fonts.googleapis.com", "fonts.gstatic.com"})
 
 
+def _canvas_policy(base: str) -> str:
+    """`kith.domain.seal.canvas_policy`, which this script cannot import; a test holds the two
+    equal. `sandbox allow-scripts` gives the page an opaque origin, so `localStorage`, cookies,
+    an iframe and a form fail here as they fail in the canvas's frame."""
+    return "; ".join(
+        (
+            "default-src 'none'",
+            f"script-src {base} 'unsafe-inline'",
+            f"style-src {base} 'unsafe-inline' https://fonts.googleapis.com",
+            f"font-src {base} https://fonts.gstatic.com data:",
+            f"img-src {base} data: blob:",
+            f"media-src {base} data: blob:",
+            f"connect-src {base}",
+            "frame-src 'none'",
+            "form-action 'none'",
+            "base-uri 'none'",
+            "sandbox allow-scripts",
+        )
+    )
+
+
+_POLICY = _canvas_policy(_ORIGIN + "/")
+#: What the canvas's frame route puts on everything it serves (`_sealed`): the policy, CORS (a
+#: `<dc-import>` fetch comes from the opaque origin, as `null`), and no sniffing. Not on a 404,
+#: which the route answers bare.
+_SEALED = {
+    "Content-Security-Policy": _POLICY,
+    "Access-Control-Allow-Origin": "*",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+#: The types `nosniff` holds a stylesheet and a script to, named as the canvas's route names them;
+#: anything else by its extension.
+_TYPES = {
+    ".css": "text/css",
+    ".js": "text/javascript",
+    ".mjs": "text/javascript",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".json": "application/json",
+    ".svg": "image/svg+xml",
+}
+
+
+def _type_of(target: Path) -> str:
+    return (
+        _TYPES.get(target.suffix.lower())
+        or mimetypes.guess_type(target.name)[0]
+        or "application/octet-stream"
+    )
+
+
 def _inside(root: Path, rel: str) -> Path | None:
     """The file `rel` names inside `root`, or None: no `..`, no absolute path, no dot-names."""
     parts = rel.split("/")
@@ -340,16 +441,23 @@ def _serve(route, root: Path, rel: str, document: str, runtime: Path | None) -> 
         return
     asked = unquote(url.path).lstrip("/")
     if asked == rel:
-        route.fulfill(status=200, content_type="text/html; charset=utf-8", body=document)
+        route.fulfill(
+            status=200, content_type="text/html; charset=utf-8", body=document, headers=dict(_SEALED)
+        )
         return
     if asked.rsplit("/", 1)[-1] == _SUPPORT and runtime is not None:
-        route.fulfill(status=200, content_type="text/javascript; charset=utf-8", path=str(runtime / _SUPPORT))
+        route.fulfill(
+            status=200,
+            content_type="text/javascript; charset=utf-8",
+            path=str(runtime / _SUPPORT),
+            headers=dict(_SEALED),
+        )
         return
     target = _inside(root, asked)
     if target is None:
         route.fulfill(status=404, content_type="text/plain", body=f"not in {root}: {asked}")
         return
-    route.fulfill(status=200, path=str(target))
+    route.fulfill(status=200, content_type=_type_of(target), path=str(target), headers=dict(_SEALED))
 
 
 #: How far off the grid a value may be before it is worth saying. Four, because that is the scale
@@ -357,8 +465,8 @@ def _serve(route, root: Path, rel: str, document: str, runtime: Path | None) -> 
 #: feels.
 STEP = 4
 
-#: The palette the editor defines on the design root. Injected here because,
-#: run bare, every `var(--kith-…)` resolves to nothing, every colour
+#: Kith's own palette, which the canvas puts in front of a plain page (`design_parts`).
+#: Injected here because, run bare, every `var(--kith-…)` resolves to nothing, every colour
 #: silently becomes its initial value, and a design that will look right in the app reports here
 #: as black text on a transparent ground.
 _TOKENS = """:root{
@@ -390,7 +498,7 @@ _DECLARES_TOKEN = re.compile(r"--[A-Za-z0-9_-]+\s*:")
 #: adapted *into* them, so `design-system.json` is tried before `brand/profile.json`.
 #:
 #: The same order `kith.services.design_system.NAMES` uses, so the picture this script renders
-#: and the picture the editor renders are the same design. If they disagree, one of them is
+#: and the picture the canvas draws are the same design. If they disagree, one of them is
 #: lying about the brand — which is why `test_three_readers_agree_on_one_system.py` feeds the
 #: same fixture to this script and to the service and asserts they resolve identically.
 #:
@@ -444,7 +552,7 @@ def _font_stack(value) -> str:
 
 
 def _with_tokens(source: str, system: dict | None = None) -> str:
-    """The design with the palette in front of it, as the editor would define it.
+    """The page with the palette in front of it, as the canvas serves it.
 
     Both palettes: Kith's nine, which every design written before systems existed refers to, and
     the resolved system's own `--ds-*`. Without the second, a correctly-branded screen renders
@@ -508,19 +616,20 @@ def _px(value) -> str:
     return str(value)
 
 
-def _system(start: Path) -> dict:
+def _system(start: Path, recorded: str | None = None) -> dict:
     """The design system this screen is drawn in, or Kith's own.
 
-    Looked for next to the design and then upwards, because a system belongs to a project and a
-    screen sits inside one. Both shapes are read: the written `design-system.json` and the brand
-    profile that existed before this surface did, whose colours are bare hex and whose type scale
-    is in points.
+    `KITH_DESIGN_SYSTEM` for a one-off; then the file its canvas recorded (`recorded`, the one the
+    canvas's project resolves to: a canvas folder is nowhere near its project); then next to the
+    design and upwards, because a system belongs to a project and a screen sits inside one. Both
+    shapes are read: the written `design-system.json` and the brand profile that existed before
+    this surface did, whose colours are bare hex and whose type scale is in points.
     """
-    named = os.environ.get("KITH_DESIGN_SYSTEM")
-    if named and Path(named).is_file():
-        found = _read_system(Path(named))
-        if found:
-            return found
+    for named in (os.environ.get("KITH_DESIGN_SYSTEM"), recorded):
+        if named and Path(named).is_file():
+            found = _read_system(Path(named))
+            if found:
+                return found
 
     here = start.resolve().parent
     places = [here, *list(here.parents)[:6]]
@@ -611,12 +720,11 @@ def _component_files(folder: Path) -> dict:
 
 # ── <k-use>: parts a screen references ──────────────────────────────────────────────────────
 #
-# A line-for-line port of `expandText` in `ui/src/lib/design/compose.ts`. The editor expands a
-# `<k-use>` while it builds its tree; this renders in a bare Chromium, which has never heard of
-# one, so the part's markup has to be put in its place first. Two expansions that disagreed would
-# be the checker measuring a different screen from the one the editor shows — the whole class of
-# bug this surface keeps producing — so `ui/src/lib/design/expand.fixture.json` holds both to
-# the same output, byte for byte.
+# The twin of `kith.domain.design_parts.expand`, which expands a plain page's `<k-use>` before
+# the canvas serves it. Chromium has never heard of one, so the part's markup has to be put in its
+# place first. Two expansions that disagreed would be the checker measuring a different screen
+# from the one the canvas shows, so `ui/src/lib/design/expand.fixture.json` holds both to the same
+# output, byte for byte.
 
 _TAG = re.compile(r"""<!--[\s\S]*?-->|<(/?)([a-zA-Z][\w:-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>""", re.ASCII)
 _SELF_CLOSED = re.compile(r"""<(k-use|k-slot)\b((?:"[^"]*"|'[^']*'|[^>"'])*?)\s*/>""", re.I | re.ASCII)
@@ -902,7 +1010,7 @@ _MEASURE = """
 
     // Layout: placed against the page rather than laid out. You cannot see the page, so every
     // coordinate is a guess; an overlay inside a positioned box (a badge on an avatar) is fine.
-    if (style.position === 'absolute' && !el.closest('[data-k-absolute]')) {
+    if (style.position === 'absolute') {
       const placed = el.offsetParent;
       if (!placed || placed === document.body || placed === document.documentElement) {
         out.layout.push(name(el) + ': position:absolute against the page — lay it out with flex or grid');
@@ -996,8 +1104,8 @@ _HEIGHT = """
 
 
 #: `100vh` in a design is not the design's height — it is the height of whatever window the
-#: editor happens to be in. This script renders into a 900px page and gets one answer; the board
-#: renders into a frame inside the app and gets another; neither is the screen. It is the single
+#: frame happens to be in. This script renders into a 900px page and gets one answer; the canvas
+#: draws a page frame at another; neither is the screen. It is the single
 #: cause of a mockup that is right at the top and then a thousand pixels of nothing.
 #: Symbols standing in for icons, found in the rendered text rather than the source, so a
 #: glyph in a comment or a `content:` string a sheet never applies does not count.
@@ -1059,6 +1167,13 @@ def _parts(source: str, inventory: dict) -> tuple[list[str], list[str]]:
     return used, unknown
 
 
+def _thrown(error) -> str:
+    """A page error as the bridge words it: `Name: message`, the name left off a plain Error."""
+    name = str(getattr(error, "name", "") or "")
+    message = str(getattr(error, "message", "") or error)
+    return f"{name}: {message}" if name and name != "Error" and not message.startswith(name) else message
+
+
 def check(path: Path) -> int:
     written = path.read_text(encoding="utf-8", errors="replace")
     frame = _frame_for(path, written)
@@ -1067,7 +1182,7 @@ def check(path: Path) -> int:
     # A phone has no second, narrower pass to do — it is already the narrow one. Nor has a fixed
     # canvas frame: the canvas only ever draws it at its own width.
     narrow_px = NARROW if wide_px > _NARROW_WORTH_DOING_ABOVE and not fixed else 0
-    system = _system(path)
+    system = _system(path, frame["system"])
     component = _is_component(written)
     if component:
         # Drawn by the runtime, as the canvas serves it: no tokens put in front of it and no
@@ -1090,16 +1205,24 @@ def check(path: Path) -> int:
     root = frame["root"]
     rel = path.resolve().relative_to(root).as_posix()
     refused: list[str] = []
+    thrown: list[str] = []
 
     with _playwright()() as p:
         browser = p.chromium.launch(headless=True)
         page = browser.new_page(viewport={"width": wide_px, "height": frame_h})
-        # Served from its folder, as a canvas ticket serves it, and offline but for Google Fonts.
+        # What the canvas's bridge reports as a script error: an uncaught throw or rejection.
+        page.on("pageerror", lambda error: thrown.append(_thrown(error)))
+        # Served from its folder, sealed, as a canvas ticket serves it; offline but Google Fonts.
         page.context.route("**/*", lambda route: _serve(route, root, rel, document, runtime))
         page.goto(f"{_ORIGIN}/{quote(rel)}")
         if component:
             refused = page.evaluate(_SETTLE) or []
         page.wait_for_timeout(250)
+        # The runtime reports a logic script's error in its own words, which include the thrown
+        # message: said once, as the bridge says it.
+        refused += [
+            f"script: {one}" for one in dict.fromkeys(thrown) if not any(one in said for said in refused)
+        ]
 
         scale = system.get("space") or [STEP]
         # What is behind a frame that paints no background: the canvas draws artboards on white;
@@ -1113,8 +1236,13 @@ def check(path: Path) -> int:
         try:
             SHOTS.mkdir(parents=True, exist_ok=True)
             wide_shot = SHOTS / f"{path.stem}-{wide_px}.png"
-            # A fixed frame is clipped at its height on the canvas, so the picture is too.
-            page.screenshot(path=str(wide_shot), full_page=not fixed)
+            # A fixed frame is clipped at its height on the canvas, so the picture is too; a page
+            # stops where the canvas stops growing one.
+            if fixed or wide <= _PAGE_MAX:
+                page.screenshot(path=str(wide_shot), full_page=not fixed)
+            else:
+                clip = {"x": 0, "y": 0, "width": wide_px, "height": _shown(frame, wide)}
+                page.screenshot(path=str(wide_shot), full_page=True, clip=clip)
             shots.append(wide_shot)
         except Exception:
             # A picture that could not be written is not a reason to lose the measurements.
@@ -1131,7 +1259,11 @@ def check(path: Path) -> int:
             narrow = page.evaluate(_HEIGHT)
             try:
                 narrow_shot = SHOTS / f"{path.stem}-{narrow_px}.png"
-                page.screenshot(path=str(narrow_shot), full_page=True)
+                if narrow <= _PAGE_MAX:
+                    page.screenshot(path=str(narrow_shot), full_page=True)
+                else:
+                    clip = {"x": 0, "y": 0, "width": narrow_px, "height": _shown(frame, narrow)}
+                    page.screenshot(path=str(narrow_shot), full_page=True, clip=clip)
                 shots.append(narrow_shot)
             except Exception:
                 pass
@@ -1174,8 +1306,7 @@ def check(path: Path) -> int:
         )
     report("overflow", overflow)
     report("viewport", viewport)
-    if component:
-        report("runtime", refused)
+    report("runtime", refused)
     if glyphs:
         # Said with the fix, because the fix is one call: the reason these are here at all is
         # that there was nothing else to reach for.
@@ -1186,15 +1317,25 @@ def check(path: Path) -> int:
     if frame_name == "canvas":
         kind = "a page, growing with its content" if not fixed else f"a fixed frame, clipped at {frame_h}px"
         print(f"frame    canvas · {wide_px}\u00d7{frame_h} · {kind}")
+    elif frame_name == "unplaced":
+        print(
+            f"frame    not on the canvas yet · {wide_px}\u00d7{frame_h} · a fixed frame, as the next `canvas` "
+            "call will place it (`add` it with a size or `fill: true` to choose)"
+        )
     else:
         print(
             f"frame    {frame_name} · {wide_px}\u00d7{frame_h}"
             + (" (not on a canvas: `canvas` add gives it its size)" if frame_name == "default" else "")
         )
+    capped = (
+        f" (the canvas shows a page's first {_PAGE_MAX}px)"
+        if not fixed and max(wide, narrow) > _PAGE_MAX
+        else ""
+    )
     if narrow_px:
-        print(f"height   {wide}px at {wide_px}, {narrow}px at {narrow_px}")
+        print(f"height   {wide}px at {wide_px}, {narrow}px at {narrow_px}{capped}")
     else:
-        print(f"height   {wide}px at {wide_px}")
+        print(f"height   {wide}px at {wide_px}{capped}")
     if shots:
         # Named so they can be opened directly: `read_file` shows a PNG as a picture.
         print("shot     " + "  ".join(str(one) for one in shots))
