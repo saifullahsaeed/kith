@@ -4,7 +4,8 @@
  * it directly (jsdom's top-level window is its own parent, and there is no one to receive).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { contentHeight, start } from "./bridge";
+import { CAP, contentHeight, start } from "./bridge";
+import { MAX_HEIGHT } from "@/lib/canvas/protocol";
 
 type FrameWindow = Omit<Window & typeof globalThis, "ResizeObserver"> & Window & { __dc?: unknown; ResizeObserver?: unknown };
 const win = (globalThis as unknown as { jsdom: { window: FrameWindow } }).jsdom.window;
@@ -437,6 +438,66 @@ describe("what a frame reports as the parent sizes it", () => {
     // Until the viewport is set to anything but our own report: then the page's height there is news.
     resize(600);
     expect(heights()).toEqual([1800, 3600, 1200 + 400]);
+  });
+
+  it("says once that a page grows with its frame, as it holds it, so the canvas keeps no height from it", () => {
+    // The canvas saves a page frame's height, and the next time the canvas opens, the frame starts
+    // at it: a bound page's held height was the next open's viewport, and it climbed every open.
+    content((v) => 2 * v);
+    begin();
+    mode(true);
+    followed();
+    expect(heights()).toEqual([1800, 3600]);
+    expect(of("bound")).toEqual([{ dc: 1, type: "bound" }]);
+    followed();
+    remeasure();
+    expect(of("bound")).toHaveLength(1);
+  });
+
+  it("counts the canvas sizing the frame to its cap, after a report past it, as a follow", () => {
+    // Four 100vh sections: 3600 at 900, then 14400, which the canvas can only follow to its cap.
+    // That was no follow (the viewport was not our report), so the page was never found bound,
+    // and sat at the cap on every open.
+    expect(CAP).toBe(MAX_HEIGHT);
+    content((v) => 4 * v);
+    begin();
+    mode(true);
+    const capped = (rounds = 8) => {
+      for (let round = 0; round < rounds; round++) resize(Math.min(CAP, heights().at(-1)!));
+    };
+    capped();
+    expect(heights()).toEqual([3600, 14400]);
+    expect(of("bound")).toEqual([{ dc: 1, type: "bound" }]);
+  });
+
+  it("does not call a page taller than the cap bound when it does not grow with its frame", () => {
+    content(() => 8000);
+    begin();
+    mode(true);
+    for (let round = 0; round < 8; round++) resize(Math.min(CAP, heights().at(-1)!));
+    expect(heights()).toEqual([8000]);
+    expect(of("bound")).toEqual([]);
+  });
+
+  it("does not call a page that grows on its own bound", () => {
+    let images = 0;
+    content(() => 60 + 100 * images);
+    begin();
+    mode(true);
+    for (let i = 0; i < 3; i++) {
+      const last = heights().at(-1)!;
+      images++;
+      doc.body.querySelector("div")!.dispatchEvent(new win.Event("load"));
+      resize(last);
+    }
+    followed();
+    expect(of("bound")).toEqual([]);
+    // Nor a frame the canvas does not follow, whatever its page does.
+    sent.length = 0;
+    mode(false);
+    content((v) => 2 * v);
+    for (const to of [900, 1800, 3600]) resize(to);
+    expect(of("bound")).toEqual([]);
   });
 
   it("holds a screen one viewport tall the same way, and a small shrink does not grow it", () => {

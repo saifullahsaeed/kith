@@ -7,7 +7,7 @@
  * (the frame's own window, nothing else), the shape, and the values, and hands back a fresh object
  * holding only the fields it knows, with text cut short. The caller renders those fields as text.
  *
- * Frame to parent: `{dc: 1, type: "size" | "error" | "link" | "pick", ...}`, from `bridge.ts`.
+ * Frame to parent: `{dc: 1, type: "size" | "bound" | "error" | "link" | "pick", ...}`, from `bridge.ts`.
  * Parent to frame: `{dc: 1, type: "props", props}`, `{dc: 1, type: "pick", on}` and
  * `{dc: 1, type: "mode", follow}`, through `send` (`sendMode` for the last).
  *
@@ -32,6 +32,8 @@ export interface Rect {
 
 export type BridgeMessage =
   | { type: "size"; height: number }
+  /** A followed page found to grow with its viewport, as the bridge holds it: keep no height from it. */
+  | { type: "bound" }
   | { type: "error"; kind: string; message: string }
   /** A link to a path inside the canvas (`href` from its root, `""` for the root), or an `https:` one (`external`, with the URL's normalised `href` and `host`). */
   | { type: "link"; href: string; external?: true; host?: string }
@@ -119,6 +121,8 @@ export function accept(event: MessageEvent, frame: HTMLIFrameElement, pickOn: bo
   switch (data.type) {
     case "size":
       return finite(data.height) ? { type: "size", height: Math.min(MAX_HEIGHT, Math.max(1, data.height)) } : null;
+    case "bound":
+      return { type: "bound" };
     case "error": {
       const kind = text(data.kind);
       const message = text(data.message);

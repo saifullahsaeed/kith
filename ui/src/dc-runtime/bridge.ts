@@ -13,6 +13,9 @@
  * - `size {height}`: the page's content height; on load, and whenever it changes. Not while
  *   `support.js` still has the template cloaked. In a followed frame (`mode`), not the growth of a
  *   page found to grow with its viewport (two follows in a row that it overshot).
+ * - `bound`: that finding, once, as the page is held. The height it is held at is an accident of
+ *   the viewport the follows left it at, so the canvas must not keep it: kept, it is the viewport
+ *   the next open starts from, and the page climbs a step every time the canvas opens.
  * - `error {kind, message}`: a script error or unhandled rejection (`script`), a failed
  *   `<img>`/`<link>`/`<script>` (`asset`), and every error `__dc` announces (`hole`, `props`,
  *   `import`, `script`). One error is sent once, by kind and message.
@@ -28,6 +31,9 @@
  */
 
 const TEXT_MAX = 200;
+/** The tallest the canvas makes a frame (`MAX_HEIGHT` in `lib/canvas/protocol.ts`): a followed
+ *  frame is sized to our report, or to this when the report is past it. */
+export const CAP = 6000;
 const MAX_ERRORS = 50;
 /** How long props wait for `support.js` to install `__dc` before they are given up. */
 const PROPS_WAIT_MS = 15_000;
@@ -260,7 +266,9 @@ export function start(window_: Window, post?: Post): () => void {
    *   the frame to it (`FOLLOW_WAIT` at most); what changes meanwhile is measured, and goes in the
    *   next report. A page that changes every frame (an animation) otherwise outruns the canvas,
    *   and no follow ever lands on the report it answers.
-   * - A follow is the viewport set to our last report, within `NEAR` (zoom rounds it). It is
+   * - A follow is the viewport set to our last report, within `NEAR` (zoom rounds it), or to the
+   *   canvas's `CAP` when the report was past it: a page that grows with its frame is still one,
+   *   though the canvas cannot follow it all the way. It is
    *   judged: an overshoot is the content still taller than the report, and taller than it was
    *   just before the viewport moved. The second half keeps what changed while we waited (an image
    *   that landed) from counting: the viewport did not do that.
@@ -293,10 +301,11 @@ export function start(window_: Window, post?: Post): () => void {
     }
     if (now !== viewport) {
       viewport = now;
-      if (lastHeight > 0 && Math.abs(now - lastHeight) <= NEAR) {
+      if (lastHeight > 0 && Math.abs(now - Math.min(lastHeight, CAP)) <= NEAR) {
         endWait();
         const overshot = height > lastHeight + NEAR && height > before + NEAR;
         overshoots = overshot ? overshoots + 1 : 0;
+        if (overshoots === BOUND) out({ type: "bound" });
       } else overshoots = 0;
     }
     if (awaiting) return;
@@ -304,7 +313,7 @@ export function start(window_: Window, post?: Post): () => void {
     if (!(height > 0) || Math.abs(height - lastHeight) <= NEAR) return;
     lastHeight = height;
     out({ type: "size", height });
-    if (Math.abs(now - height) <= NEAR) return; // the frame is that size already: no round trip
+    if (Math.abs(now - Math.min(height, CAP)) <= NEAR) return; // the frame is that size already: no round trip
     awaiting = true;
     giveUp = setTimeout(() => {
       giveUp = undefined;

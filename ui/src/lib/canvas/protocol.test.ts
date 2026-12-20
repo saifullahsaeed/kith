@@ -72,6 +72,11 @@ describe("accept", () => {
     expect(post({ dc: 1, type: "error", kind: 3, message: "m" })).toBeNull();
   });
 
+  it("passes on a page found to grow with its frame, and nothing the frame added", () => {
+    expect(post({ dc: 1, type: "bound" })).toEqual({ type: "bound" });
+    expect(post({ dc: 1, type: "bound", height: 9000 })).toEqual({ type: "bound" });
+  });
+
   it("test_a_link_out_of_the_canvas_is_dropped", () => {
     for (const href of ["../../x", "../x.html", "a/../../x.html", "/../x.html", "%2e%2e/x.html", "a/%2E%2E/%2e%2e/x", "..\\x.html", "//evil.com/x.html", "javascript:alert(1)", "http://example.com/", "data:text/html,hi", "file:///etc/passwd", "mailto:a@b.c", "", 5, null]) {
       expect(post({ dc: 1, type: "link", href })).toBeNull();
