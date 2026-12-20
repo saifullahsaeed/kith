@@ -112,3 +112,33 @@ export function nearViewport(frames: Readonly<Record<string, Box>>, view: Box, m
   }
   return near;
 }
+
+/** Narrower than this on screen, a frame is a thumbnail: running its page shows nothing more. */
+export const LIVE_MIN_WIDTH = 160;
+/** No more pages than this run at once: each is a document over the origin's six sockets. */
+export const LIVE_MOST = 12;
+
+/**
+ * The frames to run: on or near the view, wide enough on screen to read, and no more than `most`,
+ * nearest the middle of the view first (a frame under the middle before one at the edge).
+ */
+export function liveFrames(
+  frames: Readonly<Record<string, Box>>,
+  view: Box,
+  margin: number,
+  zoom: number,
+  most = LIVE_MOST,
+): Set<string> {
+  const cx = view.x + view.w / 2;
+  const cy = view.y + view.h / 2;
+  const away = (box: Box) => {
+    const dx = Math.max(box.x - cx, 0, cx - (box.x + box.w));
+    const dy = Math.max(box.y - cy, 0, cy - (box.y + box.h));
+    return Math.hypot(dx, dy);
+  };
+  const ranked = [...nearViewport(frames, view, margin)]
+    .filter((file) => frames[file].w * zoom >= LIVE_MIN_WIDTH)
+    .map((file) => ({ file, away: away(frames[file]) }))
+    .sort((a, b) => a.away - b.away);
+  return new Set(ranked.slice(0, most).map((one) => one.file));
+}
