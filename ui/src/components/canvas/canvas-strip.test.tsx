@@ -245,6 +245,18 @@ describe("the canvas in a reply", () => {
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.focus).toEqual({ file: "b.html" });
   });
 
+  it("draws a page deleted since the turn as missing, and the rest live", async () => {
+    const gone = index(["a.html", "b.html"]);
+    gone.boards["b.html"] = { ...gone.boards["b.html"], missing: true };
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "adhoc-1", base: "/api/canvas/frame/adhoc-1/", index: gone });
+    parts = [shown("show_board")];
+    inChat(<CanvasStrip />);
+
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    expect(frames()[0].getAttribute("src")).toContain("a.html");
+    expect(screen.getByRole("button", { name: "b" })).toHaveTextContent("drawing…");
+  });
+
   it("appears for designs shown through `design`, the tool `show_canvas` became", () => {
     const today = showing() as { args: Record<string, unknown> };
     parts = [{ ...today, toolName: "design", args: { action: "show", ...today.args } }];

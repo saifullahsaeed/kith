@@ -27,6 +27,8 @@ export interface CanvasBoard {
   is_interactive?: boolean;
   props?: Record<string, unknown>;
   locked?: boolean;
+  /** An ad-hoc view's page deleted since it was shown: drawn as its placeholder. */
+  missing?: boolean;
 }
 
 export type StickyFill = "gray" | "red" | "orange" | "green" | "teal" | "blue" | "purple" | "pink";
@@ -55,6 +57,12 @@ export interface CanvasIndex {
   project?: number | null;
   created?: string;
   updated?: string;
+}
+
+/** An ad-hoc view's pages that are still there, as a canvas's `files`, with no version to tell
+ * them apart: a page deleted since it was shown has none, so it draws as missing. */
+export function presentIn(index: CanvasIndex): Record<string, string> {
+  return Object.fromEntries(index.order.filter((file) => !index.boards[file]?.missing).map((file) => [file, ""]));
 }
 
 /** One canvas as the window reads it. `files` is `{path: "size:mtime_ns"}` for every file in its folder. */

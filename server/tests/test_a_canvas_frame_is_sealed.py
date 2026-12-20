@@ -282,10 +282,8 @@ def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
         work / ".env",
         work / "secret.txt",
         data / "inside.html",
-        work / "missing.html",
         work / ".hidden" / "b.html",
         work / "alias.html",
-        "relative/a.html",
     ):
         answer = client.post(
             "/api/canvas/ticket", json={"files": [str(work / "a.html"), str(bad)]}, headers=headers
@@ -306,6 +304,39 @@ def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
     assert fine["index"]["order"] == [".kith/screens/a.html", "B.HTM"]
     board = fine["index"]["boards"]["B.HTM"]
     assert (board["x"], board["w"], board["title"]) == (1200 + canvas_layout.GAP, 1200, "Bee & co")
+
+
+def test_a_deleted_page_leaves_the_rest_of_the_view_open(client, headers, tmp_path):
+    """One screen deleted since the turn that showed it: the others still open, and it is listed
+    as missing so the pane draws its placeholder. Only a view with nothing left is refused."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "a.html").write_text("<title>Kept</title><p>a</p>")
+    (work / "b.html").write_text("<p>b</p>")
+    (work / "b.html").unlink()
+
+    given = _ticket(client, headers, files=[str(work / "a.html"), str(work / "b.html")])
+    assert given["ticket"].startswith("adhoc-")
+    assert given["index"]["order"] == ["a.html", "b.html"]
+    assert given["index"]["boards"]["b.html"]["missing"] is True
+    assert "missing" not in given["index"]["boards"]["a.html"]
+    assert client.get(given["base"] + "a.html").status_code == 200
+    assert client.get(given["base"] + "b.html").status_code == 404
+
+    # The other refusals still hold beside a missing file.
+    (work / ".hidden").mkdir()
+    (work / ".hidden" / "c.html").write_text("<p>hidden</p>")
+    (work / "notes.txt").write_text("notes")
+    for bad in (work / ".hidden" / "c.html", work / "notes.txt", work / ".hidden" / "gone.html"):
+        answer = client.post(
+            "/api/canvas/ticket", json={"files": [str(work / "a.html"), str(work / "b.html"), str(bad)]}, headers=headers
+        )
+        assert answer.status_code == 400, (bad, answer.get_json())
+
+    # Nothing left: refused, and it says which.
+    answer = client.post("/api/canvas/ticket", json={"files": [str(work / "b.html")]}, headers=headers)
+    assert answer.status_code == 400
+    assert "b.html is not a file that exists" in answer.get_json()["error"]
 
 
 def test_agents_worktrees_are_open_and_the_rest_of_the_data_folder_is_not(

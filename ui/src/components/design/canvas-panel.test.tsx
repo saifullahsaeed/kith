@@ -116,4 +116,26 @@ describe("the Canvas panel", () => {
     expect(fetchCanvas).toHaveBeenCalledWith("sign-in");
     expect(ticketFor).toHaveBeenCalledWith("sign-in");
   });
+
+  it("draws a page deleted since the turn as missing, and the rest as they are", async () => {
+    const box = { y: 0, w: 1440, h: 900 };
+    vi.mocked(ticketFor).mockResolvedValue({
+      ticket: "adhoc-1",
+      base: "/api/canvas/frame/adhoc-1/",
+      index: {
+        title: "Sign in",
+        pages: [],
+        boards: { "a.html": { ...box, x: 0, title: "A" }, "b.html": { ...box, x: 1520, title: "B", missing: true } },
+        order: ["a.html", "b.html"],
+        notes: {},
+      },
+    });
+    useCanvasPanel.getState().show("chat:c1", adhocOf({ ...legacy, designs: [...legacy.designs, { file: "/w/screens/b.html", title: "B" }] }));
+    const { container } = render(<CanvasPanel host="chat:c1" />);
+    await screen.findByText("Sign in");
+    const frame = (file: string) => container.querySelector(`[data-file="${file}"]`);
+    await vi.waitFor(() => expect(frame("b.html")).not.toBeNull());
+    expect(frame("b.html")).toHaveTextContent("drawing…");
+    expect(frame("a.html")).not.toHaveTextContent("drawing…");
+  });
 });

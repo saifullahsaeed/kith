@@ -192,8 +192,8 @@ def _in_data_folder(path: Path) -> bool:
     return False
 
 
-def _not_a_page(path: Path) -> str | None:
-    """Why `path` (absolute, resolved) may not be listed in an ad-hoc view, or None if it may."""
+def _not_listable(path: Path) -> str | None:
+    """Why `path` (absolute, resolved) may never be listed in an ad-hoc view, there or not."""
     if path.suffix.lower() not in PAGE_SUFFIXES:
         return f"{path} is not a page: an ad-hoc view lists .html files"
     hidden = [part for part in path.parts if part.startswith(".") and part not in OPEN_DOT_FOLDERS]
@@ -201,6 +201,14 @@ def _not_a_page(path: Path) -> str | None:
         return f"{path} is inside {hidden[0]}, a hidden folder an ad-hoc view does not open"
     if _in_data_folder(path):
         return f"{path} is in Kith's data folder, which no frame may read"
+    return None
+
+
+def _not_a_page(path: Path) -> str | None:
+    """Why `path` (absolute, resolved) may not be served in an ad-hoc view, or None if it may."""
+    refused = _not_listable(path)
+    if refused:
+        return refused
     if not path.is_file():
         return f"{path} is not a file that exists"
     return None
@@ -209,22 +217,29 @@ def _not_a_page(path: Path) -> str | None:
 def adhoc(files: list[Path], project: int | None = None) -> str:
     """A ticket for pages outside any canvas: they, and the assets beside them, and nothing else.
 
-    `files` are absolute paths to existing `.html` pages (see `_not_a_page`); anything else is a
-    ValueError whose message says why. The id is the first 16 hex characters of the sha256 of the
-    sorted resolved paths, so the same pages always get the same ticket.
+    `files` are absolute paths to `.html` pages (see `_not_a_page`); anything else is a ValueError
+    whose message says why. A page deleted since it was shown stays listed, so the view draws its
+    placeholder and the rest still open; only a list with no page left is refused. The id is the
+    first 16 hex characters of the sha256 of the sorted resolved paths, so the same pages always
+    get the same ticket.
     """
     paths: list[Path] = []
+    gone: list[str] = []
     for one in files:
         path = Path(one).expanduser()
         if not path.is_absolute():
             raise ValueError(f"{one} is not an absolute path")
         real = path.resolve()
-        refused = _not_a_page(real)
+        refused = _not_listable(real) or (_not_a_page(real) if real.exists() else None)
         if refused:
             raise ValueError(refused)
+        if not real.exists():
+            gone.append(f"{real} is not a file that exists")
         paths.append(real)
     if not paths:
         raise ValueError("an ad-hoc view needs at least one file")
+    if len(gone) == len(paths):
+        raise ValueError(gone[0])
     ident = _adhoc_id(paths)
     folder = canvases.ROOT() / ADHOC_DIR
     folder.mkdir(parents=True, exist_ok=True)
@@ -383,12 +398,16 @@ def adhoc_index(where: Scope, title: str = "") -> dict:
             text = page.read_text(encoding="utf-8", errors="replace")
         except OSError:
             text = ""
+        gone = not page.is_file()
         # Sized by its kind, which `size_of` reads from a lower-case `.html` name.
         width, height = canvas_layout.size_of(None, text, lower + "l" if lower.endswith(".htm") else lower)
         found = _TITLE.search(text)
         named = " ".join(html.unescape(found.group(1)).split()) if found else ""
         stem = page.name[: -len(".dc.html")] if lower.endswith(".dc.html") else page.name.rsplit(".", 1)[0]
         index["boards"][rel] = {"x": x, "y": 0, "w": width, "h": height, "title": named or stem}
+        if gone:
+            # Deleted since it was listed: the pane draws its placeholder in its place.
+            index["boards"][rel]["missing"] = True
         index["order"].append(rel)
         x += width + canvas_layout.GAP
     return index

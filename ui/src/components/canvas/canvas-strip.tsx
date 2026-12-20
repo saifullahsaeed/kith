@@ -44,7 +44,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CanvasFrame } from "@/components/canvas/canvas-frame";
 import { useShowCanvas } from "@/components/design/canvas-panel";
 import { fetchConversation } from "@/lib/backend";
-import { fetchCanvas, ticketFor, type CanvasBoard, type CanvasIndex } from "@/lib/canvas/api";
+import { fetchCanvas, presentIn, ticketFor, type CanvasBoard, type CanvasIndex } from "@/lib/canvas/api";
 import { adhocOf, canvasKey, type AdhocCanvas, type CanvasRef } from "@/lib/design/canvas-panel";
 import { useConversationId } from "@/lib/conversation";
 import { looksLikeADesign } from "@/lib/design/detect";
@@ -287,7 +287,9 @@ function TemporaryThumbs({ adhoc, live, onOpen }: { adhoc: AdhocCanvas; live: nu
   // The view names its pages by their path under the files' common folder: those names are what
   // its focus takes, so the thumbnails are read from it, never matched to the files by position.
   if (!ticket?.index) return null;
-  return <Thumbs index={ticket.index} files={ticket.index.order} versions={null} base={ticket.base} live={live} onOpen={onOpen} />;
+  return (
+    <Thumbs index={ticket.index} files={ticket.index.order} versions={presentIn(ticket.index)} base={ticket.base} live={live} onOpen={onOpen} />
+  );
 }
 
 function Thumbs({
@@ -300,8 +302,8 @@ function Thumbs({
 }: {
   index: CanvasIndex;
   files: string[];
-  /** A saved canvas's file versions; a temporary view has none. */
-  versions: Record<string, string> | null;
+  /** The files' versions: a file with none is missing. */
+  versions: Record<string, string>;
   base: string | null;
   live: number;
   onOpen: (file?: string) => void;
@@ -314,7 +316,7 @@ function Thumbs({
           key={file}
           file={file}
           board={index.boards[file]}
-          version={versions ? versions[file] : ""}
+          version={versions[file]}
           base={base}
           onOpen={() => onOpen(file)}
         />

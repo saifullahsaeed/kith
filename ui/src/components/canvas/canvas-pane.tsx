@@ -34,7 +34,7 @@ import { TweaksPanel, controlsOf, useDataProps } from "@/components/canvas/tweak
 import { IconButton } from "@/components/ui/icon-button";
 import { activeComposer } from "@/lib/active-composer";
 import { appendNote, noteFor } from "@/lib/browser-pick";
-import { currentPage, fetchCanvas, pageOfItem, ticketFor, type CanvasIndex, type Ticket } from "@/lib/canvas/api";
+import { currentPage, fetchCanvas, pageOfItem, presentIn, ticketFor, type CanvasIndex, type Ticket } from "@/lib/canvas/api";
 import { useCanvas, useCanvasView, type Picked } from "@/lib/canvas/store";
 import { canvasGone, showingCanvas } from "@/lib/canvas/view";
 import { useColumnWiden } from "@/lib/column";
@@ -130,7 +130,16 @@ function TemporaryView({ host, adhoc, asked, focus }: ShownProps & { adhoc: Adho
   if (error) return <Unavailable host={host} slug={null} message={`These designs can't be opened: ${error}`} />;
   if (!ticket?.index) return <Unavailable host={host} slug={null} message="Opening the canvas…" />;
   return (
-    <Shown host={host} slug={null} index={ticket.index} version="" files={null} base={ticket.base} asked={asked} focus={focus} />
+    <Shown
+      host={host}
+      slug={null}
+      index={ticket.index}
+      version=""
+      files={presentIn(ticket.index)}
+      base={ticket.base}
+      asked={asked}
+      focus={focus}
+    />
   );
 }
 

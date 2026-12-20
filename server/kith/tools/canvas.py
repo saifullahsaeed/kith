@@ -467,8 +467,14 @@ def _open_files(path: Path, args: dict, files: list[str]):
     from kith.infra.workspace import paths
 
     project = _project(path, args)
+    listed = [Path(paths.resolve(one)) for one in files]
     try:
-        ticket = canvas_frames.adhoc([Path(paths.resolve(one)) for one in files], project)
+        # He names these now, so one that is not there is a mistake to say, not a screen deleted
+        # since an old turn showed it (which the window's own ticket keeps as a placeholder).
+        gone = next((one.resolve() for one in listed if not one.resolve().exists()), None)
+        if gone is not None:
+            raise ValueError(f"{gone} is not a file that exists")
+        ticket = canvas_frames.adhoc(listed, project)
     except ValueError as refused:
         raise ValueError(_sentence(str(refused))) from None
     where = canvas_frames.scope(ticket)
