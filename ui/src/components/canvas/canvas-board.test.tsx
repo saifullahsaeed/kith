@@ -119,14 +119,11 @@ describe("the canvas board", () => {
     const { container } = render(
       <CanvasBoard host="chat:c1" slug="s" version="v1" index={index(boards)} files={files} base={BASE} />,
     );
-    // A row 91,000px long cannot fit at the smallest zoom: the view is its middle. Zoomed in on
-    // it, so its frames are wide enough on screen to run.
-    const surface = container.querySelector<HTMLElement>("[data-world]")!.parentElement!;
-    fireEvent.wheel(surface, { ctrlKey: true, deltaY: -240, clientX: 500, clientY: 300 });
 
     const live = Object.keys(boards).filter((file) => iframeOf(container, file));
     expect(live.length).toBeGreaterThan(0);
     expect(live.length).toBeLessThan(60);
+    // A row 91,000px long cannot fit at the smallest zoom: the view is its middle.
     expect(live).toContain("s30.html");
     for (const far of ["s0.html", "s59.html"]) {
       expect(iframeOf(container, far)).toBeNull();
@@ -144,23 +141,9 @@ describe("the canvas board", () => {
     const { container } = render(
       <CanvasBoard host="chat:c1" slug="s" version="v1" index={index(boards)} files={files} base={BASE} />,
     );
-    expect(container.querySelectorAll("iframe").length).toBeLessThanOrEqual(12);
-    expect(container.querySelectorAll("[data-placeholder]").length).toBeGreaterThanOrEqual(48);
-  });
-
-  it("no_more_than_twelve_frames_run_however_many_are_in_view", () => {
-    // Sixty phone-sized frames, zoomed in until most of them are wide enough to run.
-    const boards = Object.fromEntries(
-      Array.from({ length: 60 }, (_, i) => [`s${i}.html`, { x: (i % 10) * 480, y: Math.floor(i / 10) * 380, w: 400, h: 300 }]),
-    );
-    const files = Object.fromEntries(Object.keys(boards).map((file) => [file, "1"]));
-    const { container } = render(
-      <CanvasBoard host="chat:c1" slug="s" version="v1" index={index(boards)} files={files} base={BASE} />,
-    );
-    const surface = container.querySelector<HTMLElement>("[data-world]")!.parentElement!;
-    fireEvent.wheel(surface, { ctrlKey: true, deltaY: -240, clientX: 500, clientY: 300 });
-
+    // All sixty are near the view; twelve run, the rest stand in.
     expect(container.querySelectorAll("iframe").length).toBe(12);
+    expect(container.querySelectorAll("[data-placeholder]").length).toBe(48);
   });
 
   it("a_changed_file_version_reloads_only_that_frame", () => {

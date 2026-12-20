@@ -89,12 +89,10 @@ describe("nearViewport", () => {
 });
 
 describe("liveFrames", () => {
-  it("is only frames wide enough on screen to read", () => {
-    const frames: Record<string, Box> = { wide: { x: 0, y: 0, w: 1000, h: 600 }, narrow: { x: 1100, y: 0, w: 900, h: 600 } };
-    const view = viewport({ x: 0, y: 0, zoom: 0.17 }, { width: 1000, height: 600 });
-    // 1000 × 0.17 = 170px on screen; 900 × 0.17 = 153px.
-    expect(liveFrames(frames, view, 0, 0.17)).toEqual(new Set(["wide"]));
-    expect(liveFrames(frames, view, 0, 0.15)).toEqual(new Set());
+  it("is the frames near the view, however small they are on screen", () => {
+    const frames: Record<string, Box> = { in: { x: 0, y: 0, w: 1000, h: 600 }, far: { x: 9000, y: 0, w: 900, h: 600 } };
+    const view = viewport({ x: 0, y: 0, zoom: 0.08 }, { width: 400, height: 300 });
+    expect(liveFrames(frames, view, 0)).toEqual(new Set(["in"]));
   });
 
   it("is at most twelve, nearest the middle of the view first", () => {
@@ -103,7 +101,7 @@ describe("liveFrames", () => {
     for (let row = 0; row < 5; row++)
       for (let col = 0; col < 9; col++) frames[`${col},${row}`] = { x: col * 220, y: row * 220, w: 200, h: 200 };
     const view: Box = { x: 0, y: 0, w: 1980, h: 1100 };
-    const live = liveFrames(frames, view, 0, 1);
+    const live = liveFrames(frames, view, 0);
     expect(live.size).toBe(12);
     // The middle frame and its neighbours, not the corners.
     for (const file of ["4,2", "3,2", "5,2", "4,1", "4,3"]) expect(live).toContain(file);

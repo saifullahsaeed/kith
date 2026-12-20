@@ -6,10 +6,10 @@
  * artboards, so a canvas filling up frame by frame stays in view; once he pans, zooms or drags,
  * the view is his until he asks to fit again or changes page.
  *
- * **What runs.** Only artboards on or near the view, at least 160px wide on screen, and at most
- * 12 of them, nearest the middle of the view first, are live pages (`liveFrames`); the rest are
- * placeholders standing in for them. Every live page is a document loading over the origin's six
- * HTTP/1.1 sockets: sixty at fit zoom is the renderer freeze this app has had before.
+ * **What runs.** Only artboards on or near the view, and at most 12 of them, nearest the middle
+ * of the view first, are live pages (`liveFrames`); the rest are placeholders standing in for
+ * them. Every live page is a document loading over the origin's six HTTP/1.1 sockets: sixty at
+ * fit zoom is the renderer freeze this app has had before.
  *
  * **What he does by hand,** and the one write each makes: a drag saves the new positions once, on
  * release; a double-click on empty canvas starts a sticky, saved when he leaves it; a page
@@ -420,7 +420,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
 
   const rect = viewport(cam, size);
   const laidOut = size.width > 0 && size.height > 0;
-  const live = laidOut ? liveFrames(boxes, rect, LIVE_MARGIN * Math.max(rect.w, rect.h), cam.zoom) : new Set<string>();
+  const live = laidOut ? liveFrames(boxes, rect, LIVE_MARGIN * Math.max(rect.w, rect.h)) : new Set<string>();
   const visible = laidOut ? nearViewport(boxes, rect, 0) : new Set<string>();
 
   return (
