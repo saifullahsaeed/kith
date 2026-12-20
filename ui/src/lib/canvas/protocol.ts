@@ -1,0 +1,142 @@
+/**
+ * The canvas window's side of the bridge: what a frame may say, and what the parent says back.
+ *
+ * Every message from a frame is hostile until `accept` clears it. A frame runs model-written HTML
+ * that may carry fetched web text, so its own scripts can post anything the bridge can: a pick
+ * while pick mode is off, a link to `../../x`, a height of `1e9`. `accept` checks who sent it
+ * (the frame's own window, nothing else), the shape, and the values, and hands back a fresh object
+ * holding only the fields it knows, with text cut short. The caller renders those fields as text.
+ *
+ * Frame to parent: `{dc: 1, type: "size" | "error" | "link" | "pick", ...}`, from `bridge.ts`.
+ * Parent to frame: `{dc: 1, type: "props", props}` and `{dc: 1, type: "pick", on}`, through `send`.
+ *
+ * Pure: no React, no DOM beyond the event and the frame it is handed.
+ */
+
+/** The tallest a frame may report, in px: a page frame grows to its content up to this. */
+export const MAX_HEIGHT = 6000;
+
+/** The longest any text a frame sends is kept. */
+export const TEXT_MAX = 200;
+
+/** The longest `https:` link kept. A cut link would open a different address, so a longer one is dropped. */
+export const HREF_MAX = 2048;
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type BridgeMessage =
+  | { type: "size"; height: number }
+  | { type: "error"; kind: string; message: string }
+  /** A link to a path inside the canvas (`href` from its root, `""` for the root), or an `https:` one. */
+  | { type: "link"; href: string; external?: true }
+  | { type: "pick"; selector: string; text: string; tag: string; rect: Rect };
+
+export type ParentMessage = { dc: 1; type: "props"; props: Record<string, unknown> } | { dc: 1; type: "pick"; on: boolean };
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const text = (value: unknown): string | null => (typeof value === "string" ? value.slice(0, TEXT_MAX) : null);
+
+/**
+ * A path inside a canvas, from its root: `.` and `..` resolved, `/` the root (`""`), percent
+ * escapes decoded, any query or fragment dropped. `null` for one that climbs out of the root, or
+ * that cannot be read (a backslash, a NUL, a bad escape). Decoding comes first, so `%2e%2e` is
+ * `..` here exactly as the server will read it.
+ */
+export function normalise(path: string): string | null {
+  if (typeof path !== "string") return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path.replace(/[?#].*$/s, ""));
+  } catch {
+    return null;
+  }
+  if (decoded.includes("\\") || decoded.includes("\0")) return null;
+  const parts: string[] = [];
+  for (const part of decoded.split("/")) {
+    if (part === "" || part === ".") continue;
+    if (part === "..") {
+      // Popping an empty list is climbing out of the root.
+      if (parts.length === 0) return null;
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  return parts.join("/");
+}
+
+/** A link a frame reported: an `https:` address (`external`), or a path that stays inside the canvas. */
+function link(href: unknown): BridgeMessage | null {
+  if (typeof href !== "string" || href === "" || href.length > HREF_MAX) return null;
+  if (/[\u0000-\u001f\u007f]/.test(href)) return null;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+    // A space too: the address the user is asked about must be the one that opens.
+    if (/\s/.test(href)) return null;
+    let url: URL;
+    try {
+      url = new URL(href);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "https:" || !url.hostname || url.username || url.password) return null;
+    return { type: "link", external: true, href };
+  }
+  // `//host/x` is another site, however it is spelled.
+  if (/^[\\/]{2}/.test(href)) return null;
+  const path = normalise(href);
+  return path === null ? null : { type: "link", href: path };
+}
+
+/**
+ * The message a frame's event carries, or `null` to drop it.
+ *
+ * `pickOn` is whether the canvas has pick mode on: a pick the parent didn't ask for is a forgery
+ * (or a stale one from before the mode went off), and is dropped. A `size` height is clamped to
+ * 1..`MAX_HEIGHT`; one that isn't a finite number is dropped.
+ */
+export function accept(event: MessageEvent, frame: HTMLIFrameElement, pickOn: boolean): BridgeMessage | null {
+  const from = frame.contentWindow;
+  // A frame that has gone has no window, and an event with no source must not match that.
+  if (!from || event.source !== from) return null;
+  const data: unknown = event.data;
+  if (!isObject(data) || data.dc !== 1 || typeof data.type !== "string") return null;
+
+  switch (data.type) {
+    case "size":
+      return finite(data.height) ? { type: "size", height: Math.min(MAX_HEIGHT, Math.max(1, data.height)) } : null;
+    case "error": {
+      const kind = text(data.kind);
+      const message = text(data.message);
+      return kind && message !== null ? { type: "error", kind, message } : null;
+    }
+    case "link":
+      return link(data.href);
+    case "pick": {
+      if (!pickOn) return null;
+      const selector = text(data.selector);
+      const body = text(data.text);
+      const tag = text(data.tag);
+      const rect = data.rect;
+      if (selector === null || body === null || tag === null || !isObject(rect)) return null;
+      const { x, y, w, h } = rect;
+      if (!finite(x) || !finite(y) || !finite(w) || !finite(h)) return null;
+      return { type: "pick", selector, text: body, tag, rect: { x, y, w, h } };
+    }
+    default:
+      return null;
+  }
+}
+
+/**
+ * Posts to a frame. The target is `"*"` because a sealed frame's origin is opaque: no origin
+ * string names it. Nothing secret goes this way: props and a pick switch.
+ */
+export function send(frame: HTMLIFrameElement, message: ParentMessage): void {
+  frame.contentWindow?.postMessage(message, "*");
+}

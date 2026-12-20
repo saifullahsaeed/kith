@@ -1,8 +1,353 @@
 /**
  * `bridge.js`: the script the server inlines as the first child of every frame's `<head>`. It
- * reports the frame's size, errors, picks and link clicks to the canvas over `postMessage`.
+ * reports the frame's size, errors, picks and link clicks to the canvas over `postMessage`, and
+ * hands the canvas's props and pick switch to the page. The canvas's side is `lib/canvas/protocol.ts`.
  *
- * A placeholder until Task 7 writes it, so `npm run build:runtime` has an entry for its second
- * build.
+ * It runs before the page's own markup, scripts and `support.js`, so it assumes nothing exists
+ * yet: no `<body>`, no `window.__dc`. It listens first and looks later. The page it sits in may be
+ * model-written HTML, so it stays out of the page's way (no layout change, no storage, nothing
+ * global but a script's own listeners) and treats the page as untrusted: a message to the frame
+ * counts only if it came from the parent window, not from the page posting to itself.
+ *
+ * Frame to parent, always `{dc: 1, type, ...}`:
+ * - `size {height}`: the page's height; on load, and whenever it changes.
+ * - `error {kind, message}`: a script error or unhandled rejection (`script`), a failed
+ *   `<img>`/`<link>`/`<script>` (`asset`), and every error `__dc` announces (`hole`, `props`,
+ *   `import`, `script`). One error is sent once, by kind and message.
+ * - `link {href}`: a click on an `<a>` to an `https:` address or a relative `.html` page. Its
+ *   default is prevented, as it is for every link but `#id`: the frame must never navigate.
+ *   `href` is the path from the canvas root when the frame's address says where that is, else as
+ *   written; the parent decides what it may reach.
+ * - `pick {selector, text, tag, rect}`: a click, only while the parent has pick mode on.
+ *
+ * Parent to frame: `{dc: 1, type: "props", props}` (to `__dc.setProps`, kept until `__dc` exists)
+ * and `{dc: 1, type: "pick", on}`.
  */
-export {};
+
+const TEXT_MAX = 200;
+const MAX_ERRORS = 50;
+/** How long props wait for `support.js` to install `__dc` before they are given up. */
+const PROPS_WAIT_MS = 15_000;
+const PROPS_POLL_MS = 50;
+/** The deepest a pick's selector goes. */
+const MAX_SEGMENTS = 6;
+const OUTLINE = "2px solid #3b82f6";
+
+type Frame = Window & typeof globalThis & { __dc?: { setProps?: (props: Record<string, unknown>) => void; errors?: unknown } };
+type Message = Record<string, unknown> & { type: string };
+type Post = (message: Record<string, unknown>) => void;
+
+const cut = (text: string) => (text.length > TEXT_MAX ? text.slice(0, TEXT_MAX) : text);
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A thrown thing's one-line description, whatever it was. */
+function describe(value: unknown): string {
+  if (value && typeof value === "object" && "message" in value) {
+    const { name, message } = value as Error;
+    return name && name !== "Error" ? `${name}: ${message}` : String(message);
+  }
+  return String(value);
+}
+
+/** The element a click or hover landed on: the target, or the element holding a text node. */
+function elementOf(target: EventTarget | null): Element | null {
+  const node = target as Node | null;
+  if (!node) return null;
+  return node.nodeType === 1 ? (node as Element) : node.parentElement;
+}
+
+/** `tag`, with `:nth-of-type(n)` when its parent has more of the same tag. */
+function segment(element: Element): string {
+  const tag = element.localName;
+  const same = Array.from(element.parentElement?.children ?? []).filter((child) => child.localName === tag);
+  return same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(element) + 1})` : tag;
+}
+
+/** A short selector: up to the nearest unique id, else a tag path from `<body>`, at most `MAX_SEGMENTS` deep. */
+function selectorOf(element: Element, doc: Document): string {
+  const parts: string[] = [];
+  let node: Element | null = element;
+  while (node && parts.length < MAX_SEGMENTS) {
+    if (node === doc.documentElement || node === doc.body) {
+      parts.push(node.localName);
+      break;
+    }
+    if (node.id && /^[A-Za-z_][\w-]*$/.test(node.id) && doc.querySelectorAll(`#${node.id}`).length === 1) {
+      parts.push(`#${node.id}`);
+      break;
+    }
+    parts.push(segment(node));
+    node = node.parentElement;
+  }
+  parts.reverse();
+  // Over the parent's cap, keep the end: the element is what was picked.
+  while (parts.length > 1 && parts.join(" > ").length > TEXT_MAX) parts.shift();
+  return parts.join(" > ");
+}
+
+/**
+ * Where a relative link goes, as a path from the canvas root: the frame lives at
+ * `…/canvas/frame/<ticket>/<file>`, and the link is resolved against that. Anything that lands
+ * outside the ticket's folder, or a frame that isn't at such an address, gives the link as
+ * written, for the parent to read from the root or refuse.
+ */
+function fromRoot(win: Frame, href: string): string {
+  try {
+    const here = new URL(win.location.href);
+    const base = /^(.*\/canvas\/frame\/[^/]+\/)/.exec(here.pathname)?.[1];
+    const url = new URL(href, here);
+    if (base && url.origin === here.origin && url.pathname.startsWith(base)) return url.pathname.slice(base.length);
+  } catch {
+    // An address nobody can parse is passed on as it was.
+  }
+  return href;
+}
+
+const SWALLOWED = ["mousedown", "mouseup", "pointerdown", "pointerup", "dblclick", "auxclick"];
+
+/**
+ * Starts the bridge on `win`, posting through `post` (default: to `win.parent`, any origin, since
+ * a sealed frame's parent can't be named). Returns a function that stops it.
+ */
+export function start(window_: Window, post?: Post): () => void {
+  const win = window_ as Frame;
+  const doc = win.document;
+  const send: Post =
+    post ??
+    ((message) => {
+      if (win.parent && win.parent !== win) win.parent.postMessage(message, "*");
+    });
+  let stopped = false;
+  const out = (message: Message) => {
+    if (!stopped) send({ dc: 1, ...message });
+  };
+
+  const undo: (() => void)[] = [];
+  const listen = (target: EventTarget, type: string, handler: (event: never) => void, capture = false) => {
+    target.addEventListener(type, handler as EventListener, capture);
+    undo.push(() => target.removeEventListener(type, handler as EventListener, capture));
+  };
+
+  // ---- size
+  let lastHeight = -1;
+  const measure = () => Math.ceil(Math.max(doc.documentElement.offsetHeight, doc.body?.scrollHeight ?? 0));
+  const reportSize = () => {
+    const height = measure();
+    if (!(height > 0) || height === lastHeight) return;
+    lastHeight = height;
+    out({ type: "size", height });
+  };
+  let observer: ResizeObserver | undefined;
+  const observe = () => {
+    if (!observer) return;
+    observer.observe(doc.documentElement);
+    if (doc.body) observer.observe(doc.body);
+  };
+  if (typeof win.ResizeObserver === "function") {
+    observer = new win.ResizeObserver(reportSize);
+    observe();
+    undo.push(() => observer?.disconnect());
+  }
+
+  // ---- errors
+  const seen = new Set<string>();
+  /** What `__dc` has announced, so the same fault seen again by the window is not sent twice. */
+  const announced: string[] = [];
+  const report = (kind: string, message: string) => {
+    const key = `${kind}\n${message}`;
+    if (seen.has(key) || seen.size >= MAX_ERRORS) return;
+    seen.add(key);
+    out({ type: "error", kind: cut(kind), message: cut(message) });
+  };
+  const sweep = () => {
+    const errors = win.__dc?.errors;
+    if (!Array.isArray(errors)) return;
+    for (const error of errors) {
+      if (isObject(error) && typeof error.kind === "string" && typeof error.message === "string") {
+        announced.push(error.message);
+        report(error.kind, error.message);
+      }
+    }
+  };
+
+  // Capture, so a failed `<img>` (whose `error` does not bubble) is heard too.
+  listen(
+    win,
+    "error",
+    (event: ErrorEvent) => {
+      const target = event.target as Element | Window | null;
+      if (target && target !== win && typeof (target as Element).tagName === "string") {
+        const tag = (target as Element).localName;
+        if (tag !== "img" && tag !== "link" && tag !== "script") return;
+        report("asset", `${tag} failed to load: ${(target as Element).getAttribute(tag === "link" ? "href" : "src") ?? ""}`);
+        return;
+      }
+      const raw = typeof event.message === "string" ? event.message : "";
+      const line = event.lineno ? ` (line ${event.lineno})` : "";
+      // The runtime hears a logic script's syntax error too, and reports it in its own words,
+      // which include these. It does so a moment after this event, so look again then.
+      setTimeout(() => {
+        if (raw && announced.some((message) => message.includes(raw))) return;
+        report("script", `${raw || "Script error"}${line}`);
+      }, 0);
+    },
+    true,
+  );
+  listen(win, "unhandledrejection", (event: PromiseRejectionEvent) => report("script", describe(event.reason)));
+  listen(win, "dc:error", (event: CustomEvent) => {
+    const { kind, message } = (event.detail ?? {}) as { kind?: unknown; message?: unknown };
+    if (typeof kind !== "string" || typeof message !== "string") return;
+    announced.push(message);
+    report(kind, message);
+  });
+
+  // ---- links, and picks
+  let picking = false;
+  let hovered: Element | null = null;
+  let saved: [string, string, string] | null = null;
+
+  const unhover = () => {
+    const element = hovered as HTMLElement | null;
+    hovered = null;
+    if (!element?.style || !saved) return;
+    const [outline, priority, offset] = saved;
+    saved = null;
+    if (outline) element.style.setProperty("outline", outline, priority);
+    else element.style.removeProperty("outline");
+    if (offset) element.style.setProperty("outline-offset", offset);
+    else element.style.removeProperty("outline-offset");
+  };
+  /** An outline paints over the page without moving anything in it. */
+  const hover = (element: Element | null) => {
+    if (element === hovered) return;
+    unhover();
+    const target = element as HTMLElement | null;
+    if (!target?.style) return;
+    hovered = target;
+    saved = [target.style.getPropertyValue("outline"), target.style.getPropertyPriority("outline"), target.style.getPropertyValue("outline-offset")];
+    target.style.setProperty("outline", OUTLINE, "important");
+    target.style.setProperty("outline-offset", "-2px");
+  };
+  const setPicking = (on: boolean) => {
+    picking = on;
+    if (!on) unhover();
+  };
+
+  listen(win, "mouseover", (event: MouseEvent) => {
+    if (picking) hover(elementOf(event.target));
+  }, true);
+  listen(win, "mouseout", (event: MouseEvent) => {
+    if (picking && !event.relatedTarget) unhover();
+  }, true);
+  for (const type of SWALLOWED) {
+    listen(win, type, (event: Event) => {
+      if (!picking) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
+  }
+
+  listen(
+    win,
+    "click",
+    (event: MouseEvent) => {
+      const element = elementOf(event.target);
+      if (picking) {
+        // The page's own handlers must not run: this click is a question, not an action.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!element) return;
+        const rect = element.getBoundingClientRect();
+        out({
+          type: "pick",
+          selector: selectorOf(element, doc),
+          text: cut((element.textContent ?? "").replace(/\s+/g, " ").trim()),
+          tag: element.localName,
+          rect: { x: Math.round(rect.left), y: Math.round(rect.top), w: Math.round(rect.width), h: Math.round(rect.height) },
+        });
+        return;
+      }
+      const anchor = element?.closest("a[href]");
+      // An SVG link has no `href` string and no navigation of ours to stop.
+      if (!anchor || typeof (anchor as HTMLAnchorElement).href !== "string") return;
+      const href = (anchor.getAttribute("href") ?? "").trim();
+      // `#id` is the page's own business.
+      if (href.startsWith("#")) return;
+      // Anything else would navigate the frame away from the artboard, or out of it.
+      event.preventDefault();
+      if (/^https:/i.test(href)) return out({ type: "link", href });
+      if (/^([a-z][a-z0-9+.-]*:|[\\/]{2})/i.test(href)) return;
+      if (/\.html?$/i.test(href.replace(/[?#].*$/s, ""))) out({ type: "link", href: fromRoot(win, href) });
+    },
+    true,
+  );
+
+  // ---- from the parent
+  let queued: Record<string, unknown> | null = null;
+  let poll: ReturnType<typeof setInterval> | undefined;
+  const stopPolling = () => {
+    if (poll !== undefined) clearInterval(poll);
+    poll = undefined;
+  };
+  /** Gives the queued props to `__dc` if it is there yet. */
+  const flush = () => {
+    const api = win.__dc;
+    if (!queued || typeof api?.setProps !== "function") return;
+    const props = queued;
+    queued = null;
+    stopPolling();
+    try {
+      api.setProps(props);
+    } catch (error) {
+      report("script", describe(error));
+    }
+  };
+  /** Props can arrive before `support.js` has installed `__dc`: they wait for it, a while. */
+  const give = (props: Record<string, unknown>) => {
+    queued = { ...queued, ...props };
+    flush();
+    if (queued && poll === undefined) {
+      let waited = 0;
+      poll = setInterval(() => {
+        waited += PROPS_POLL_MS;
+        flush();
+        if (waited >= PROPS_WAIT_MS) {
+          stopPolling();
+          queued = null;
+        }
+      }, PROPS_POLL_MS);
+    }
+  };
+
+  listen(win, "message", (event: MessageEvent) => {
+    // Only the parent speaks to the bridge. The page can post to its own window; that isn't it.
+    if (event.source !== win.parent) return;
+    const data: unknown = event.data;
+    if (!isObject(data) || data.dc !== 1) return;
+    if (data.type === "props" && isObject(data.props)) give(data.props);
+    else if (data.type === "pick" && typeof data.on === "boolean") setPicking(data.on);
+  });
+
+  // ---- when
+  const settle = () => {
+    observe();
+    sweep();
+    flush();
+    reportSize();
+  };
+  if (doc.readyState === "loading") listen(doc, "DOMContentLoaded", settle);
+  listen(win, "load", settle);
+  sweep();
+  if (doc.readyState !== "loading") reportSize();
+
+  return () => {
+    stopped = true;
+    stopPolling();
+    unhover();
+    for (const off of undo.splice(0)) off();
+  };
+}
+
+// In a frame (a window with a parent) the script just runs. In a test, or anywhere it is merely
+// imported, it does nothing until `start` is called.
+if (typeof window !== "undefined" && window.parent !== window) start(window);

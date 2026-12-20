@@ -8,7 +8,8 @@
  *
  * A frame's content policy has no `'unsafe-eval'`, so the build fails if either file contains
  * `eval(` or a `Function(` call, and since a frame has an opaque origin (where storage throws),
- * if it touches `localStorage` or `sessionStorage`.
+ * if it touches `localStorage` or `sessionStorage`. The bridge, which the server inlines in a
+ * `<script>` element, may also not contain `</script` or `<!--`.
  */
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -25,14 +26,23 @@ const FORBIDDEN: [RegExp, string][] = [
   [/\bsessionStorage\b/, "sessionStorage"],
 ];
 
+/**
+ * What the bridge may not contain either: the server inlines it between `<script>` tags, where
+ * `</script` ends the element early and `<!--` can start a comment the parser reads on its own.
+ */
+const FORBIDDEN_INLINE: [RegExp, string][] = [
+  [/<\/script/i, "</script"],
+  [/<!--/, "<!--"],
+];
+
 /** Fails the build when the output holds anything a sealed frame refuses. */
-function frameSafe(): Plugin {
+function frameSafe(inline: boolean): Plugin {
   return {
     name: "kith-frame-safe",
     generateBundle(_options, bundle) {
       for (const [file, output] of Object.entries(bundle)) {
         if (output.type !== "chunk") continue;
-        for (const [pattern, what] of FORBIDDEN) {
+        for (const [pattern, what] of inline ? [...FORBIDDEN, ...FORBIDDEN_INLINE] : FORBIDDEN) {
           if (pattern.test(output.code)) {
             this.error(`${file} contains ${what}, which a canvas frame's content policy refuses.`);
           }
@@ -50,7 +60,7 @@ export default defineConfig(({ mode }) => {
     publicDir: false,
     // Library builds leave `process.env.NODE_ENV` for a bundler that will never come.
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    plugins: [frameSafe()],
+    plugins: [frameSafe(mode === "bridge")],
     build: {
       outDir: "dist-dc",
       emptyOutDir: false,
