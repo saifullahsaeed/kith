@@ -34,24 +34,28 @@ export interface CommandResult {
  * what puts them on a board next to each other. Asked without that, he does the reasonable thing
  * and writes one screen, or writes prose about screens, and the board stays empty.
  *
- * It used to ask for each file "attached to a task as a file deliverable"; tasks went with the
- * project board, and `show_canvas` now takes the files themselves. `LEGACY_DESIGN_PROMPTS` keeps
- * the old wording so a message sent with it still reads as `/design`.
+ * It used to ask for each file "attached to a task as a file deliverable" (tasks went with the
+ * project board), then for files under screens/ shown with `show_canvas` (the canvas is a titled
+ * board of its own now, filled artboard by artboard). `LEGACY_DESIGN_PROMPTS` keeps the old
+ * wordings, verbatim, so a message sent with one still reads as `/design`.
  *
  * Written into the composer rather than sent, like `/skill`: "design this" is the start of a
  * request and sending it alone would make him guess the subject.
  */
 export const DESIGN_PROMPT =
-  "Read the designing-a-screen skill first. Give me a few options rather than one — each its " +
-  "own HTML file under screens/, checked with the skill's check script — then show_canvas with " +
-  "all of them, so they land on the canvas together. Here is what I want: ";
+  "Read the designing-a-screen skill first. Give me a few options rather than one — open a " +
+  "canvas for them and give each its own artboard file, checked with the skill's check script, " +
+  "so they land side by side on the canvas. Here is what I want: ";
 
-/** What `/design` wrote before, for transcripts that hold it. */
+/** What `/design` wrote before, for transcripts that hold it. Never edited: matched verbatim. */
 export const LEGACY_DESIGN_PROMPTS: readonly string[] = [
   "Read the designing-a-screen skill first. Give me a few options rather than one — each its " +
     "own HTML file under screens/, checked with the skill's check script, and each attached to a " +
     "task as a file deliverable so they land on the canvas together — then show_canvas. Here is " +
     "what I want: ",
+  "Read the designing-a-screen skill first. Give me a few options rather than one — each its " +
+    "own HTML file under screens/, checked with the skill's check script — then show_canvas with " +
+    "all of them, so they land on the canvas together. Here is what I want: ",
 ];
 
 export async function foldNow(conversationId: string): Promise<CommandResult> {

@@ -126,6 +126,9 @@ describe("the chip on a sent message", () => {
     expect(commandChip(DESIGN_PROMPT + "a login")).toEqual({ label: "/design", rest: "a login" });
     // The wording from before tasks were removed, as an older transcript holds it.
     expect(commandChip(LEGACY_DESIGN_PROMPTS[0] + "a login")).toEqual({ label: "/design", rest: "a login" });
+    // And the show_canvas wording from before the canvas was its own board.
+    expect(commandChip(LEGACY_DESIGN_PROMPTS[1] + "a login")).toEqual({ label: "/design", rest: "a login" });
+    expect(LEGACY_DESIGN_PROMPTS[1]).toContain("show_canvas with all of them");
   });
 
   it("leaves ordinary text alone — and an old /workflow message reads as the words it was", () => {
