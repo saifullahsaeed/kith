@@ -260,10 +260,21 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   }, [live]);
 
   // Away from the view the iframe goes; the next one is a new document that must be told again.
+  // A held height was an accident of the viewport it was held at: the next document starts at
+  // the board's height, as any page frame does, or it lays out there and grows a step past it.
   useEffect(() => {
     if (live) return;
     setLoaded(false);
-    st.current.told = false;
+    const now = st.current;
+    now.told = false;
+    if (!now.held) return;
+    const h = latest.current.board.h;
+    now.held = false;
+    now.overshoot = null;
+    now.height = h;
+    now.start = h;
+    now.set = h;
+    redraw();
   }, [live]);
 
   const onLoad = () => {

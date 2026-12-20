@@ -301,6 +301,29 @@ describe("the canvas board", () => {
     expect(frame.style.height).toBe("1300px");
   });
 
+  it("a_held_page_frame_starts_again_at_its_board_height_when_it_comes_back_into_view", () => {
+    // Kept at its held height, the next document is laid out at that viewport and grows a step
+    // past it: a step for every pan away and back.
+    const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
+    );
+    const surface = container.querySelector<HTMLElement>("[data-world]")!.parentElement!;
+    const first = iframeOf(container, "a.html")!;
+    fireEvent.load(first);
+    post(first, { dc: 1, type: "size", height: 1020 });
+    post(first, { dc: 1, type: "size", height: 1140 });
+    expect(first.style.height).toBe("1020px");
+
+    fireEvent.wheel(surface, { deltaX: 50000, deltaY: 0 });
+    expect(iframeOf(container, "a.html")).toBeNull();
+    fireEvent.wheel(surface, { deltaX: -50000, deltaY: 0 });
+
+    const again = iframeOf(container, "a.html")!;
+    expect(again).not.toBeNull();
+    expect(again.style.height).toBe("900px");
+  });
+
   it("drag_release_patches_arrange_once", async () => {
     const shown = index({ "a.html": screen1440(0), "b.html": screen1440(1520) });
     vi.mocked(patchCanvas).mockResolvedValue({ index: shown, version: "v2" });
