@@ -271,8 +271,10 @@ export async function fetchDesignSystem(
 /** What he last asked you to look at — a board, so far — or null. The designs come with it, so
  *  opening it needs nothing else. */
 export async function fetchShowing(): Promise<{
+  /** `"canvas"`, or `"board"` from a window older than canvases. */
   kind: string;
-  /** `"chat-<id>"`, or `"task-<id>"` for a board from before tasks were removed. */
+  /** A canvas's slug, or `"adhoc-<id>"` for a temporary view of `designs`. A `board` is
+   *  `"chat-<id>"`, or `"task-<id>"` from before tasks were removed. */
   board: string;
   designs: { file: string; title: string }[];
   projectId: number | null;
@@ -283,6 +285,8 @@ export async function fetchShowing(): Promise<{
   full?: boolean;
   /** The chat at the top of that conversation's agent tree (itself, for a chat). */
   root?: string;
+  /** Where on the canvas his view goes: `{page}`, or `{file, play?}`. */
+  focus?: { page: string } | { file: string; play?: boolean } | null;
 } | null> {
   const res = await fetch("/api/showing");
   if (!res.ok) return null;

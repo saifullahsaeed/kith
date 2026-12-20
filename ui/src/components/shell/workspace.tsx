@@ -1,6 +1,5 @@
 import { BoardOverlay, DesignBoardPage } from "@/components/design/board-overlay";
 import { CanvasPanel, hostForConversation, showCanvasIn } from "@/components/design/canvas-panel";
-import { adhocOf } from "@/lib/design/canvas-panel";
 import { useShowing, type ShowRequest } from "@/lib/design/use-showing";
 import { Lightbox } from "@/components/assistant-ui/lightbox";
 import { lazyScreen } from "@/lib/lazy-screen";
@@ -421,17 +420,17 @@ export function Workspace({
   );
   useHostEffects(conversationId, openFromTurn, undefined, openFilesFromTurn);
 
-  /* A board he shows opens in the column of the tab that holds his conversation — or that is
+  /* A canvas he shows opens in the column of the tab that holds his conversation — or that is
    * showing it, for an agent. Not on screen anywhere: nothing opens (see `hostForConversation`). */
   const openShown = useCallback(
-    ({ conversation, root, board, full }: ShowRequest) => {
+    ({ conversation, root, canvas, full, focus }: ShowRequest) => {
       const chats = panesOf(useLayout.getState().tree)
         .flatMap((one) => one.tabs)
         .filter((tab) => tab.surface === "chat")
         .map((tab) => tab.conversationId ?? "")
         .filter(Boolean);
       const host = hostForConversation(conversation, chats, useAgentViews.getState().views, root);
-      if (host) showCanvasIn(host, adhocOf(board), full);
+      if (host) showCanvasIn(host, canvas, full, focus);
     },
     [],
   );
