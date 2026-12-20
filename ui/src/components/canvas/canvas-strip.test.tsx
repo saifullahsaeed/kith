@@ -362,7 +362,6 @@ describe("the canvas in a reply", () => {
           { file: ".kith/screens/b.html", title: "B — compact" },
         ],
         project: 3,
-        board: "task-7",
       },
     });
     expect(attach).toHaveBeenCalledWith("chat:c1", { surface: "canvas", conversationId: "c1" });
@@ -390,7 +389,7 @@ describe("the canvas in a reply", () => {
     inChat(<CanvasStrip />);
     screen.getByRole("button", { name: "Two takes" }).click();
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toMatchObject({
-      adhoc: { board: "chat-c1", project: 3, title: "Two takes" },
+      adhoc: { project: 3, title: "Two takes" },
     });
   });
 
@@ -461,7 +460,7 @@ describe("the canvas in a reply", () => {
     inChat(<CanvasStrip />);
     screen.getByRole("button", { name: "Sign in" }).click();
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({
-      adhoc: { files: [{ file: "screens/sign-in.html", title: "Sign in" }], project: 2, board: "task-4" },
+      adhoc: { files: [{ file: "screens/sign-in.html", title: "Sign in" }], project: 2 },
     });
   });
 
@@ -487,7 +486,7 @@ describe("the canvas in a reply", () => {
     expect(frames()).toHaveLength(0);
     screen.getByRole("button", { name: "Sign in" }).click();
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({
-      adhoc: { files: [{ file: "screens/sign-in.html", title: "Sign in" }], project: 2, board: "task-4" },
+      adhoc: { files: [{ file: "screens/sign-in.html", title: "Sign in" }], project: 2 },
     });
   });
 
@@ -495,6 +494,6 @@ describe("the canvas in a reply", () => {
     parts = [showing()];
     render(<CanvasStrip />);
     screen.getByRole("button", { name: "Two takes" }).click();
-    expect(useBoardOverlay.getState().open).toMatchObject({ board: "chat-c1", projectId: 3, title: "Two takes" });
+    expect(useBoardOverlay.getState().canvas).toMatchObject({ adhoc: { project: 3, title: "Two takes" } });
   });
 });

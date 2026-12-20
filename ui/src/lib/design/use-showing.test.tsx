@@ -64,7 +64,7 @@ describe("what he shows", () => {
       designs: [{ file: "/w/screens/a.html", title: "A" }],
     });
     expect(request.canvas).toEqual({
-      adhoc: { files: [{ file: "/w/screens/a.html", title: "A" }], title: "Two takes", project: 3, board: "adhoc-0123456789abcdef" },
+      adhoc: { files: [{ file: "/w/screens/a.html", title: "A" }], title: "Two takes", project: 3 },
     });
     expect(request.focus).toBeUndefined();
   });
@@ -84,7 +84,7 @@ describe("what he shows", () => {
       designs: [{ file: "screens/a.html", title: "A" }],
     });
     expect(request.canvas).toEqual({
-      adhoc: { files: [{ file: "screens/a.html", title: "A" }], title: "Sign in", project: 2, board: "chat-c1" },
+      adhoc: { files: [{ file: "screens/a.html", title: "A" }], title: "Sign in", project: 2 },
     });
   });
 

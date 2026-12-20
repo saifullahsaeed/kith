@@ -30,9 +30,6 @@ export interface AdhocCanvas {
   title?: string;
   /** Whose design system a plain page is drawn in. */
   project?: number | null;
-  /** The board an old call named. Only the window-wide overlay reads it (its arrangement file),
-   *  for a request outside any chat, until the overlay is rebuilt around the canvas. */
-  board?: string;
 }
 
 export type CanvasRef = { slug: string } | { adhoc: AdhocCanvas };
@@ -70,7 +67,6 @@ export function adhocOf(board: LegacyBoard): CanvasRef {
       files: board.designs.map(({ file, title }) => ({ file, title })),
       ...(board.title ? { title: board.title } : {}),
       project: board.projectId ?? null,
-      board: board.board,
     },
   };
 }
@@ -116,7 +112,8 @@ function readStored(): Record<string, CanvasHost> {
 function write(hosts: Record<string, CanvasHost>): void {
   try {
     const kept = Object.entries(hosts)
-      .filter(([, one]) => one.canvas)
+      // The window's own (host "") lasts as long as the window does.
+      .filter(([host, one]) => host !== "" && one.canvas)
       .slice(-KEPT)
       .map(([host, one]) => [host, one.canvas]);
     localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(kept)));

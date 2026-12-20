@@ -6,7 +6,7 @@
  * and the column's own Canvas tab. Each puts the canvas in the chat's column
  * (`lib/design/canvas-panel.ts`) and attaches the Canvas panel there; the column's expand button
  * takes it to the whole tab and Esc brings it back. Outside any chat there is no column, and the
- * window-wide overlay is the fallback — the same rule files follow.
+ * window-wide overlay is the fallback, drawing the same pane — the same rule files follow.
  */
 import { Palette } from "lucide-react";
 import { useCallback } from "react";
@@ -30,16 +30,8 @@ function chatOf(host: string): string {
 export function showCanvasIn(host: string, canvas: CanvasRef, full = false, focus?: CanvasFocus): void {
   const chat = chatOf(host);
   if (!chat) {
-    // The overlay still draws the old board until it is rebuilt around the pane: it can show
-    // a temporary view of files, and has no way to show a saved canvas.
-    if ("adhoc" in canvas) {
-      useBoardOverlay.getState().show({
-        board: canvas.adhoc.board ?? "adhoc",
-        projectId: canvas.adhoc.project ?? null,
-        title: canvas.adhoc.title,
-        designs: canvas.adhoc.files,
-      });
-    }
+    // No chat, so no column: the window-wide overlay shows the same pane.
+    useBoardOverlay.getState().show(canvas, focus);
     return;
   }
   useCanvasPanel.getState().show(host, canvas, focus);
@@ -65,6 +57,21 @@ export function hostForConversation(
   const showing = chats.find((one) => views[one]?.open.includes(conversation));
   if (showing) return `chat:${showing}`;
   return root && chats.includes(root) ? `chat:${root}` : "";
+}
+
+/**
+ * Where a canvas he shows goes. Beside the chat that asked, when that chat is on screen. When no
+ * chat is open at all there is no column to put it in and nothing it could be popped over, so it
+ * covers the window (the overlay). A conversation that is not on screen while others are gets
+ * nothing: a canvas about a different chat, popped over the one you are in, is worse than none.
+ */
+export function openShownCanvas(
+  request: { conversation: string; root: string; canvas: CanvasRef; full: boolean; focus?: CanvasFocus },
+  chats: readonly string[],
+  views: Record<string, { open: string[] } | undefined>,
+): void {
+  const host = hostForConversation(request.conversation, chats, views, request.root);
+  if (host || chats.length === 0) showCanvasIn(host, request.canvas, request.full, request.focus);
 }
 
 /** How to open a canvas from here: in this chat's column, or over the window outside a chat. */

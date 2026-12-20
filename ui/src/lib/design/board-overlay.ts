@@ -1,45 +1,41 @@
 /**
- * Which board is open over the conversation, if any.
+ * The canvas over the window, for a request that comes from no chat.
  *
- * The board existed and was three clicks away — control panel, tasks, the task, open board — which
- * was the same as not existing. He finishes four designs *in the chat*, and what the chat showed
- * was a paragraph about four files. The work and the surface for looking at the work were in
- * different rooms.
+ * A canvas opens in the chat's column (`canvas-panel.ts`). Outside any chat there is no column, so
+ * this is the fallback: the same canvas, the same pane, covering the window until Esc. It used to
+ * be a board of its own with its own arrangement files; it is now only *whether* a canvas is
+ * over the window and which one.
  *
- * A store rather than props because the two ends are far apart and neither owns the other: the
- * thing that opens a board is a tool result rendered deep inside a message, and the thing that
- * draws it has to sit above the whole pane. Threading a callback between them would mean every
- * component in between knowing about designs.
+ * **One store for the contents.** The pane reads its canvas, focus and request counter from the
+ * per-chat store under the host `""`, so frames, picks, focus and Play behave exactly as in a
+ * column. This store holds what that store can't say: that the window is covered. It is a mirror
+ * of the canvas rather than a second owner: switching canvases from the pane's own title control
+ * writes the column store, and the mirror follows.
  */
 import { create } from "zustand";
 
-/** One design on an open board: its file, and what to call it. */
-export interface ShownDesign {
-  file: string;
-  title: string;
-}
+import { useCanvasPanel, type CanvasFocus, type CanvasRef } from "@/lib/design/canvas-panel";
 
-export interface OpenBoard {
-  /**
-   * Which board this is, and so which arrangement file it reads and writes:
-   * `boards/<board>.board.json`. `"chat-<id>"` for a conversation's (what `show_canvas` opens
-   * now), `"task-<id>"` for one from before the project board was removed — the same file those
-   * always used, so an old arrangement still loads.
-   */
-  board: string;
-  projectId: number | null;
-  /** What to call it — the note he showed it with, when he gave one. */
-  title?: string;
-  /** The designs on it. Carried rather than looked up: there is no task to ask any more. */
-  designs: ShownDesign[];
-}
+/** The pane's host key when it has no chat. */
+export const WINDOW_HOST = "";
 
 export const useBoardOverlay = create<{
-  open: OpenBoard | null;
-  show: (board: OpenBoard) => void;
+  /** The canvas over the window, or null when nothing is. */
+  canvas: CanvasRef | null;
+  show: (canvas: CanvasRef, focus?: CanvasFocus) => void;
   hide: () => void;
 }>((set) => ({
-  open: null,
-  show: (board) => set({ open: board }),
-  hide: () => set({ open: null }),
+  canvas: null,
+  show: (canvas, focus) => {
+    useCanvasPanel.getState().show(WINDOW_HOST, canvas, focus);
+    set({ canvas });
+  },
+  hide: () => set({ canvas: null }),
 }));
+
+// The pane's own canvas switcher changes the canvas in the column store; keep the mirror true.
+useCanvasPanel.subscribe((state) => {
+  const held = state.hosts[WINDOW_HOST]?.canvas;
+  const { canvas } = useBoardOverlay.getState();
+  if (canvas && held && held !== canvas) useBoardOverlay.setState({ canvas: held });
+});

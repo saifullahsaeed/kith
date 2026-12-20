@@ -59,7 +59,7 @@ describe("showing a canvas in a chat", () => {
 
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual(saved);
     expect(attach).toHaveBeenCalledWith("chat:c1", { surface: "canvas", conversationId: "c1" });
-    expect(useBoardOverlay.getState().open).toBeNull();
+    expect(useBoardOverlay.getState().canvas).toBeNull();
   });
 
   it("asks the column for the whole tab only when he did", () => {
@@ -77,9 +77,13 @@ describe("showing a canvas in a chat", () => {
     expect(useCanvasPanel.getState().hosts["chat:c1"]?.focus).toBeUndefined();
   });
 
-  it("falls back to the window only outside a chat, for pages it can draw there", () => {
+  it("falls back to the window only outside a chat, whatever it shows", () => {
+    showCanvasIn("", saved);
+    expect(useBoardOverlay.getState().canvas).toEqual(saved);
     showCanvasIn("", adhocOf(legacy));
-    expect(useBoardOverlay.getState().open).toEqual(legacy);
+    expect(useBoardOverlay.getState().canvas).toEqual({
+      adhoc: { files: legacy.designs, title: "Sign in", project: 3 },
+    });
   });
 
   it("is remembered with the column across a relaunch", () => {
@@ -92,7 +96,7 @@ describe("showing a canvas in a chat", () => {
     vi.resetModules();
     const fresh = await import("@/lib/design/canvas-panel");
     expect(fresh.useCanvasPanel.getState().hosts["chat:c1"]?.canvas).toEqual({
-      adhoc: { files: legacy.designs, title: "Sign in", project: 3, board: "chat-c1" },
+      adhoc: { files: legacy.designs, title: "Sign in", project: 3 },
     });
   });
 });

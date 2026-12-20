@@ -1,92 +1,150 @@
 /**
- * The board shows because it is open, not because of where you happen to be looking.
+ * The canvas over the window, for a request that comes from no chat.
  *
- * It first shipped mounted inside `ChatPane` and gated on that pane being the focused one, which
- * turned "does the board appear" into a question about tab bookkeeping — and the answer was no
- * about half the time. Two ways it failed, both from the same mistake:
- *
- * * switching tabs *unmounts* a pane, so a board opened in one died the moment you looked at
- *   another, with the store still saying it was open;
- * * the store is global, so with two chats open the surviving pane would have drawn the other
- *   conversation's board over its own.
- *
- * A board is keyed by its own name and belongs to the window. These assert the property that
- * follows from that: what decides whether it draws is the store and nothing else — and since the
- * designs now come with the request, nothing else is asked before it does.
+ * It shows because the store says so, not because of where you happen to be looking (it was
+ * mounted in `ChatPane` once, and a board opened in one pane died when you looked at another).
+ * What it draws is the column's own `CanvasPane`, host `""`, so these assert the window opens
+ * on a saved canvas or a temporary view, that Esc closes it, and that Esc inside Play or a
+ * note goes to those first.
  */
+import { act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardOverlay } from "@/components/design/board-overlay";
+import { openShownCanvas, showCanvasIn } from "@/components/design/canvas-panel";
+import { fetchCanvas, ticketFor } from "@/lib/canvas/api";
+import { useCanvas } from "@/lib/canvas/store";
 import { useBoardOverlay } from "@/lib/design/board-overlay";
-import { fetchWorkspaceFile } from "@/lib/backend/brain";
+import { useCanvasPanel } from "@/lib/design/canvas-panel";
 import { render, screen, waitFor } from "@/test/render";
 
-vi.mock("@/lib/backend/brain", () => ({
-  fetchWorkspaceFile: vi.fn(),
-  saveWorkspaceFile: vi.fn(),
-  fetchDesignSystem: vi.fn(),
-  // The overlay listens for what he puts in front of you — see `use-showing`.
-  fetchShowing: vi.fn(async () => null),
-  takeShowing: vi.fn(async () => {}),
+vi.mock("@/lib/canvas/api", async (original) => ({
+  ...(await original<typeof import("@/lib/canvas/api")>()),
+  fetchCanvases: vi.fn(async () => []),
+  fetchCanvas: vi.fn(),
+  ticketFor: vi.fn(),
 }));
 
-const file = vi.mocked(fetchWorkspaceFile);
+const box = { y: 0, w: 1440, h: 900 };
 
 beforeEach(() => {
-  file.mockReset();
-  file.mockResolvedValue({ path: "", content: "" });
   useBoardOverlay.getState().hide();
+  useCanvasPanel.setState({ hosts: {} });
+  useCanvas.setState({ byHost: {} });
+  localStorage.clear();
+  vi.mocked(fetchCanvas).mockResolvedValue({
+    index: { title: "Sign in", pages: [], boards: {}, order: [], notes: {} },
+    version: "v1",
+    files: {},
+  });
+  vi.mocked(ticketFor).mockResolvedValue({ ticket: "T", base: "/api/canvas/frame/T/" });
 });
 
-const designs = [{ file: "screens/a.html", title: "A" }];
+function press(key: string) {
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+}
 
-describe("what decides whether the board is on screen", () => {
+describe("what decides whether the canvas is over the window", () => {
   it("draws nothing at all until one is opened", () => {
     const { container } = render(<BoardOverlay />);
     expect(container.firstChild).toBeNull();
   });
 
-  it("draws as soon as the store says a board is open", async () => {
-    render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ board: "chat-c1", projectId: 3, title: "Engagements table", designs });
-
-    expect(await screen.findByText("Engagements table")).toBeInTheDocument();
-    expect(screen.getByText(/1 design ·/)).toBeInTheDocument();
-  });
-
-  it("needs no conversation, no pane and no focus", async () => {
-    // The regression this file exists for. Nothing here is a chat, and the board still draws.
-    render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ board: "task-9", projectId: null, designs: [] });
-
-    expect(await screen.findByText("Canvas")).toBeInTheDocument();
-  });
-
-  it("goes away when it is closed, and can be opened again", async () => {
+  it("draws a saved canvas in the pane when a request outside any chat shows one, and Esc closes it", async () => {
     const { container } = render(<BoardOverlay />);
+    showCanvasIn("", { slug: "sign-in" });
 
-    useBoardOverlay.getState().show({ board: "task-9", projectId: null, title: "Loose board", designs: [] });
-    await screen.findByText("Loose board");
+    expect(await screen.findByText("Sign in")).toBeInTheDocument();
+    expect(fetchCanvas).toHaveBeenCalledWith("sign-in");
+    expect(ticketFor).toHaveBeenCalledWith("sign-in");
+    expect(screen.getByLabelText("Close the canvas")).toBeInTheDocument();
 
-    useBoardOverlay.getState().hide();
+    press("Escape");
+    await waitFor(() => expect(container.firstChild).toBeNull());
+    expect(useBoardOverlay.getState().canvas).toBeNull();
+  });
+
+  it("closes from its button too, and can be opened again", async () => {
+    const { container } = render(<BoardOverlay />);
+    useBoardOverlay.getState().show({ slug: "sign-in" });
+    await screen.findByText("Sign in");
+
+    screen.getByLabelText("Close the canvas").click();
     await waitFor(() => expect(container.firstChild).toBeNull());
 
-    useBoardOverlay.getState().show({ board: "task-9", projectId: null, title: "Loose board", designs: [] });
-    expect(await screen.findByText("Loose board")).toBeInTheDocument();
+    useBoardOverlay.getState().show({ slug: "sign-in" });
+    expect(await screen.findByText("Sign in")).toBeInTheDocument();
   });
 
-  it("reads an old task's arrangement from the file it always had", async () => {
-    // Rekeyed by name, `task-12` is still `boards/task-12.board.json`.
-    render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ board: "task-12", projectId: 3, designs });
+  it("draws a temporary view of pages as the column does", async () => {
+    vi.mocked(ticketFor).mockResolvedValue({
+      ticket: "adhoc-1",
+      base: "/api/canvas/frame/adhoc-1/",
+      index: { title: "Two takes", pages: [], boards: { "a.html": { ...box, x: 0, title: "A" } }, order: ["a.html"], notes: {} },
+    });
+    const { container } = render(<BoardOverlay />);
+    showCanvasIn("", { adhoc: { files: [{ file: "/w/screens/a.html", title: "A" }], title: "Two takes", project: 3 } });
 
-    await waitFor(() => expect(file).toHaveBeenCalledWith("boards/task-12.board.json", 3));
+    expect(await screen.findByText("Two takes")).toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector('[data-file="a.html"]')).not.toBeNull());
   });
 
-  it("puts a conversation's board in its own file", async () => {
+  it("leaves Esc to Play: the first one steps back to the canvas, the next closes", async () => {
     render(<BoardOverlay />);
-    useBoardOverlay.getState().show({ board: "chat-abc", projectId: 3, designs });
+    showCanvasIn("", { slug: "sign-in" });
+    await screen.findByText("Sign in");
 
-    await waitFor(() => expect(file).toHaveBeenCalledWith("boards/chat-abc.board.json", 3));
+    // Play is on: its own Escape handler runs first (capture) and marks the key handled.
+    const leave = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        useCanvas.getState().setMode("", "canvas");
+      }
+    };
+    useCanvas.getState().setMode("", "play", "a.html");
+    window.addEventListener("keydown", leave, true);
+    press("Escape");
+    window.removeEventListener("keydown", leave, true);
+
+    expect(useBoardOverlay.getState().canvas).toEqual({ slug: "sign-in" });
+    expect(useCanvas.getState().byHost[""]?.mode).toBe("canvas");
+    press("Escape");
+    await waitFor(() => expect(useBoardOverlay.getState().canvas).toBeNull());
+  });
+
+  it("follows the pane's own canvas switch", async () => {
+    render(<BoardOverlay />);
+    showCanvasIn("", { slug: "sign-in" });
+    await screen.findByText("Sign in");
+    useCanvasPanel.getState().show("", { slug: "checkout" });
+    expect(useBoardOverlay.getState().canvas).toEqual({ slug: "checkout" });
+  });
+
+  it("is not remembered across a relaunch: the window it covered is gone", () => {
+    showCanvasIn("", { slug: "sign-in" });
+    expect(JSON.parse(localStorage.getItem("kith-canvas-panels") || "{}")).toEqual({});
+  });
+});
+
+describe("a showing he asks for, with no chat to put it beside", () => {
+  const request = { conversation: "c9", root: "c9", canvas: { slug: "sign-in" }, full: false };
+
+  it("covers the window when no chat is open at all", () => {
+    openShownCanvas(request, [], {});
+    expect(useBoardOverlay.getState().canvas).toEqual({ slug: "sign-in" });
+  });
+
+  it("does not cover the window over a chat about something else", () => {
+    openShownCanvas(request, ["c1"], {});
+    expect(useBoardOverlay.getState().canvas).toBeNull();
+    expect(useCanvasPanel.getState().hosts["chat:c9"]).toBeUndefined();
+  });
+
+  it("still goes beside its own chat when that is open", () => {
+    openShownCanvas(request, ["c9"], {});
+    expect(useBoardOverlay.getState().canvas).toBeNull();
+    expect(useCanvasPanel.getState().hosts["chat:c9"]?.canvas).toEqual({ slug: "sign-in" });
   });
 });

@@ -1,5 +1,5 @@
-import { BoardOverlay, DesignBoardPage } from "@/components/design/board-overlay";
-import { CanvasPanel, hostForConversation, showCanvasIn } from "@/components/design/canvas-panel";
+import { BoardOverlay } from "@/components/design/board-overlay";
+import { CanvasPanel, openShownCanvas } from "@/components/design/canvas-panel";
 import { useShowing, type ShowRequest } from "@/lib/design/use-showing";
 import { Lightbox } from "@/components/assistant-ui/lightbox";
 import { lazyScreen } from "@/lib/lazy-screen";
@@ -110,7 +110,7 @@ const InboxPanel = lazyScreen(() => import("@/components/chat/inbox-panel").then
 function warmScreens(): () => void {
   // A failed warm-up is not an error: the screen fetches its code again when it is opened.
   const warm = () => {
-    for (const screen of [SettingsPage, ControlPanel, ContextDetailScreen, InboxPanel, DesignBoardPage]) {
+    for (const screen of [SettingsPage, ControlPanel, ContextDetailScreen, InboxPanel]) {
       screen.preload().catch(() => undefined);
     }
   };
@@ -421,16 +421,15 @@ export function Workspace({
   useHostEffects(conversationId, openFromTurn, undefined, openFilesFromTurn);
 
   /* A canvas he shows opens in the column of the tab that holds his conversation — or that is
-   * showing it, for an agent. Not on screen anywhere: nothing opens (see `hostForConversation`). */
+   * showing it, for an agent. Not on screen anywhere: nothing opens, unless no chat is open at all, and then it covers the window (see `openShownCanvas`). */
   const openShown = useCallback(
-    ({ conversation, root, canvas, full, focus }: ShowRequest) => {
+    (request: ShowRequest) => {
       const chats = panesOf(useLayout.getState().tree)
         .flatMap((one) => one.tabs)
         .filter((tab) => tab.surface === "chat")
         .map((tab) => tab.conversationId ?? "")
         .filter(Boolean);
-      const host = hostForConversation(conversation, chats, useAgentViews.getState().views, root);
-      if (host) showCanvasIn(host, canvas, full, focus);
+      openShownCanvas(request, chats, useAgentViews.getState().views);
     },
     [],
   );

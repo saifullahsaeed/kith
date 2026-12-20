@@ -230,44 +230,6 @@ export async function fetchWorkspaceFile(
   return (await res.json()) as { path: string; content: string };
 }
 
-/** Write a file back, for the one surface that edits one: the design editor. */
-export async function saveWorkspaceFile(
-  path: string,
-  content: string,
-  projectId?: number | null,
-): Promise<{ path: string }> {
-  const res = await fetch("/api/workspace/file", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path, content, projectId: projectId ?? undefined }),
-  });
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error || "couldn't save that file");
-  }
-  return (await res.json()) as { path: string };
-}
-
-/** The design system a screen is drawn in — resolved server-side, where every folder is
- *  reachable. An empty path is the ordinary answer for a workspace with no system. */
-export async function fetchDesignSystem(
-  projectId?: number | null,
-): Promise<{ path: string; content: string; conventions: string; components?: Record<string, unknown> }> {
-  const q = new URLSearchParams();
-  if (projectId != null) q.set("projectId", String(projectId));
-  const res = await fetch(`/api/design-system?${q}`);
-  if (!res.ok) return { path: "", content: "", conventions: "" };
-  // `conventions` and the part files sit beside the system. Neither can be derived from
-  // `content`, which is why the route returns them rather than leaving the interface to look.
-  const body = (await res.json()) as {
-    path: string;
-    content: string;
-    conventions?: string;
-    components?: Record<string, unknown>;
-  };
-  return { ...body, conventions: body.conventions ?? "" };
-}
-
 /** What he last asked you to look at — a board, so far — or null. The designs come with it, so
  *  opening it needs nothing else. */
 export async function fetchShowing(): Promise<{
