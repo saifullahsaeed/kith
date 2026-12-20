@@ -180,6 +180,16 @@ function marginBelow(win: Frame, element: Element, style: CSSStyleDeclaration, d
  * between them the last child's margin and the body's collapse into one, as the browser lays them
  * out. A body with no such child falls back to the old measure.
  */
+/**
+ * The page's content width: the document's scroll width, which is the viewport's own width unless
+ * something reaches past it. A `100vw` or `width: 100%` layout is exactly the frame's width, so a
+ * frame widened to this never widens again on its account.
+ */
+export function contentWidth(window_: Window): number {
+  const doc = window_.document;
+  return Math.ceil((doc.scrollingElement ?? doc.documentElement).scrollWidth);
+}
+
 export function contentHeight(window_: Window): number {
   const win = window_ as Frame;
   const { body, documentElement } = win.document;
@@ -236,6 +246,15 @@ export function start(window_: Window, post?: Post): () => void {
 
   // ---- size
   let lastHeight = -1;
+  /**
+   * The page's width at the last report. Reports carry it so the canvas can widen a page that
+   * declared no size to its content (F2); a width that grows past it is reported too, height or
+   * not, since a stylesheet that lands late can widen a page without making it taller. A width
+   * that shrinks is not news: the canvas only ever widens.
+   */
+  let lastWidth = -1;
+  /** A size report; a width of 0 (nothing laid out to measure) says nothing, and is left out. */
+  const sized = (height: number, width: number): Message => (width > 0 ? { type: "size", height, width } : { type: "size", height });
   /** Whether the parent sizes this frame to its reports. Only it knows; false until it says. */
   let follow = false;
   /** The viewport's height at the last measure. Kept fresh by `resize`, which every resize fires. */
@@ -289,14 +308,17 @@ export function start(window_: Window, post?: Post): () => void {
     // sized to it would start from a sliver.
     if (doc.querySelector("style[data-dc-cloak]")) return;
     const height = contentHeight(win);
+    const width = contentWidth(win);
+    const wider = width > lastWidth + NEAR;
     const now = win.innerHeight;
     const before = measured;
     measured = height;
     if (!follow) {
       viewport = now;
-      if (!(height > 0) || height === lastHeight) return;
+      if (!(height > 0) || (height === lastHeight && !wider)) return;
       lastHeight = height;
-      out({ type: "size", height });
+      lastWidth = width;
+      out(sized(height, width));
       return;
     }
     if (now !== viewport) {
@@ -310,9 +332,10 @@ export function start(window_: Window, post?: Post): () => void {
     }
     if (awaiting) return;
     if (overshoots >= BOUND && height > lastHeight) return;
-    if (!(height > 0) || Math.abs(height - lastHeight) <= NEAR) return;
+    if (!(height > 0) || (Math.abs(height - lastHeight) <= NEAR && !wider)) return;
     lastHeight = height;
-    out({ type: "size", height });
+    lastWidth = width;
+    out(sized(height, width));
     if (Math.abs(now - Math.min(height, CAP)) <= NEAR) return; // the frame is that size already: no round trip
     awaiting = true;
     giveUp = setTimeout(() => {

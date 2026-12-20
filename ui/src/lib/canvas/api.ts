@@ -29,6 +29,9 @@ export interface CanvasBoard {
   locked?: boolean;
   /** An ad-hoc view's page deleted since it was shown: drawn as its placeholder. */
   missing?: boolean;
+  /** A temporary view's page that declared no size: its width is a default, and the window
+   *  widens it once to its content if that is wider (up to 2560). Never on a saved canvas. */
+  widens?: boolean;
 }
 
 export type StickyFill = "gray" | "red" | "orange" | "green" | "teal" | "blue" | "purple" | "pink";

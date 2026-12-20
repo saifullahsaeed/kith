@@ -619,6 +619,60 @@ describe("what a frame reports as the parent sizes it", () => {
     followed(2);
     expect(heights()).toEqual([1800, 3600, 7200]);
   });
+
+  describe("the page's width", () => {
+    let pageWidth = 1440;
+    beforeEach(() => {
+      pageWidth = 1440;
+      Object.defineProperty(doc.documentElement, "scrollWidth", { configurable: true, get: () => pageWidth });
+    });
+    afterEach(() => {
+      delete (doc.documentElement as { scrollWidth?: number }).scrollWidth;
+    });
+    const widths = () => of("size").map((m) => m.width);
+
+    it("rides on each size, and a page that grows wider is reported though it grew no taller", () => {
+      content(() => 900);
+      begin();
+      expect(of("size")).toEqual([{ dc: 1, type: "size", height: 900, width: 1440 }]);
+      // A stylesheet lands and lays the page out wider: same height, and still news.
+      pageWidth = 1536;
+      remeasure();
+      expect(widths()).toEqual([1440, 1536]);
+      // Narrower, or within a rounding, is not: the canvas only ever widens.
+      pageWidth = 1400;
+      remeasure();
+      pageWidth = 1538;
+      remeasure();
+      expect(widths()).toEqual([1440, 1536]);
+      // The same in a followed frame.
+      mode(true);
+      pageWidth = 1600;
+      remeasure();
+      expect(widths().at(-1)).toBe(1600);
+    });
+
+    it("a followed page that reflows shorter as it is widened once is followed, not bound", () => {
+      // The talk-next page: 1536 of content in a 1440 frame. The canvas widens the frame to 1536
+      // (a `resize` with the same viewport height), the page reflows 50px shorter, and the
+      // canvas follows it there.
+      let end = 900;
+      content(() => end);
+      pageWidth = 1536;
+      begin();
+      mode(true);
+      followed();
+      expect(heights()).toEqual([900]);
+      end = 850;
+      win.dispatchEvent(new win.Event("resize"));
+      layout();
+      followed();
+      expect(heights()).toEqual([900, 850]);
+      expect(of("bound")).toEqual([]);
+      // A 100vw page: its width is the frame's, whatever the frame's height does.
+      expect(new Set(widths())).toEqual(new Set([1536]));
+    });
+  });
 });
 
 describe("links", () => {

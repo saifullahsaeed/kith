@@ -57,12 +57,19 @@ POLICY = "; ".join(DIRECTIVES)
 
 
 def canvas_policy(ticket_base: str) -> str:
-    """What a canvas frame may do: the seal above, opened to its own ticket and Google Fonts.
+    """What a canvas frame may do: the seal above, opened to its own ticket, and to the web for
+    stylesheets and fonts only.
 
     A canvas artboard is not a single inlined document like a plugin surface. It loads files
     beside it (stylesheets, images, fonts, our runtime as `./support.js`) and may `fetch` its own
     `.json`, all under the ticket URL that served it. So `ticket_base` is that absolute URL,
-    `<origin>/api/canvas/frame/<ticket>/`, and it is the only place anything may come from.
+    `<origin>/api/canvas/frame/<ticket>/`, and it is the only place anything else may come from.
+
+    **Stylesheets and fonts may come from any `https:` host** (ruling F1): they are passive, and a
+    page that links its typeface from a CDN (jsdelivr, Google Fonts) must draw in it, or it is not
+    the page that was designed. Scripts, `fetch`, images, frames and forms stay on the ticket.
+    The cost, accepted: a frame can make outbound GETs for a stylesheet or a font, and a URL can
+    carry what the frame holds, which is the design and the files its ticket serves.
 
     **Never `'self'`.** The frame's documents come from the API's origin, so `'self'` would name
     every route on it. A path-scoped source names only this ticket. No `'unsafe-eval'` either:
@@ -85,8 +92,8 @@ def canvas_policy(ticket_base: str) -> str:
         (
             "default-src 'none'",
             f"script-src {b} 'unsafe-inline'",
-            f"style-src {b} 'unsafe-inline' https://fonts.googleapis.com",
-            f"font-src {b} https://fonts.gstatic.com data:",
+            f"style-src {b} 'unsafe-inline' https:",
+            f"font-src {b} https: data:",
             f"img-src {b} data: blob:",
             f"media-src {b} data: blob:",
             f"connect-src {b}",

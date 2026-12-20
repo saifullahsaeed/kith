@@ -88,14 +88,38 @@ def test_the_policy_is_the_stated_string():
     assert seal.canvas_policy(base) == (
         "default-src 'none'; "
         f"script-src {base} 'unsafe-inline'; "
-        f"style-src {base} 'unsafe-inline' https://fonts.googleapis.com; "
-        f"font-src {base} https://fonts.gstatic.com data:; "
+        f"style-src {base} 'unsafe-inline' https:; "
+        f"font-src {base} https: data:; "
         f"img-src {base} data: blob:; "
         f"media-src {base} data: blob:; "
         f"connect-src {base}; "
         "frame-src 'none'; form-action 'none'; base-uri 'none'; "
         "sandbox allow-scripts"
     )
+
+
+def _sources(policy: str) -> dict[str, list[str]]:
+    return {d.split()[0]: d.split()[1:] for d in (one.strip() for one in policy.split(";")) if d}
+
+
+def test_stylesheets_and_fonts_may_come_from_the_web_and_nothing_else_may():
+    """A page that links its typeface from a CDN draws in it (ruling F1): `https:` for styles and
+    fonts. Scripts, fetches, images, frames and forms stay on the ticket, so a frame still cannot
+    load code from the web or talk to it."""
+    base = "http://127.0.0.1:8611/api/canvas/frame/sealed.abc/"
+    sources = _sources(seal.canvas_policy(base))
+
+    assert "https:" in sources["style-src"]
+    assert "https:" in sources["font-src"]
+    for directive in ("script-src", "connect-src", "img-src", "media-src"):
+        assert sources[directive][0] == base, directive
+        web = [one for one in sources[directive] if one == "https:" or (one.startswith("http") and one != base)]
+        assert not web, (directive, web)
+        assert "*" not in sources[directive], directive
+    assert sources["default-src"] == ["'none'"]
+    assert sources["frame-src"] == ["'none'"]
+    assert sources["form-action"] == ["'none'"]
+    assert "'unsafe-eval'" not in sources["script-src"]
 
 
 def test_a_frame_opened_on_its_own_is_still_sealed(client, headers, canvas):
@@ -222,43 +246,107 @@ def test_a_ticket_survives_a_restart(client, canvas):
         importlib.reload(canvas_frames)
 
 
-def test_an_adhoc_ticket_serves_only_its_files_and_their_assets(client, headers, tmp_path, canvas):
+def test_an_adhoc_ticket_serves_its_pages_folders_and_nothing_else(client, headers, tmp_path, canvas):
+    """A listed page's folder, and below it, is what its page reaches for: a `<dc-import>`ed
+    sibling, a stylesheet, `fonts/` (ruling F3). Not dot-names, not links out, not `.json`/`.js`
+    (a page listed from a project's root sits above `package.json` and the source), and nothing
+    above the folder."""
     screens = tmp_path / "proj" / "screens"
     (screens / "sub").mkdir(parents=True)
+    (screens / "fonts").mkdir()
+    (screens / ".git").mkdir()
     (screens / "a.html").write_text('<html><head><link rel="stylesheet" href="style.css"></head></html>')
     (screens / "style.css").write_text("body { color: red }")
     (screens / "b.html").write_text("<p>not listed</p>")
+    (screens / "fonts" / "u.woff2").write_bytes(b"wOF2")
     (screens / ".env").write_text("KEY=secret")
+    (screens / ".git" / "x.css").write_text("p {}")
     (screens / "sub" / "deep.css").write_text("p {}")
+    (screens / "sub" / ".secret.css").write_text("p {}")
+    (screens / "notes.txt").write_text("SECRET")
     # A page listed from a project's root sits beside these; frame script must not read them.
     (screens / "package.json").write_text('{"name": "secret"}')
     (screens / "app.js").write_text("window.secret = 1;")
     (screens / "escape.css").symlink_to(tmp_path / "proj" / "outside.css")
+    (screens / "linked").symlink_to(tmp_path / "proj", target_is_directory=True)
     (tmp_path / "proj" / "outside.css").write_text("SECRET")
 
     answer = _ticket(client, headers, files=[str(screens / "a.html")])
     ticket, base = answer["ticket"], answer["base"]
     assert ticket.startswith("adhoc-")
-    # One row, sized like any plain page.
-    board = answer["index"]["boards"]["a.html"]
-    assert (board["x"], board["y"], board["w"], board["h"]) == (0, 0, 1200, 900)
 
     page = client.get(base + "a.html")
     assert page.status_code == 200
     assert page.get_data(as_text=True).count(BRIDGE) == 1
     style = client.get(base + "style.css")
     assert style.status_code == 200 and style.mimetype == "text/css"
+    sibling = client.get(base + "b.html")
+    assert sibling.status_code == 200 and sibling.get_data(as_text=True).count(BRIDGE) == 1
+    assert client.get(base + "sub/deep.css").status_code == 200
+    assert client.get(base + "fonts/u.woff2").status_code == 200
     for refused in (
-        "b.html",
         ".env",
-        "sub/deep.css",
+        ".git/x.css",
+        "sub/.secret.css",
+        "notes.txt",
         "escape.css",
+        "linked/outside.css",
         "../outside.css",
+        "%2e%2e/outside.css",
         "package.json",
         "app.js",
     ):
         assert client.get(base + refused).status_code == 404, refused
         assert canvas_frames.resolve(ticket, refused) is None, refused
+
+
+def test_a_sibling_component_is_served_as_a_canvas_serves_it(client, headers, tmp_path, canvas):
+    """A `<dc-import>` fetches its sibling cross-origin from a sealed frame: it needs the same
+    ACAO and nosniff a canvas ticket sends, or the import fails with "1 error" (F3)."""
+    work = tmp_path / "work" / "screens"
+    work.mkdir(parents=True)
+    (work / "signin.dc.html").write_text('<x-dc><dc-import src="legal.dc.html"></dc-import></x-dc>')
+    (work / "legal.dc.html").write_text("<x-dc><p>Terms</p></x-dc>")
+    (tmp_path / "work" / "secret.dc.html").write_text("<x-dc><p>above</p></x-dc>")
+
+    answer = _ticket(client, headers, files=[str(work / "signin.dc.html")])
+    ticket, base = answer["ticket"], answer["base"]
+    sibling = client.get(base + "legal.dc.html")
+    assert sibling.status_code == 200
+    assert sibling.headers["Access-Control-Allow-Origin"] == "*"
+    assert sibling.headers["X-Content-Type-Options"] == "nosniff"
+    assert sibling.headers["Content-Security-Policy"] == seal.canvas_policy("http://localhost" + base)
+    for escape in ("../secret.dc.html", "%2e%2e/secret.dc.html", "..%2fsecret.dc.html", "./../secret.dc.html"):
+        refused = client.get(base + escape)
+        assert refused.status_code == 404, escape
+        # Not readable by a frame: a sealed frame's origin is "null", and only `*` lets it read.
+        assert refused.headers.get("Access-Control-Allow-Origin") != "*", escape
+        assert canvas_frames.resolve(ticket, escape) is None, escape
+
+
+def test_an_adhoc_page_that_declares_no_size_is_a_fill_page(client, headers, tmp_path, canvas):
+    """A standalone page nobody sized is a page frame 1440 wide that grows to its content, and
+    the window may widen it once to its content (F2). A page that declares a size keeps it."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "plain.html").write_text("<p>a long page</p>")
+    (work / "phone.html").write_text('<body data-k-frame="390x844"><p>phone</p></body>')
+    (work / "card.dc.html").write_text(
+        """<x-dc data-props='{"$preview": "600x400"}'></x-dc><script type="text/dc-component"></script>"""
+    )
+    index = _ticket(
+        client, headers, files=[str(work / "plain.html"), str(work / "phone.html"), str(work / "card.dc.html")]
+    )["index"]
+    plain, phone, card = (index["boards"][name] for name in ("plain.html", "phone.html", "card.dc.html"))
+
+    # One row, in name order.
+    gap = canvas_layout.GAP
+    assert (card["x"], card["w"], card["h"]) == (0, 600, 400)
+    assert (phone["x"], phone["w"], phone["h"]) == (600 + gap, 390, 844)
+    assert (plain["x"], plain["w"], plain["h"]) == (600 + 390 + 2 * gap, canvas_frames.ADHOC_PAGE_WIDTH, 900)
+    assert plain["expand"] == "fill" and plain["widens"] is True
+    for declared in (phone, card):
+        assert "expand" not in declared and "widens" not in declared
 
 
 def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
@@ -303,7 +391,8 @@ def test_an_adhoc_view_lists_only_pages(client, headers, tmp_path, monkeypatch):
     assert client.get(fine["base"] + "B.HTM").status_code == 200
     assert fine["index"]["order"] == [".kith/screens/a.html", "B.HTM"]
     board = fine["index"]["boards"]["B.HTM"]
-    assert (board["x"], board["w"], board["title"]) == (1200 + canvas_layout.GAP, 1200, "Bee & co")
+    width = canvas_frames.ADHOC_PAGE_WIDTH
+    assert (board["x"], board["w"], board["title"]) == (width + canvas_layout.GAP, width, "Bee & co")
 
 
 def test_a_deleted_page_leaves_the_rest_of_the_view_open(client, headers, tmp_path):
@@ -413,14 +502,15 @@ def test_the_data_folder_is_refused_in_any_case(client, headers, tmp_path, monke
 
 def test_an_adhoc_index_lays_pages_out_as_a_canvas_does(tmp_path):
     """The ad-hoc row is laid out here, not by `canvas_layout.add`; for the `.html` pages `add`
-    takes, the two agree board for board."""
+    takes, the two agree board for board when the pages declare their size. (One that declares
+    none is a fill page here, and a plain 1200 artboard on a canvas: see the test above.)"""
     work = tmp_path / "work"
     (work / "nested").mkdir(parents=True)
-    (work / "a.html").write_text("<title> Home &amp; away </title><p>a</p>")
+    (work / "a.html").write_text('<title> Home &amp; away </title><body data-k-frame="1200x900"><p>a</p></body>')
     (work / "b.dc.html").write_text(
-        '<x-dc><template data-dc-preview="1440x2000"></template></x-dc><script type="text/dc-component"></script>'
+        """<x-dc data-props='{"$preview": "1440x2000"}'></x-dc><script type="text/dc-component"></script>"""
     )
-    (work / "nested" / "c.html").write_text("<p>no title</p>")
+    (work / "nested" / "c.html").write_text('<body data-k-frame="390x844"><p>no title</p></body>')
     files = [work / "a.html", work / "b.dc.html", work / "nested" / "c.html"]
     where = canvas_frames.scope(canvas_frames.adhoc(files))
     assert where is not None and where.parent is not None

@@ -10,6 +10,7 @@ import { FileText } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
+import { WIDEN_AFTER } from "@/components/canvas/canvas-frame";
 import { CanvasPane } from "@/components/canvas/canvas-pane";
 import { withCompanions } from "@/components/shell/companions";
 import { fetchCanvas, patchCanvas, reportFrame, ticketFor, type CanvasData, type CanvasIndex } from "@/lib/canvas/api";
@@ -18,6 +19,7 @@ import { useColumnWiden } from "@/lib/column";
 import { setActiveComposer } from "@/lib/active-composer";
 import { canvasView } from "@/lib/canvas/view";
 import { useCanvasPanel } from "@/lib/design/canvas-panel";
+import { MAX_WIDTH } from "@/lib/canvas/protocol";
 import { keys } from "@/lib/query-keys";
 import type { ComposerRuntime } from "@assistant-ui/react";
 import { act, fireEvent, render, screen, testQueryClient, waitFor, within } from "@/test/render";
@@ -798,5 +800,95 @@ describe("the canvas board", () => {
     // Another tab is picked: the pane goes, and his next message says nothing about a canvas.
     unmount();
     expect(canvasView("chat:c1")).toBeNull();
+  });
+});
+
+describe("a temporary view's page that declared no size", () => {
+  /** What the server lays out for a page with no `$preview` or `data-k-frame`. */
+  const defaulted = (x: number) => ({ ...screen1440(x), expand: "fill" as const, widens: true });
+  const zoomOf = (frame: HTMLIFrameElement) => Number(/scale\(([-\d.e]+)\)/.exec(frame.style.transform)![1]);
+  /** Where the board put an artboard, in world px. */
+  const worldLeft = (container: HTMLElement, file: string, zoom: number) => parseFloat(frameOf(container, file)!.style.left) / zoom;
+
+  async function openTemporary(boards: CanvasIndex["boards"]) {
+    vi.mocked(ticketFor).mockResolvedValue({ ticket: "adhoc-1.m", base: BASE, index: index(boards, { title: "Talk next" }) });
+    useCanvasPanel.getState().show("chat:c1", {
+      adhoc: { files: Object.keys(boards).map((file) => ({ file: `/w/${file}`, title: file })), title: "Talk next" },
+    });
+    const view = render(<CanvasPane host="chat:c1" />);
+    await screen.findByText("Talk next");
+    return view;
+  }
+
+  /** Past `WIDEN_AFTER`, with real timers: the pane opens on a promise. */
+  const rested = () => act(() => new Promise((done) => setTimeout(done, WIDEN_AFTER + 100)));
+
+  it("widens_once_to_its_content_and_moves_the_next_page_along", async () => {
+    const { container } = await openTemporary({ "a.html": defaulted(0), "b.html": defaulted(1520) });
+    const a = iframeOf(container, "a.html")!;
+    fireEvent.load(a);
+    // talk-next: its first layout is 1450 wide, its last stylesheet makes it 1536 a moment later.
+    post(a, { dc: 1, type: "size", height: 900, width: 1450 });
+    post(a, { dc: 1, type: "size", height: 900, width: 1536 });
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1440px");
+    await rested();
+
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1536px");
+    const zoom = zoomOf(iframeOf(container, "a.html")!);
+    // The row keeps its 80px gap: the next page moved along by as much as this one widened.
+    expect(worldLeft(container, "b.html", zoom)).toBeCloseTo(1520 + 96);
+
+    // Once: wider content later does not widen it again, and its height still follows at once.
+    post(a, { dc: 1, type: "size", height: 1200, width: 1800 });
+    expect(iframeOf(container, "a.html")!.style.height).toBe("1200px");
+    await rested();
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1536px");
+    // In Focus too: the pane keeps the width, not the frame.
+    fireEvent.doubleClick(frameOf(container, "a.html")!.querySelector("[data-shield]")!);
+    expect(useCanvas.getState().byHost["chat:c1"]).toMatchObject({ mode: "focus", file: "a.html" });
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1536px");
+    expect(patchCanvas).not.toHaveBeenCalled();
+  });
+
+  it("a_100vw_page_does_not_move_and_a_declared_size_never_widens", async () => {
+    const { container } = await openTemporary({
+      "a.html": defaulted(0),
+      // A phone page that says so (`data-k-frame="390x844"`): the server sends no `widens`.
+      "phone.html": { x: 1520, y: 0, w: 390, h: 844 },
+    });
+    const a = iframeOf(container, "a.html")!;
+    const phone = iframeOf(container, "phone.html")!;
+    fireEvent.load(a);
+    fireEvent.load(phone);
+    // A `100vw` layout is exactly as wide as its frame; a scrollbar's rounding is not content.
+    for (const width of [1440, 1441, 1442, 1440]) post(a, { dc: 1, type: "size", height: 900, width });
+    post(phone, { dc: 1, type: "size", height: 844, width: 1200 });
+    await rested();
+
+    expect(iframeOf(container, "a.html")!.style.width).toBe("1440px");
+    expect(iframeOf(container, "phone.html")!.style.width).toBe("390px");
+    const zoom = zoomOf(iframeOf(container, "a.html")!);
+    expect(worldLeft(container, "phone.html", zoom)).toBeCloseTo(1520);
+  });
+
+  it("stops_at_the_cap", async () => {
+    const { container } = await openTemporary({ "a.html": defaulted(0) });
+    const a = iframeOf(container, "a.html")!;
+    fireEvent.load(a);
+    post(a, { dc: 1, type: "size", height: 900, width: 9000 });
+    await rested();
+    expect(iframeOf(container, "a.html")!.style.width).toBe(`${MAX_WIDTH}px`);
+  });
+
+  it("a_rested_height_is_kept_by_the_view_not_saved_and_the_view_fits_to_it", async () => {
+    const { container } = await openTemporary({ "a.html": defaulted(0) });
+    const a = iframeOf(container, "a.html")!;
+    fireEvent.load(a);
+    const before = zoomOf(a);
+    post(a, { dc: 1, type: "size", height: 5314, width: 1536 });
+    // At rest (a second), the view knows the page's height, and fits the whole of it.
+    await waitFor(() => expect(zoomOf(iframeOf(container, "a.html")!)).toBeLessThan(before), { timeout: 3000 });
+    expect(iframeOf(container, "a.html")!.style.height).toBe("5314px");
+    expect(patchCanvas).not.toHaveBeenCalled();
   });
 });

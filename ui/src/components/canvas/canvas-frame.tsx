@@ -22,6 +22,15 @@
  *   page at, and saved it is where the next open starts, so the page climbs every open. Out of
  *   view, a page frame starts again at its board's height, for the same reason.
  *
+ * **Width** is the board's. A page that declared no size (`widens`, a temporary view's default)
+ * and is laid out wider than its frame asks its host, once, to widen it to its content, up to
+ * `MAX_WIDTH` (F2). It asks once its width has stopped growing for `WIDEN_AFTER`, with the widest
+ * it reported: a page's first layout can come before its last stylesheet (talk-next reports 1450,
+ * then 1536 a moment later), and asking at the first would leave it clipped for good. The host
+ * owns the width, since it lays out the row and the zoom: it answers with a wider board and no
+ * `widens`. Asking touches no height state, so a widening never restarts the height's settle, and
+ * a `100vw` page, exactly as wide as its frame, never asks.
+ *
  * **What it says.** Its first size for a version of the file says it drew; each new error says
  * so again with every error since it loaded; no size within 5s of loading while on screen says
  * it didn't render. A page frame whose height has rested is saved, so the rows below make room.
@@ -33,7 +42,7 @@
 import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { frameSrc, type CanvasBoard, type FrameError, type FrameReport } from "@/lib/canvas/api";
-import { accept, send, sendMode, type BridgeMessage } from "@/lib/canvas/protocol";
+import { accept, MAX_WIDTH, send, sendMode, type BridgeMessage } from "@/lib/canvas/protocol";
 import type { FrameLink, Picked } from "@/lib/canvas/store";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +56,8 @@ export const REST_AFTER = 1000;
 export const SAVE_EVERY = 2000;
 /** Narrower than this on screen, the name strip keeps the name and the badges, not the size. */
 const ROOM_FOR_SIZE = 240;
+/** A page wider than its defaulted frame is widened once no wider report has come for this long. */
+export const WIDEN_AFTER = 500;
 /** A report this soon after the frame was sized answers that resize (R37). */
 export const PROMPT = 200;
 /** Overflow smaller than this is rounding, not content. */
@@ -77,6 +88,9 @@ export interface CanvasFrameProps {
    *  canvas says what its frames did. */
   onReport?: (file: string, build: () => FrameReport, why: ReportWhy) => void;
   onRest: (file: string, height: number) => void;
+  /** A board with `widens` whose page is wider than it: widen it to `width` (at most `MAX_WIDTH`).
+   *  Asked once. Absent where the frame is only a picture (the chat's thumbnails). */
+  onWiden?: (file: string, width: number) => void;
   onLink: (link: FrameLink) => void;
   onPick: (pick: Picked) => void;
   onPointerDown: (event: ReactPointerEvent, file: string) => void;
@@ -136,6 +150,8 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [loaded, setLoaded] = useState(false);
   const rest = useRef<number | undefined>(undefined);
+  /** The widening: the widest content reported, the timer that asks with it, and whether it has. */
+  const widen = useRef<{ widest: number; timer: number | undefined; asked: boolean }>({ widest: 0, timer: undefined, asked: false });
   const s = st.current;
 
   const build = (): FrameReport => {
@@ -175,7 +191,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     now.set = now.start;
   };
 
-  const onSize = (reported: number) => {
+  const onSize = (reported: number, width?: number) => {
     const el = frame.current;
     if (!el) return;
     const now = st.current;
@@ -185,6 +201,19 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
       sendMode(el, follow);
     }
     now.measured = height;
+    // Wider than its frame, on a board whose size nobody chose: ask once its width has rested,
+    // and leave the height be.
+    const { board: shownBoard, onWiden } = latest.current;
+    const w = widen.current;
+    if (onWiden && shownBoard.widens && !w.asked && width !== undefined && width > Math.max(shownBoard.w, w.widest) + SLACK) {
+      w.widest = Math.min(MAX_WIDTH, Math.ceil(width));
+      window.clearTimeout(w.timer);
+      w.timer = window.setTimeout(() => {
+        w.timer = undefined;
+        w.asked = true;
+        latest.current.onWiden?.(file, w.widest);
+      }, WIDEN_AFTER);
+    }
     let dirty = false;
     let resized = false;
     if (follow && !now.held) {
@@ -246,7 +275,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   const handle = (message: BridgeMessage) => {
     switch (message.type) {
       case "size":
-        return onSize(message.height);
+        return onSize(message.height, message.width);
       case "bound":
         return onBound();
       case "error":
@@ -396,7 +425,13 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epoch]);
 
-  useEffect(() => () => window.clearTimeout(rest.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(rest.current);
+      window.clearTimeout(widen.current.timer);
+    },
+    [],
+  );
 
   const missing = version === undefined;
   const height = follow ? s.height : board.h;

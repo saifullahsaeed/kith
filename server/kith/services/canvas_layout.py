@@ -139,6 +139,14 @@ def _frame_size(file_text: str) -> tuple[int, int] | None:
     return _declared(hit.group(1)) if hit else None
 
 
+def declared_size(file_text: str | None) -> tuple[int, int] | None:
+    """The size a file asks for itself: its `$preview`, else its `<body data-k-frame>`. None when
+    it declares neither, which is when a default applies."""
+    if not file_text:
+        return None
+    return _preview_size(file_text) or _frame_size(file_text)
+
+
 def size_of(size: str | dict | None, file_text: str | None, file: str = "") -> tuple[int, int]:
     """How big a frame is: what was asked, else what the file declares, else a default.
 
@@ -155,10 +163,9 @@ def size_of(size: str | dict | None, file_text: str | None, file: str = "") -> t
         return named
     if size is not None:
         raise LayoutError(f"size must be a preset name ({', '.join(PRESETS)}) or {_SIZE_LIKE}.")
-    if file_text:
-        declared = _preview_size(file_text) or _frame_size(file_text)
-        if declared:
-            return declared
+    declared = declared_size(file_text)
+    if declared:
+        return declared
     plain = file.endswith(".html") and not file.endswith(".dc.html")
     return DEFAULT_PLAIN if plain else DEFAULT_COMPONENT
 

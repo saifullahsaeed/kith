@@ -14,7 +14,9 @@
  * **What he does by hand,** and the one write each makes: a drag saves the new positions once, on
  * release; a double-click on empty canvas starts a sticky, saved when he leaves it; a page
  * frame's height is saved once it rests (`canvas-frame.tsx`). A temporary view (no slug) is
- * read-only: there is nowhere to save it.
+ * read-only: there is nowhere to save it, so a rested height, and a page widened to its content,
+ * go to its pane instead (`onFound`), which lays the view out again with them. While he has not
+ * moved the view, it fits to those too: each happens once per page.
  *
  * Zoom is about the pointer (`lib/canvas/geometry.ts`); ⌘/Ctrl + wheel (and a pinch) zooms, a
  * plain wheel or a drag on empty canvas pans. A double-click on an artboard opens it at 1:1
@@ -48,6 +50,7 @@ import {
   type CanvasOp,
   type FrameReport,
 } from "@/lib/canvas/api";
+import type { Found } from "@/lib/canvas/found";
 import { fit, liveFrames, nearViewport, toWorld, viewport, zoomAbout, type Box, type Point, type Size, type View } from "@/lib/canvas/geometry";
 import { useCanvas, useCanvasView, type FrameLink, type Picked } from "@/lib/canvas/store";
 import { frameErrors, lookingAt, noteWritten } from "@/lib/canvas/view";
@@ -78,6 +81,8 @@ export interface CanvasBoardProps {
   /** Bumped when the canvas is shown again: the frames report once more. */
   epoch?: number;
   onZoom?: (zoom: number) => void;
+  /** A temporary view's: a frame's rested height or widened width, to lay the view out with. */
+  onFound?: (file: string, found: Found) => void;
 }
 
 type Drag =
@@ -169,7 +174,7 @@ export function useReports(host: string, slug: string | null) {
   );
 }
 
-export function CanvasBoard({ host, slug, version, index, files, base, fit: fitAsk = 0, centre = null, epoch = 0, onZoom }: CanvasBoardProps) {
+export function CanvasBoard({ host, slug, version, index, files, base, fit: fitAsk = 0, centre = null, epoch = 0, onZoom, onFound }: CanvasBoardProps) {
   const client = useQueryClient();
   const view = useCanvasView(host);
   const page = currentPage(index, view.page);
@@ -213,11 +218,13 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   );
   const pageBoxes = useMemo(() => [...Object.values(boxes), ...notes.map(([, note]) => noteBox(note))], [boxes, notes]);
   // What fitting answers to: the page, and which artboards and rows are on it. Not heights or
-  // positions (those change as pages grow and he drags) and not his own stickies.
+  // positions (those change as pages grow and he drags) and not his own stickies. On a temporary
+  // view, sizes too: they change only when a frame finds its own (`onFound`), once each.
+  const found = editable ? "" : onPage.map((file) => `${boxes[file].w}x${boxes[file].h}`).join(",");
   const fitKey = `${page}\n${onPage.join("\n")}\n${notes
     .filter(([, note]) => note.kind === "title1")
     .map(([id]) => id)
-    .join(",")}`;
+    .join(",")}\n${found}`;
 
   const last = useRef({ key: "", ask: fitAsk, page, centre: 0 });
   useLayoutEffect(() => {
@@ -441,7 +448,14 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
     setDraft(null);
   };
 
-  const onRest = useCallback((file: string, h: number) => void commit([{ op: "arrange", artboards: [{ file, h }] }]), [commit]);
+  const onRest = useCallback(
+    (file: string, h: number) => {
+      if (slug) void commit([{ op: "arrange", artboards: [{ file, h }] }]);
+      else onFound?.(file, { h });
+    },
+    [commit, slug, onFound],
+  );
+  const onWiden = useCallback((file: string, w: number) => onFound?.(file, { w }), [onFound]);
   const onReport = useReports(host, slug);
   const onLink = useCallback((link: FrameLink) => useCanvas.getState().setLink(host, link), [host]);
   const onPick = useCallback((pick: Picked) => useCanvas.getState().setPicked(host, pick), [host]);
@@ -488,6 +502,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
               epoch={epoch}
               onReport={onReport}
               onRest={onRest}
+              onWiden={onWiden}
               onLink={onLink}
               onPick={onPick}
               onPointerDown={onFrameDown}

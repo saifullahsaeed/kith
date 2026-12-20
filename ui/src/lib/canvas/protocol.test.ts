@@ -3,7 +3,7 @@
  * otherwise, because the frame runs model-written HTML that may carry fetched web text.
  */
 import { describe, expect, it, vi } from "vitest";
-import { accept, normalise, send, sendMode, MAX_HEIGHT, TEXT_MAX } from "./protocol";
+import { accept, normalise, send, sendMode, MAX_HEIGHT, MAX_WIDTH, TEXT_MAX } from "./protocol";
 
 /** A frame whose window is `window`, and an event from `from` carrying `data`. */
 const window_ = {} as Window;
@@ -36,6 +36,16 @@ describe("accept", () => {
     expect(post({ dc: 1, type: "size", height: 812.5 })).toEqual({ type: "size", height: 812.5 });
     for (const height of [NaN, Infinity, -Infinity, "400", null, undefined, {}]) {
       expect(post({ dc: 1, type: "size", height })).toBeNull();
+    }
+  });
+
+  it("a_size_carries_the_page_width_clamped_and_a_bad_width_never_costs_the_height", () => {
+    expect(post({ dc: 1, type: "size", height: 900, width: 1536 })).toEqual({ type: "size", height: 900, width: 1536 });
+    expect(MAX_WIDTH).toBe(2560);
+    expect(post({ dc: 1, type: "size", height: 900, width: 1e9 })).toEqual({ type: "size", height: 900, width: MAX_WIDTH });
+    expect(post({ dc: 1, type: "size", height: 900, width: -4 })).toEqual({ type: "size", height: 900, width: 1 });
+    for (const width of [NaN, Infinity, "1536", null, {}]) {
+      expect(post({ dc: 1, type: "size", height: 900, width })).toEqual({ type: "size", height: 900 });
     }
   });
 

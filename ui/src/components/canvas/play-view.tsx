@@ -29,6 +29,7 @@ import { CanvasFrame } from "@/components/canvas/canvas-frame";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import type { CanvasIndex } from "@/lib/canvas/api";
+import type { Found } from "@/lib/canvas/found";
 import { useCanvas, useCanvasView, type FrameLink, type Picked } from "@/lib/canvas/store";
 import { lookingAt } from "@/lib/canvas/view";
 
@@ -38,6 +39,8 @@ export interface PlayViewProps {
   index: CanvasIndex;
   files: Record<string, string> | null;
   base: string | null;
+  /** A temporary view's: a page widened to its content, kept by its pane for the board too. */
+  onFound?: (file: string, found: Found) => void;
 }
 
 const ORIGIN = { x: 0, y: 0 };
@@ -64,7 +67,7 @@ function useEscapeLeaves(host: string) {
   }, [host]);
 }
 
-export function PlayView({ host, slug, index, files, base }: PlayViewProps) {
+export function PlayView({ host, slug, index, files, base, onFound }: PlayViewProps) {
   const view = useCanvasView(host);
   const file = view.file ?? "";
   const playing = view.mode === "play";
@@ -129,6 +132,7 @@ export function PlayView({ host, slug, index, files, base }: PlayViewProps) {
 
   const onLink = useCallback((one: FrameLink) => useCanvas.getState().setLink(host, one), [host]);
   const onPick = useCallback((pick: Picked) => useCanvas.getState().setPicked(host, pick), [host]);
+  const onWiden = useCallback((file: string, w: number) => onFound?.(file, { w }), [onFound]);
 
   const board = index.boards[file];
   const version = files ? files[file] : "";
@@ -190,6 +194,7 @@ export function PlayView({ host, slug, index, files, base }: PlayViewProps) {
               epoch={0}
               onReport={onReport}
               onRest={nothing}
+              onWiden={onWiden}
               onLink={onLink}
               onPick={onPick}
               onPointerDown={nothing}

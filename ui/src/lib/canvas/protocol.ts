@@ -17,6 +17,9 @@
 /** The tallest a frame may report, in px: a page frame grows to its content up to this. */
 export const MAX_HEIGHT = 6000;
 
+/** The widest a frame may report, in px: a page that declared no size widens to its content up to this. */
+export const MAX_WIDTH = 2560;
+
 /** The longest any text a frame sends is kept. */
 export const TEXT_MAX = 200;
 
@@ -31,7 +34,8 @@ export interface Rect {
 }
 
 export type BridgeMessage =
-  | { type: "size"; height: number }
+  /** `width` is the page's scroll width: wider than the frame means it overflows sideways. */
+  | { type: "size"; height: number; width?: number }
   /** A followed page found to grow with its viewport, as the bridge holds it: keep no height from it. */
   | { type: "bound" }
   | { type: "error"; kind: string; message: string }
@@ -109,7 +113,8 @@ function link(href: unknown): BridgeMessage | null {
  *
  * `pickOn` is whether the canvas has pick mode on: a pick the parent didn't ask for is a forgery
  * (or a stale one from before the mode went off), and is dropped. A `size` height is clamped to
- * 1..`MAX_HEIGHT`; one that isn't a finite number is dropped.
+ * 1..`MAX_HEIGHT`; one that isn't a finite number is dropped. Its `width` is clamped to
+ * 1..`MAX_WIDTH`, and one that isn't a finite number is left out: the height still counts.
  */
 export function accept(event: MessageEvent, frame: HTMLIFrameElement, pickOn: boolean): BridgeMessage | null {
   const from = frame.contentWindow;
@@ -119,8 +124,11 @@ export function accept(event: MessageEvent, frame: HTMLIFrameElement, pickOn: bo
   if (!isObject(data) || data.dc !== 1 || typeof data.type !== "string") return null;
 
   switch (data.type) {
-    case "size":
-      return finite(data.height) ? { type: "size", height: Math.min(MAX_HEIGHT, Math.max(1, data.height)) } : null;
+    case "size": {
+      if (!finite(data.height)) return null;
+      const height = Math.min(MAX_HEIGHT, Math.max(1, data.height));
+      return finite(data.width) ? { type: "size", height, width: Math.min(MAX_WIDTH, Math.max(1, data.width)) } : { type: "size", height };
+    }
     case "bound":
       return { type: "bound" };
     case "error": {

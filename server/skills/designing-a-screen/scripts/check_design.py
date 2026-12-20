@@ -29,7 +29,7 @@ its height, with the tweak values he saved; a file in the folder that is not on 
 drawn as the canvas will place it. Its relative links (`styles.css`, a sibling `<dc-import>`)
 resolve inside the canvas folder, a component runs on the same `support.js` the canvas serves,
 and the page is sealed by the canvas's own policy, so what a frame may not do (storage, iframes,
-forms, the network but Google Fonts) fails here too. The design system is the one the canvas's
+forms, the network but https stylesheets and fonts) fails here too. The design system is the one the canvas's
 project resolves to, which the `canvas` tool writes into `canvas.json`.
 
 It writes the pictures because it already has the page open. There is no screenshot tool in
@@ -356,8 +356,9 @@ async () => {
 #: `<dc-import>` makes, must resolve inside its folder as they do under a canvas ticket, and
 #: Chromium refuses `fetch` of a `file://` URL.
 _ORIGIN = "http://check.kith.invalid"
-#: The one network a frame may use (the canvas allows Google Fonts' stylesheets and their files).
-_FONTS = frozenset({"fonts.googleapis.com", "fonts.gstatic.com"})
+#: The one network a frame may use: stylesheets and fonts, from any https host (the canvas's
+#: `style-src`/`font-src` name `https:`). Anything else the policy already refuses.
+_WEB_KINDS = frozenset({"stylesheet", "font"})
 
 
 def _canvas_policy(base: str) -> str:
@@ -368,8 +369,8 @@ def _canvas_policy(base: str) -> str:
         (
             "default-src 'none'",
             f"script-src {base} 'unsafe-inline'",
-            f"style-src {base} 'unsafe-inline' https://fonts.googleapis.com",
-            f"font-src {base} https://fonts.gstatic.com data:",
+            f"style-src {base} 'unsafe-inline' https:",
+            f"font-src {base} https: data:",
             f"img-src {base} data: blob:",
             f"media-src {base} data: blob:",
             f"connect-src {base}",
@@ -434,7 +435,7 @@ def _inside(root: Path, rel: str) -> Path | None:
 def _serve(route, root: Path, rel: str, document: str, runtime: Path | None) -> None:
     """Answer one request the page makes, the way a canvas ticket would."""
     url = urlsplit(route.request.url)
-    if url.scheme in ("http", "https") and url.hostname in _FONTS:
+    if url.scheme == "https" and getattr(route.request, "resource_type", "") in _WEB_KINDS:
         route.continue_()
         return
     if f"{url.scheme}://{url.netloc}" != _ORIGIN:
@@ -1217,7 +1218,7 @@ def check(path: Path) -> int:
         page = browser.new_page(viewport={"width": wide_px, "height": frame_h})
         # What the canvas's bridge reports as a script error: an uncaught throw or rejection.
         page.on("pageerror", lambda error: thrown.append(_thrown(error)))
-        # Served from its folder, sealed, as a canvas ticket serves it; offline but Google Fonts.
+        # Served from its folder, sealed, as a canvas ticket serves it; offline but https styles and fonts.
         page.context.route("**/*", lambda route: _serve(route, root, rel, document, runtime))
         page.goto(f"{_ORIGIN}/{quote(rel)}")
         if component:

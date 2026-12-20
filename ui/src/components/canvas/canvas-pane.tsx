@@ -8,7 +8,9 @@
  * **Where the data comes from.** A saved canvas is read whole (`keys.canvas(slug)`), and read
  * again when Kith changes it (the `canvas` change kind), so nothing here polls. Its frames load
  * under one ticket, asked for once each time the pane opens it. A temporary view of pages outside
- * any canvas gets its laid-out index with its ticket, and is read-only.
+ * any canvas gets its laid-out index with its ticket, and is read-only: what its frames find out
+ * about their own size (a page widened to its content, a page frame's rested height) is kept
+ * here while it is open, since it has nowhere to be saved (`lib/canvas/found.ts`).
  *
  * **Escape** steps out of Play or focus first (`play-view.tsx`); on the canvas itself it is the
  * column's, which puts a full-width canvas back beside the chat. It never closes the canvas.
@@ -25,7 +27,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { Maximize2, Minimize2, MousePointerClick, Play, Scan, SlidersHorizontal } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
 import { CanvasSwitcher } from "@/components/canvas/canvas-switcher";
@@ -36,6 +38,7 @@ import { activeComposer } from "@/lib/active-composer";
 import { appendNote, noteFor } from "@/lib/browser-pick";
 import { currentPage, fetchCanvas, pageOfItem, presentIn, ticketFor, type CanvasIndex, type Ticket } from "@/lib/canvas/api";
 import { useCanvas, useCanvasView, type Picked } from "@/lib/canvas/store";
+import { laidOut, remember, type Found } from "@/lib/canvas/found";
 import { canvasGone, showingCanvas } from "@/lib/canvas/view";
 import { useColumnWiden } from "@/lib/column";
 import { canvasKey, useCanvasHost, useCanvasPanel, type AdhocCanvas, type CanvasFocus } from "@/lib/design/canvas-panel";
@@ -127,18 +130,24 @@ function TemporaryView({ host, adhoc, asked, focus }: ShownProps & { adhoc: Adho
   const { ticket, error } = useTicket(() =>
     ticketFor({ files: adhoc.files.map((one) => one.file), project: adhoc.project, title: adhoc.title }),
   );
+  // Keyed by the view (`CanvasPane`), so another view starts with nothing found.
+  const [found, setFound] = useState<Record<string, Found>>({});
+  const onFound = useCallback((file: string, now: Found) => setFound((was) => remember(was, file, now)), []);
+  const served = ticket?.index;
+  const index = useMemo(() => (served ? laidOut(served, found) : null), [served, found]);
   if (error) return <Unavailable host={host} slug={null} message={`These designs can't be opened: ${error}`} />;
-  if (!ticket?.index) return <Unavailable host={host} slug={null} message="Opening the canvas…" />;
+  if (!ticket || !served || !index) return <Unavailable host={host} slug={null} message="Opening the canvas…" />;
   return (
     <Shown
       host={host}
       slug={null}
-      index={ticket.index}
+      index={index}
       version=""
-      files={presentIn(ticket.index)}
+      files={presentIn(served)}
       base={ticket.base}
       asked={asked}
       focus={focus}
+      onFound={onFound}
     />
   );
 }
@@ -162,7 +171,16 @@ function Shown({
   base,
   asked,
   focus,
-}: ShownProps & { slug: string | null; index: CanvasIndex; version: string; files: Record<string, string> | null; base: string | null }) {
+  onFound,
+}: ShownProps & {
+  slug: string | null;
+  index: CanvasIndex;
+  version: string;
+  files: Record<string, string> | null;
+  base: string | null;
+  /** A temporary view's: what a frame found out about its own size, to keep while it is open. */
+  onFound?: (file: string, found: Found) => void;
+}) {
   const view = useCanvasView(host);
   const page = currentPage(index, view.page);
   const [fitAsk, setFitAsk] = useState(0);
@@ -268,7 +286,7 @@ function Shown({
       <div ref={body} className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1">
           {playing ? (
-            <PlayView host={host} slug={slug} index={index} files={files} base={base} />
+            <PlayView host={host} slug={slug} index={index} files={files} base={base} onFound={onFound} />
           ) : (
             <CanvasBoard
               host={host}
@@ -281,6 +299,7 @@ function Shown({
               centre={centre}
               epoch={asked}
               onZoom={setZoom}
+              onFound={onFound}
             />
           )}
         </div>

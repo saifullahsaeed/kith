@@ -559,10 +559,13 @@ function PageFrame({ path, content, projectId, compact }: { path: string; conten
   });
   const box = useRef<HTMLDivElement | null>(null);
   const width = useWidth(box);
-  // The frame grows to the page's height; it says so once that height has rested.
+  // The frame grows to the page's height; it says so once that height has rested. A page that
+  // declares no size is 1440 wide and widens once to content wider than that (F2), up to 2560.
   const [tall, setTall] = useState<number | null>(null);
+  const [wide, setWide] = useState<number | null>(null);
   const version = versionOf(content);
   useEffect(() => setTall(null), [version]);
+  useEffect(() => setWide(null), [path]);
 
   if (ticket.isError) {
     return (
@@ -575,7 +578,10 @@ function PageFrame({ path, content, projectId, compact }: { path: string; conten
     );
   }
   const file = ticket.data?.index?.order[0];
-  const board = file ? ticket.data?.index?.boards[file] : undefined;
+  // Its size is the one the file declares (`$preview`, `data-k-frame`: a phone file is phone
+  // width), as the ticket's index sizes it, else 1440 wide.
+  const served = file ? ticket.data?.index?.boards[file] : undefined;
+  const board = served && wide !== null && served.widens ? { ...served, w: Math.max(served.w, wide), widens: false } : served;
   // Fitted to the width, never past 1:1; as wide as it says until the column has been measured.
   const zoom = board && width > 0 ? Math.min(1, width / board.w) : 1;
   return (
@@ -600,6 +606,7 @@ function PageFrame({ path, content, projectId, compact }: { path: string; conten
               pickOn={false}
               epoch={0}
               onRest={(_, height) => setTall(height)}
+              onWiden={(_, to) => setWide((was) => was ?? to)}
               onLink={nothing}
               onPick={nothing}
               onPointerDown={nothing}

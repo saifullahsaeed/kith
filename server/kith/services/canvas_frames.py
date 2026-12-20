@@ -12,7 +12,8 @@ and come from an opaque origin. So it must be unguessable and scoped:
   else; `canvases.safe_path` decides what is inside.
 - *An ad-hoc ticket* is `adhoc-<id>.<mac>`, for pages that live outside any canvas (the old
   `show` calls). Its record, `ROOT()/.adhoc/<id>.json`, lists the pages, and the ticket opens
-  exactly those plus the assets (`ADHOC_ASSET_SUFFIXES`) directly beside them. Only existing
+  those and, under each listed page's folder, the pages and assets (`ADHOC_ASSET_SUFFIXES`) in
+  it and below it: a `<dc-import>`ed sibling, a font in `fonts/` (ruling F3). Only existing
   `.html` pages may be listed, never in a hidden folder but `.kith` or `.worktrees`, never in
   Kith's data folder outside the agents' worktrees: the paths come from the model, and a listed
   `api.token` would be served to anything that asks. Its MAC signs
@@ -82,9 +83,10 @@ ASSET_SUFFIXES = frozenset(
     }
 )
 
-#: What an ad-hoc ticket serves beside a listed page: styles, pictures, fonts and video. No `.json`
-#: or `.js`: a page listed from a project's root sits beside `package.json` and
-#: `credentials.json`, and frame script that can read a file can carry it out by navigating.
+#: What an ad-hoc ticket serves under a listed page's folder, besides pages: styles, pictures,
+#: fonts and video. No `.json` or `.js`, and nothing else (no `.yaml`, no key files): a page
+#: listed from a project's root sits above `package.json`, `credentials.json` and the source, and
+#: frame script that can read a file can carry it out in a stylesheet or font URL (F1).
 ADHOC_ASSET_SUFFIXES = ASSET_SUFFIXES - {".json", ".js"}
 
 #: What an ad-hoc view may list: pages.
@@ -352,22 +354,24 @@ def within(where: Scope, rel: str) -> Path | None:
                 return None
             # Checked again here, so a record written before these rules cannot serve other files.
             return listed if real == listed and _not_a_page(listed) is None else None
-    # An asset directly beside a listed page: not a page, not below it, not a link out of it,
-    # and not a dot-file (`.env` has no suffix, but `.secret.css` would). Only beside a listed
-    # file that is still a page, so an old record naming something else opens no folder.
+    # A page or an asset in a listed page's folder or below it (F3): a sibling a `<dc-import>`
+    # fetches, a font in `fonts/`. Only under a listed file that is still a page, so an old record
+    # naming something else opens no folder; no dot-name anywhere below that folder (`.env`,
+    # `.git/`); no link anywhere on the way (the folders are resolved, so a path that resolves
+    # elsewhere went through one); never Kith's data folder, should it sit below.
     asked = where.parent / clean
-    beside = {listed.parent for listed in where.files if _not_a_page(listed) is None}
-    if asked.name.startswith(".") or asked.parent not in beside:
+    homes = [listed.parent for listed in where.files if _not_a_page(listed) is None]
+    home = next((one for one in homes if asked.is_relative_to(one)), None)
+    if home is None or any(part.startswith(".") for part in asked.relative_to(home).parts):
         return None
     try:
         real = asked.resolve(strict=True)
     except OSError:
         return None
-    if real.parent != asked.parent or real.name != asked.name:
+    if real != asked or not real.is_file() or _in_data_folder(real):
         return None
-    if real.suffix.lower() not in ADHOC_ASSET_SUFFIXES or not real.is_file():
-        return None
-    return real
+    suffix = real.suffix.lower()
+    return real if suffix in PAGE_SUFFIXES or suffix in ADHOC_ASSET_SUFFIXES else None
 
 
 def resolve(ticket: str, rel: str) -> Path | None:
@@ -379,8 +383,18 @@ def resolve(ticket: str, rel: str) -> Path | None:
 _TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 
 
+#: A standalone page that declares no size (F2): a page frame this wide, growing to its content.
+ADHOC_PAGE_WIDTH = 1440
+
+
 def adhoc_index(where: Scope, title: str = "") -> dict:
-    """A canvas index for an ad-hoc view: its pages in one row, 80px apart, sized like any artboard.
+    """A canvas index for an ad-hoc view: its pages in one row, 80px apart.
+
+    A page that declares its size (`$preview`, `data-k-frame`) is that size, as on a canvas. One
+    that declares nothing is not a screen anyone sized: it is a page frame (`expand: "fill"`),
+    `ADHOC_PAGE_WIDTH` wide, that grows to its content, and `widens` tells the window it may widen
+    the frame once to the page's own width when the content is wider (ruling F2). A saved canvas
+    never gets `widens`: its sizes were declared or saved.
 
     Laid out here rather than through `canvas_layout.add`, which takes the lower-case `.html`
     names a canvas uses; an ad-hoc view shows whatever page was asked for, `.HTM` included.
@@ -408,12 +422,14 @@ def adhoc_index(where: Scope, title: str = "") -> dict:
         except OSError:
             text = ""
         gone = not page.is_file()
-        # Sized by its kind, which `size_of` reads from a lower-case `.html` name.
-        width, height = canvas_layout.size_of(None, text, lower + "l" if lower.endswith(".htm") else lower)
+        declared = canvas_layout.declared_size(text)
+        width, height = declared or (ADHOC_PAGE_WIDTH, canvas_layout.DEFAULT_COMPONENT[1])
         found = _TITLE.search(text)
         named = " ".join(html.unescape(found.group(1)).split()) if found else ""
         stem = page.name[: -len(".dc.html")] if lower.endswith(".dc.html") else page.name.rsplit(".", 1)[0]
         index["boards"][rel] = {"x": x, "y": 0, "w": width, "h": height, "title": named or stem}
+        if declared is None:
+            index["boards"][rel].update({"expand": "fill", "widens": True})
         if gone:
             # Deleted since it was listed: the pane draws its placeholder in its place.
             index["boards"][rel]["missing"] = True

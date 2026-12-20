@@ -195,8 +195,8 @@ def test_a_page_is_shown_to_the_canvas_s_height_cap(checker):
 class _Route:
     """What `_serve` is handed by Playwright, holding what it answered."""
 
-    def __init__(self, url: str):
-        self.request = type("Request", (), {"url": url})()
+    def __init__(self, url: str, kind: str = "document"):
+        self.request = type("Request", (), {"url": url, "resource_type": kind})()
         self.answer: dict | None = None
         self.went_on = False
 
@@ -241,13 +241,24 @@ def test_the_checker_seals_the_page_as_the_canvas_does(checker, tmp_path):
     missing = served("nope.css").answer
     assert missing["status"] == 404
     assert "Access-Control-Allow-Origin" not in (missing.get("headers") or {})
-    # Google Fonts goes through; anything else on the network does not.
-    fonts = _Route("https://fonts.googleapis.com/css2?family=Inter")
-    checker._serve(fonts, tmp_path, "a.dc.html", "", runtime)
-    assert fonts.went_on
-    elsewhere = _Route("https://example.com/x.png")
-    checker._serve(elsewhere, tmp_path, "a.dc.html", "", runtime)
-    assert elsewhere.answer == {"aborted": True}
+    # Stylesheets and fonts from any https host go through, as the canvas's policy lets them;
+    # anything else on the network does not.
+    for url, kind in (
+        ("https://fonts.googleapis.com/css2?family=Inter", "stylesheet"),
+        ("https://cdn.jsdelivr.net/npm/@fontsource/urbanist/files/u.woff2", "font"),
+    ):
+        web = _Route(url, kind)
+        checker._serve(web, tmp_path, "a.dc.html", "", runtime)
+        assert web.went_on, url
+    for url, kind in (
+        ("https://example.com/x.png", "image"),
+        ("https://cdn.jsdelivr.net/npm/x/x.js", "script"),
+        ("https://example.com/api", "fetch"),
+        ("http://example.com/insecure.css", "stylesheet"),
+    ):
+        elsewhere = _Route(url, kind)
+        checker._serve(elsewhere, tmp_path, "a.dc.html", "", runtime)
+        assert elsewhere.answer == {"aborted": True}, url
 
 
 def test_a_sealed_page_that_reaches_for_local_storage_is_a_runtime_error(
