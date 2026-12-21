@@ -725,3 +725,34 @@ def test_old_names_dispatch_as_canvas_open():
     assert tools.dispatched("show_canvas", {"files": ["a.html"]}) == "canvas.open"
     assert tools.dispatched("show_board", {"files": ["a.html"]}) == "canvas.open"
     assert tools.dispatched("canvas", {"action": "read"}) == "canvas.read"
+
+
+def test_his_arrange_onto_another_frame_comes_back_as_a_sentence_and_moves_nothing(db):
+    with session_context.working_in("c-pile"):
+        run(db, "open", title="Pile up")
+        run(db, "note", notes=[{"text": "One", "kind": "title1"}, {"text": "Two", "kind": "title1"}])
+        placed = run(
+            db,
+            "add",
+            artboards=[
+                {"file": "A.dc.html", "title": "A", "size": "mobile", "row": "n1"},
+                {"file": "B.dc.html", "title": "B", "size": "mobile", "row": "n2"},
+            ],
+        )
+        a = next(one for one in placed["layout"]["artboards"] if one["file"] == "A.dc.html")
+
+        error = refused(db, "arrange", artboards=[{"file": "B.dc.html", "x": 0, "y": a["y"] + 500}])
+
+        assert "would cover A.dc.html" in error and "nothing was moved" in error
+        after = run(db, "read")
+        assert "overlaps" not in after["layout"]
+        # By row instead, the server places it.
+        moved = run(db, "arrange", artboards=[{"file": "B.dc.html", "row": "n1"}])
+        b = next(one for one in moved["layout"]["artboards"] if one["file"] == "B.dc.html")
+        assert (b["x"], b["y"]) == (a["x"] + 390 + 80, a["y"])
+        # A size and a row in one call: resized, then placed at that row's end.
+        back = run(db, "arrange", artboards=[{"file": "B.dc.html", "row": "n2", "size": "tablet"}])
+        b = next(one for one in back["layout"]["artboards"] if one["file"] == "B.dc.html")
+        two = next(note for note in back["layout"]["notes"] if note["id"] == "n2")
+        assert (b["w"], b["h"], b["x"], b["y"]) == (834, 1194, 0, two["y"] + 223)
+        assert "overlaps" not in back["layout"]

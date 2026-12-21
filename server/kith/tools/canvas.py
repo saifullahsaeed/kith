@@ -306,7 +306,13 @@ def _result(canvas: canvases.Canvas, adopted=(), then: str = "", **said) -> dict
         out["drawing"] = drawing
     if adopted:
         out["adopted"] = list(adopted)
-    guidance = " ".join(filter(None, (_adopted_said(list(adopted)) if adopted else "", then)))
+    covers = (
+        "Some frames or notes cover each other (layout.overlaps): `arrange` them apart — row: a "
+        "title's id puts a frame at that row's end."
+        if layout.get("overlaps")
+        else ""
+    )
+    guidance = " ".join(filter(None, (_adopted_said(list(adopted)) if adopted else "", then, covers)))
     if guidance:
         out["next"] = guidance
     out["layout"] = layout
@@ -582,7 +588,9 @@ def _arrange(path: Path, args: dict):
                 raise ValueError(_sentence(str(refused))) from None
             entry = {**entry, "w": width, "h": height}
         entries.append(entry)
-    saved, adopted = _write(canvas, lambda index: canvas_layout.arrange(index, entries))
+    saved, adopted = _write(
+        canvas, lambda index: canvas_layout.arrange(index, entries, make_room=True, refuse_landing=True)
+    )
     moved = [entry["file"] for entry in entries if isinstance(entry, dict) and "file" in entry]
     return _result(saved, adopted, arranged=moved)
 
@@ -688,10 +696,15 @@ def _pages(path: Path, args: dict):
     saved, adopted = _write(canvas, apply)
     made = held.get("made") or []
     then = (
-        f'New page {made[0]["id"]}: `add` artboards with page: "{made[0]["id"]}" to put them on it.'
+        f'New page {made[-1]["id"]}: `add` artboards with page: "{made[-1]["id"]}" to put them on it.'
         if made
         else ""
     )
+    if len(made) == 2:
+        then = (
+            f'What was already here is page {made[0]["id"]} "{made[0]["name"]}" (rename it with '
+            f"op: rename). {then}"
+        )
     return _result(saved, adopted, then=then)
 
 
@@ -878,12 +891,12 @@ _ARTBOARD = {
         },
         "row": {
             **STR,
-            "description": "add: a row title's note id; the frame goes at the end of that row. Default: the page's last row.",
+            "description": "add, arrange: a row title's note id; the frame goes at the end of that row. Default: the page's last row.",
         },
         "page": {**STR, "description": "A page id. Default: the first page."},
         "interactive": {**BOOL, "description": "Its links play as a prototype."},
         "fill": {**BOOL, "description": "A page that grows to its content's height, not a fixed frame."},
-        "x": {**INT, "description": "arrange: px. add places frames itself."},
+        "x": {**INT, "description": "arrange: px; a spot on anything is refused. add places frames itself."},
         "y": INT,
         "w": INT,
         "h": INT,

@@ -586,3 +586,188 @@ def test_summary_marks_missing_files(tmp_path):
     }
     assert second["file"] == "b.dc.html" and second["missing"] is True
     assert summary["notes"][0]["id"] == "n1" and summary["notes"][0]["text"] == "hi"
+
+
+# ------------------------------------------------- the Round 2 pile-up (Sadeef Mobile, Dec 20)
+
+
+def mobile(name: str, **extra) -> dict:
+    return {"file": name, "title": name, "size": "mobile", **extra}
+
+
+def titles(*texts: str, **extra) -> list[dict]:
+    return [{"text": text, "kind": "title1", "by": "kith", **extra} for text in texts]
+
+
+def test_the_first_page_on_a_canvas_with_work_keeps_that_work_on_its_own_page(tmp_path):
+    index, _ = layout.add(fresh(), [mobile("a.dc.html")], tmp_path)
+
+    index = layout.pages(index, "add", {"name": "Round 2"})
+
+    assert index["pages"] == [{"id": "p1", "name": "Page 1"}, {"id": "p2", "name": "Round 2"}]
+    assert layout._page_of(index, index["boards"]["a.dc.html"]) == "p1"
+    # An empty canvas still gets just the page asked for.
+    assert layout.pages(fresh(), "add", {"name": "Flows"})["pages"] == [{"id": "p1", "name": "Flows"}]
+
+
+def test_rows_titled_on_one_page_and_filled_on_another_come_to_the_frames(tmp_path):
+    """Kith titled round 2's rows on page 1, then added its frames to page 2 by row. The frames
+    took their y from titles on another page and nothing made room: a staircase he then pinned
+    into nine phones covering each other."""
+    index = layout.pages(fresh(), "add", {"name": "Round 1"})
+    index = layout.notes(index, titles("Old"))
+    index, _ = layout.add(index, [mobile("old.dc.html", row="n1")], tmp_path)
+    index = layout.pages(index, "add", {"name": "Round 2"})
+    index = layout.notes(index, titles("Home", "Decide", "Capture", page="p1"))
+
+    index, _ = layout.add(
+        index,
+        [
+            mobile("home.dc.html", page="p2", row="n2"),
+            mobile("inbox.dc.html", page="p2", row="n3"),
+            mobile("bill.dc.html", page="p2", row="n3"),
+            mobile("scan.dc.html", page="p2", row="n4"),
+        ],
+        tmp_path,
+    )
+
+    notes, boards = index["notes"], index["boards"]
+    assert [notes[n]["page"] for n in ("n2", "n3", "n4")] == ["p2", "p2", "p2"]
+    assert notes["n2"]["y"] == 0  # the first row of an empty page
+    for title, frames in (("n2", ["home.dc.html"]), ("n3", ["inbox.dc.html", "bill.dc.html"]), ("n4", ["scan.dc.html"])):
+        assert {boards[f]["y"] for f in frames} == {notes[title]["y"] + layout.TITLE_BAND}
+    assert boards["inbox.dc.html"]["x"] == 0 and boards["bill.dc.html"]["x"] == 470
+    # Rows keep the layout's gap: 500px from one row's frames to the next's.
+    assert boards["inbox.dc.html"]["y"] == boards["home.dc.html"]["y"] + 844 + layout.ROW_GAP
+    assert layout.overlapping(index) == []
+
+
+def test_a_row_with_frames_is_not_pulled_to_another_page(tmp_path):
+    index = layout.pages(fresh(), "add", {"name": "One"})
+    index = layout.pages(index, "add", {"name": "Two"})
+    index = layout.notes(index, titles("Home", page="p1"))
+    index, _ = layout.add(index, [mobile("a.dc.html", row="n1")], tmp_path)
+
+    with pytest.raises(layout.LayoutError, match="leave page out"):
+        layout.add(index, [mobile("b.dc.html", page="p2", row="n1")], tmp_path)
+
+
+def test_a_title_sent_to_another_page_takes_its_row_along(tmp_path):
+    index = layout.pages(fresh(), "add", {"name": "One"})
+    index = layout.pages(index, "add", {"name": "Two"})
+    index = layout.notes(index, titles("Keep", "Move", page="p1"))
+    index, _ = layout.add(
+        index, [mobile("keep.dc.html", row="n1"), mobile("a.dc.html", row="n2"), mobile("b.dc.html", row="n2")], tmp_path
+    )
+    index = layout.notes(index, [{"text": "why", "near": "n2", "by": "kith"}])
+
+    index = layout.notes(index, [{"id": "n2", "page": "p2"}])
+
+    notes, boards = index["notes"], index["boards"]
+    assert (notes["n2"]["page"], notes["n2"]["y"]) == ("p2", 0)
+    assert [(boards[f]["page"], boards[f]["y"]) for f in ("a.dc.html", "b.dc.html")] == [("p2", 223), ("p2", 223)]
+    assert notes["n3"]["page"] == "p2"
+    assert layout._page_of(index, boards["keep.dc.html"]) == "p1"
+    assert layout.overlapping(index) == []
+
+
+def test_kiths_arrange_may_not_land_a_frame_on_another(tmp_path):
+    index = layout.notes(fresh(), titles("One", "Two"))
+    index, _ = layout.add(index, [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n2")], tmp_path)
+    a = index["boards"]["a.dc.html"]
+
+    # What he did: pin each row 500px under the last, the phones 844px tall.
+    with pytest.raises(layout.LayoutError, match=r"b\.dc\.html would cover a\.dc\.html .*nothing was moved"):
+        layout.arrange(index, [{"file": "b.dc.html", "x": 0, "y": a["y"] + 500}], refuse_landing=True)
+    # Nor on one of his stickies.
+    index = layout.notes(index, [{"text": "why", "near": "n1", "by": "kith"}])
+    sticky = index["notes"]["n3"]
+    with pytest.raises(layout.LayoutError, match="would cover n3"):
+        layout.arrange(index, [{"file": "b.dc.html", "x": sticky["x"], "y": sticky["y"]}], refuse_landing=True)
+    # The window's drags are the person's: still free.
+    layout.arrange(index, [{"file": "b.dc.html", "x": 0, "y": a["y"] + 500}])
+    # A spot clear of everything is fine.
+    moved = layout.arrange(index, [{"file": "b.dc.html", "x": 5000}], refuse_landing=True)
+    assert moved["boards"]["b.dc.html"]["x"] == 5000
+
+
+def test_a_canvas_already_piled_up_does_not_block_an_unrelated_move(tmp_path):
+    index, _ = layout.add(fresh(), [mobile("a.dc.html"), mobile("b.dc.html"), mobile("c.dc.html")], tmp_path)
+    piled = layout.arrange(index, [{"file": "b.dc.html", "x": 100}])
+    assert layout.overlapping(piled) == [("a.dc.html", "b.dc.html")]
+
+    moved = layout.arrange(piled, [{"file": "c.dc.html", "x": 3000}], refuse_landing=True)
+
+    assert moved["boards"]["c.dc.html"]["x"] == 3000
+
+
+def test_arrange_by_row_puts_a_frame_at_that_rows_end(tmp_path):
+    index = layout.notes(fresh(), titles("One", "Two"))
+    index, _ = layout.add(
+        index, [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n2"), mobile("c.dc.html", row="n2")], tmp_path
+    )
+
+    index = layout.arrange(index, [{"file": "c.dc.html", "row": "n1"}], refuse_landing=True)
+
+    boards = index["boards"]
+    assert (boards["c.dc.html"]["x"], boards["c.dc.html"]["y"]) == (470, boards["a.dc.html"]["y"])
+    assert layout.overlapping(index) == []
+    with pytest.raises(layout.LayoutError, match="not both"):
+        layout.arrange(index, [{"file": "c.dc.html", "row": "n1", "x": 0}])
+
+
+def test_the_summary_says_what_covers_what(tmp_path):
+    index, _ = layout.add(fresh(), [mobile("a.dc.html"), mobile("b.dc.html")], tmp_path)
+    assert "overlaps" not in layout.summary(index, tmp_path)
+
+    piled = layout.arrange(index, [{"file": "b.dc.html", "x": 0}])
+
+    assert layout.summary(piled, tmp_path)["overlaps"] == ["a.dc.html covers b.dc.html"]
+    # His own stickies are his business, wherever they sit.
+    his = layout.notes(index, [{"text": "mine", "x": 0, "y": 300, "by": "you"}])
+    assert "overlaps" not in layout.summary(his, tmp_path)
+
+
+def test_a_frame_kith_resizes_in_place_makes_room_instead_of_being_refused(tmp_path):
+    index = layout.notes(fresh(), titles("One", "Two"))
+    index, _ = layout.add(
+        index, [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n1"), mobile("c.dc.html", row="n2")], tmp_path
+    )
+    index = layout.notes(index, [{"text": "about a", "near": "a.dc.html", "by": "kith"}])
+    index = layout.notes(index, [{"text": "about b", "near": "b.dc.html", "by": "kith"}])
+    b_before, c_before = dict(index["boards"]["b.dc.html"]), dict(index["boards"]["c.dc.html"])
+
+    wider = layout.arrange(index, [{"file": "a.dc.html", "w": 1440, "h": 900}], make_room=True, refuse_landing=True)
+
+    assert wider["boards"]["b.dc.html"]["x"] == b_before["x"] + 1440 - 390
+    assert wider["notes"]["n4"]["x"] == index["notes"]["n4"]["x"] + 1440 - 390  # b's sticky went with b
+    assert wider["notes"]["n3"]["y"] == index["notes"]["n3"]["y"] + 900 - 844  # a's sticky stayed under a
+    assert wider["boards"]["c.dc.html"]["x"] == c_before["x"]  # the next row is not in a's row
+    assert layout.overlapping(wider) == []
+
+    taller = layout.arrange(index, [{"file": "a.dc.html", "h": 1400}], make_room=True, refuse_landing=True)
+
+    assert taller["notes"]["n3"]["y"] == index["notes"]["n3"]["y"] + 1400 - 844
+    assert taller["boards"]["c.dc.html"]["y"] > c_before["y"]
+    assert layout.overlapping(taller) == []
+
+
+def test_a_long_sticky_is_as_tall_as_the_window_draws_it_and_the_next_row_clears_it(tmp_path):
+    """The window draws a sticky 240 wide and as tall as its text: Kith's run to 300 characters
+    and over 400px. Counted as 200, one under a frame ran into the next row's title."""
+    long = "One decision with everything needed to make it: amount, vendor, budget line. " * 4
+    assert layout.sticky_height({"text": "short"}) == 200
+    assert 400 < layout.sticky_height({"text": long}) < 600
+
+    index = layout.notes(fresh(), titles("One", "Two"))
+    index, _ = layout.add(index, [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n2")], tmp_path)
+    index = layout.notes(index, [{"text": long, "near": "a.dc.html", "by": "kith"}])
+
+    sticky = index["notes"]["n3"]
+    assert sticky["y"] + layout.sticky_height(sticky) + layout.STICKY_DROP <= index["notes"]["n2"]["y"]
+    assert layout.overlapping(index) == []
+    # And a row opened after it starts below it.
+    index = layout.notes(index, [{"text": long, "near": "b.dc.html", "by": "kith"}])
+    index = layout.notes(index, titles("Three"))
+    last = index["notes"]["n4"]
+    assert index["notes"]["n5"]["y"] >= last["y"] + layout.sticky_height(last)

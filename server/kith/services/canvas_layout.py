@@ -50,6 +50,10 @@ KEPT_OFF = "kept_off"
 NOTE_KINDS = ("title1",)
 #: How much room a note takes when it declares no size: the footprint a frame must clear.
 STICKY_SIZE = (240, 200)
+#: A sticky's text, as the window sets it (text-xl, leading-snug): px per character on average,
+#: and px per line. Rounded so the estimate runs a little tall rather than short.
+STICKY_CHAR = 10.5
+STICKY_LINE = 27.5
 TITLE_SIZE = (600, 120)
 #: A sticky about a frame sits this far under it; more about the same frame sit side by side,
 #: this far apart. Never beside the frame: 80px right of it is the next frame's place.
@@ -292,9 +296,37 @@ def _band_at(index: dict, page: str | None, y: int) -> tuple[int, int]:
     return next((b for b in _bands(index, page) if b[0] <= y < b[1]), (y, y + 1))
 
 
+def sticky_height(note: dict) -> int:
+    """About how tall the window draws a sticky: 240 wide, 20px text at 1.375 line height in
+    20px of padding, 200 at least, and as tall as its text needs. Kith's run to 300 characters,
+    which is over 400px; counted as 200, one under a frame ran into the next row's title."""
+    width = note.get("w", STICKY_SIZE[0])
+    per_line = max(1, int((width - 40) / STICKY_CHAR))
+    text = str(note.get("text") or "")
+    lines = sum(max(1, -(-len(part) // per_line)) for part in text.split("\n"))
+    signed = 32 if note.get("by") == "you" else 0  # the "You" under his own
+    return max(STICKY_SIZE[1], 40 + int(lines * STICKY_LINE + 0.999) + signed)
+
+
 def _note_box(note: dict) -> tuple[int, int, int, int]:
-    width, height = TITLE_SIZE if note.get("kind") == "title1" else STICKY_SIZE
-    return note["x"], note["y"], note.get("w", width), height
+    if note.get("kind") == "title1":
+        return note["x"], note["y"], note.get("w", TITLE_SIZE[0]), TITLE_SIZE[1]
+    return note["x"], note["y"], note.get("w", STICKY_SIZE[0]), sticky_height(note)
+
+
+def _room_under_note(index: dict, note: dict) -> dict:
+    """The next row on the note's page pushed down, when the note would run into its title."""
+    page = _page_of(index, note)
+    _x, y, _w, h = _note_box(note)
+    below = [
+        n["y"]
+        for n in index["notes"].values()
+        if n.get("kind") == "title1" and _page_of(index, n) == page and n["y"] > y
+    ]
+    if not below:
+        return index
+    need = y + h + STICKY_DROP - min(below)
+    return push_rows_below(index, page, min(below) - 1, need) if need > 0 else index
 
 
 def _next_x(index: dict, page: str | None, row_y: int, height: int) -> int:
@@ -350,6 +382,118 @@ def _start(index: dict) -> dict:
     return new
 
 
+# ---------------------------------------------------------------------------------- rows
+
+
+def _row_members(index: dict, title_id: str) -> tuple[list[str], list[str]]:
+    """The frames and notes in the row a title heads: on its page, from its top down to the
+    next title's top."""
+    title = index["notes"][title_id]
+    page = _page_of(index, title)
+    below = [
+        n["y"]
+        for i, n in index["notes"].items()
+        if i != title_id and n.get("kind") == "title1" and _page_of(index, n) == page and n["y"] > title["y"]
+    ]
+    end = min(below, default=None)
+
+    def inside(item: dict) -> bool:
+        return item["y"] >= title["y"] and (end is None or item["y"] < end)
+
+    frames = [f for f, b in index["boards"].items() if _page_of(index, b) == page and inside(b)]
+    notes = [
+        i
+        for i, n in index["notes"].items()
+        if i != title_id and n.get("kind") != "title1" and _page_of(index, n) == page and inside(n)
+    ]
+    return frames, notes
+
+
+def _move_row(index: dict, title_id: str, page: str | None) -> None:
+    """Move a title and everything in its row to `page`, as a new row at its end. In place.
+
+    A row is one thing: its frames sit 223px under its title, so a title that changed page
+    alone would leave them under nothing, and frames added to it would be measured against a
+    page they are not on.
+    """
+    title = index["notes"][title_id]
+    frames, notes = _row_members(index, title_id)
+    spot: dict = {"kind": "title1"}
+    if page is not None:
+        spot["page"] = page
+    _open_row(index, spot)  # this row is still on its old page, so it does not count
+    dx, dy = spot["x"] - title["x"], spot["y"] - title["y"]
+    for item in [title, *(index["boards"][f] for f in frames), *(index["notes"][n] for n in notes)]:
+        item["x"] += dx
+        item["y"] += dy
+        if page is None:
+            item.pop("page", None)
+        else:
+            item["page"] = page
+
+
+def _row_spot(new: dict, entry: dict, height: int) -> tuple[dict, str | None, int]:
+    """Where a frame of `height` goes for `entry`: the index (rows below pushed down to make
+    room for it), its page, and its row's y.
+
+    `row` names the title whose row it ends; without it, the page's last row. A row on another
+    page than the one asked for comes to that page while it has no frames (its title was made
+    on the wrong page); one with frames is refused, since moving it would move them too.
+    """
+    row = entry.get("row")
+    if row is not None:
+        note = _title_note(new, row)
+        on = _page_of(new, note)
+        page = _resolve_page(new, entry.get("page", on))
+        if page != on:
+            frames, _notes = _row_members(new, row)
+            if frames:
+                raise LayoutError(
+                    f"Row {row} is on page {on} with {len(frames)} frame(s) in it, and this one is "
+                    f"for page {page}: leave page out to put it in {row}, or start a row on {page} "
+                    "with a title1 note."
+                )
+            _move_row(new, row, page)
+        row_y = note["y"] + TITLE_BAND
+    else:
+        page = _resolve_page(new, entry.get("page"))
+        row_y = _last_row_y(new, page)  # the page's last row
+    if "y" not in entry:
+        # Taller than everything already in this row: the rows under it move down by the
+        # difference so they keep their 500px and nothing overlaps.
+        top, bottom = _band_at(new, page, row_y)
+        tallest = max(
+            (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] < bottom and b["y"] + b["h"] > top),
+            default=row_y,
+        )
+        overflow = row_y + height - tallest
+        if overflow > 0:
+            # Items inside the row's band (nudged frames, the stickies under its frames)
+            # stay; the rows below start well past its bottom (a title 277px under it).
+            new = push_rows_below(new, page, max(tallest + STICKY_DROP, row_y), overflow)
+    return new, page, row_y
+
+
+def overlapping(index: dict) -> list[tuple[str, str]]:
+    """Pairs of Kith's things that cover each other on a page: two frames, a frame and one of
+    his notes, or two of his notes. The person's own stickies sit wherever he put them."""
+    boards, notes = index.get("boards") or {}, index.get("notes") or {}
+    items = [(f, _page_of(index, b), (b["x"], b["y"], b["w"], b["h"])) for f, b in boards.items()]
+    items += [(i, _page_of(index, n), _note_box(n)) for i, n in notes.items() if n.get("by") == "kith"]
+    pairs = []
+    for k, (one, page, (ax, ay, aw, ah)) in enumerate(items):
+        for other, other_page, (bx, by, bw, bh) in items[k + 1 :]:
+            if page == other_page and ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah:
+                pairs.append((one, other))
+    return pairs
+
+
+def _span(index: dict, item: str) -> str:
+    thing = index["boards"].get(item)
+    x, y, w, h = (thing["x"], thing["y"], thing["w"], thing["h"]) if thing else _note_box(index["notes"][item])
+    return f"x {x}–{x + w}, y {y}–{y + h}"
+
+
 # ---------------------------------------------------------------------------------- add
 
 
@@ -377,29 +521,8 @@ def add(index: dict, artboards: list[dict], folder: Path) -> tuple[dict, list[st
             raise LayoutError(f"{file} is already on this canvas — use arrange to move it.")
         text = _read(folder, file)
 
-        row = entry.get("row")
-        if row is not None:
-            note = _title_note(new, row)
-            page = _resolve_page(new, entry.get("page", _page_of(new, note)))
-            row_y = note["y"] + TITLE_BAND
-        else:
-            page = _resolve_page(new, entry.get("page"))
-            row_y = _last_row_y(new, page)  # the page's last row
-
         width, height = size_of(entry.get("size"), text, file)
-        if "y" not in entry:
-            # Taller than everything already in this row: the rows under it move down by the
-            # difference so they keep their 500px and nothing overlaps.
-            top, bottom = _band_at(new, page, row_y)
-            tallest = max(
-                (b["y"] + b["h"] for b in _boards_on(new, page) if b["y"] < bottom and b["y"] + b["h"] > top),
-                default=row_y,
-            )
-            overflow = row_y + height - tallest
-            if overflow > 0:
-                # Items inside the row's band (nudged frames, the stickies under its frames)
-                # stay; the rows below start well past its bottom (a title 277px under it).
-                new = push_rows_below(new, page, max(tallest + STICKY_DROP, row_y), overflow)
+        new, page, row_y = _row_spot(new, entry, height)
         # Measured after the push: before it, the rows below sit inside a tall frame's range and
         # would count as "in the way", sending it to the far end of the row beneath.
         x = _next_x(new, page, row_y, height)
@@ -437,20 +560,31 @@ def _back_on(index: dict, files: list[str]) -> None:
         index.pop(KEPT_OFF, None)
 
 
-def arrange(index: dict, artboards: list[dict], make_room: bool = False) -> dict:
+def arrange(
+    index: dict, artboards: list[dict], make_room: bool = False, refuse_landing: bool = False
+) -> dict:
     """Move, resize, retitle or re-page artboards already on the canvas.
 
-    `make_room` is the window's: it saves a page frame's height once the frame has grown to its
-    content, and a frame made taller than it was pushes the next row down by however far it now
+    `make_room`: a frame made taller than it was pushes the next row down by however far it now
     reaches into the gap above that row, so it never runs into it. A shorter one moves nothing.
+    The window uses it to save a page frame's height once the frame has grown to its content.
+
+    `row` (a title's id, instead of x/y) moves a frame to the end of that row, placed as `add`
+    places it. `refuse_landing` is Kith's: a move that would put one of the frames it touches on
+    another frame or on one of his notes is refused, whole — he once pinned nine phones 500px
+    apart by hand, each covering the next. The window's drags are the person's own and stay free.
     """
     new = _start(index)
+    touched: set[str] = set()
     for entry in artboards or []:
         file = entry.get("file") if isinstance(entry, dict) else None
         board = new["boards"].get(file)
         if board is None:
             raise LayoutError(f"{file} is not on this canvas — add it first.")
-        was = board["h"]
+        touched.add(file)
+        if entry.get("row") is not None and ("x" in entry or "y" in entry):
+            raise LayoutError(f"{file}: give row or x/y, not both — row places it at that row's end.")
+        was, was_w = board["h"], board["w"]
         for key in ("x", "y", "w", "h"):
             if key in entry:
                 board[key] = _number(entry[key], key)
@@ -474,9 +608,78 @@ def arrange(index: dict, artboards: list[dict], make_room: bool = False) -> dict
                 board["expand"] = "fill"
             else:
                 board.pop("expand", None)
-        if make_room and board["h"] > was:
-            new = _room_below(new, file, was)
+        if entry.get("row") is not None:
+            # Out of the way first, so it is not in its own way at the end of its new row.
+            del new["boards"][file]
+            spot = {"row": entry["row"]}
+            if "page" in entry:
+                spot["page"] = entry["page"]
+            new, page, row_y = _row_spot(new, spot, board["h"])
+            board["x"], board["y"] = _next_x(new, page, row_y, board["h"]), row_y
+            if page is None:
+                board.pop("page", None)
+            else:
+                board["page"] = page
+            new["boards"][file] = board
+        else:
+            # The rows below first: what `_grow_in_place` moves down then sits above where they
+            # start, and is not pushed a second time.
+            if make_room and board["h"] > was:
+                new = _room_below(new, file, was)
+            if refuse_landing and not ("x" in entry or "y" in entry):
+                new = _grow_in_place(new, file, was_w, was)
+    if refuse_landing:
+        before = set(overlapping(index))
+        landed = [
+            pair
+            for pair in overlapping(new)
+            if pair not in before and (pair[0] in touched or pair[1] in touched)
+        ]
+        if landed:
+            one, other = landed[0] if landed[0][0] in touched else landed[0][::-1]
+            more = f" (and {len(landed) - 1} more)" if len(landed) > 1 else ""
+            raise LayoutError(
+                f"{one} would cover {other} ({_span(new, other)}){more} — nothing was moved. "
+                "Give it a spot clear of both, or row: a row title's id to put it at that row's end."
+            )
     return new
+
+
+def _grow_in_place(index: dict, file: str, was_w: int, was_h: int) -> dict:
+    """Make room, in place, for a frame Kith resized where it stands.
+
+    What sits right of it in its row (with the stickies under those frames) moves right by the
+    extra width; his stickies under it move down by the extra height. The rows below are
+    `_room_below`'s. Without this the guard would refuse every resize that is not at a row's end.
+    """
+    board = index["boards"][file]
+    page = _page_of(index, board)
+    dw, dh = board["w"] - was_w, board["h"] - was_h
+    left, top = board["x"], board["y"]
+    reach = top + max(board["h"], was_h) + ROW_GAP  # the row, and the gap its stickies sit in
+    others = [b for f, b in index["boards"].items() if f != file and _page_of(index, b) == page]
+    stickies = [n for n in index["notes"].values() if _page_of(index, n) == page and n.get("kind") != "title1"]
+    if dw > 0:
+        for item in others:
+            if item["x"] >= left + was_w and item["y"] < reach and item["y"] + item["h"] > top:
+                item["x"] += dw
+        for note in stickies:
+            x, y, _w, h = _note_box(note)
+            if x >= left + was_w and y < reach and y + h > top:
+                note["x"] += dw
+    moved = []
+    if dh > 0:
+        bottom = top + was_h
+        for note_id, note in index["notes"].items():
+            if note.get("kind") == "title1" or _page_of(index, note) != page:
+                continue
+            x, y, w, _h = _note_box(note)
+            if bottom <= y < bottom + ROW_GAP and x < left + board["w"] and x + w > left:
+                note["y"] += dh
+                moved.append(note_id)
+    for note_id in moved:
+        index = _room_under_note(index, index["notes"][note_id])
+    return index
 
 
 def _room_below(index: dict, file: str, was: int) -> dict:
@@ -534,6 +737,12 @@ def pages(index: dict, op: str, page: dict) -> dict:
         if not name:
             raise LayoutError("A page needs a name.")
         page_id = page.get("id")
+        if not ids and (new["boards"] or new["notes"]) and page_id != "p1":
+            # What is already here is a page of its own, and the new one starts empty. Without
+            # this the first page added named the old work: asked for a "Round 2" page, Kith got
+            # round 1 renamed, and put round 2's rows on it.
+            new["pages"].append({"id": "p1", "name": "Page 1"})
+            ids = ["p1"]
         if page_id is None:
             n = len(ids) + 1
             while f"p{n}" in ids:
@@ -609,7 +818,7 @@ def _place_near(index: dict, note: dict, near, note_id: str | None = None) -> No
 def _clear_spot(index: dict, note: dict, x: int, y: int, note_id: str | None) -> tuple[int, int]:
     """`x, y`, or as far right of it as it takes for the note to land on nothing."""
     page = _page_of(index, note)
-    width, height = note.get("w", STICKY_SIZE[0]), STICKY_SIZE[1]
+    _x, _y, width, height = _note_box({**note, "x": x, "y": y})
     others = [
         (ox, oy, ow, oh)
         for other_id, other in index["notes"].items()
@@ -640,8 +849,12 @@ def _open_row(index: dict, note: dict) -> None:
         note["x"], note["y"] = 0, 0
         return
     lowest = max([*(b["y"] + b["h"] for b in frames), *rows])
+    stickies = [n for n in index["notes"].values() if n.get("kind") != "title1" and _page_of(index, n) == page]
     note["x"] = min((b["x"] for b in frames), default=0)
-    note["y"] = lowest + ROW_GAP - TITLE_BAND
+    # Clear of a long sticky under the last frames too, not only of the frames.
+    note["y"] = max(
+        [lowest + ROW_GAP - TITLE_BAND, *(y + h + STICKY_DROP for _x, y, _w, h in map(_note_box, stickies))]
+    )
 
 
 def notes(index: dict, notes: list[dict]) -> dict:
@@ -688,10 +901,22 @@ def notes(index: dict, notes: list[dict]) -> dict:
                     "the next artboards go under it."
                 )
             _place_near(new, note, entry["near"], note_id)
+            new = _room_under_note(new, note)
         elif existing is None and not ("x" in note and "y" in note):
             if note.get("kind") != "title1":
                 raise LayoutError("Say where the note goes: x and y, or near an artboard's file name.")
             _open_row(new, note)
+        elif (
+            existing is not None
+            and existing.get("kind") == note.get("kind") == "title1"
+            and _page_of(new, note) != _page_of(new, existing)
+            and entry.get("x") is None
+            and entry.get("y") is None
+        ):
+            # A title sent to another page takes its row along, as a new row at that page's end:
+            # kept at its old y, it would head nothing there and its frames would stay behind.
+            _move_row(new, note_id, _page_of(new, note))
+            note["x"], note["y"] = new["notes"][note_id]["x"], new["notes"][note_id]["y"]
         for key in ("x", "y", "w", "maxW"):
             if key in note:
                 note[key] = _number(note[key], key)
@@ -761,8 +986,11 @@ def adopt_unlisted(index: dict, folder: Path, skip=()) -> tuple[dict, list[str]]
 
 
 def summary(index: dict, folder: Path) -> dict:
-    """The layout as Kith reads it back after every call, missing files marked."""
+    """The layout as Kith reads it back after every call, missing files marked, and what covers
+    what when anything does."""
+    covered = overlapping(index)
     return {
+        **({"overlaps": [f"{one} covers {other}" for one, other in covered]} if covered else {}),
         "title": index.get("title"),
         "pages": [dict(p) for p in index.get("pages", [])],
         "artboards": [
