@@ -306,7 +306,7 @@ def test_reading_the_canvas_keeps_it_watched_past_the_idle_limit(canvas, monkeyp
 def test_loading_a_frame_keeps_its_scope_watched(canvas, tmp_path, monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(canvas_watch, "clock", lambda: now[0])
-    client, headers = _routes(monkeypatch)
+    client, _headers = _routes(monkeypatch)
     page = tmp_path / "p.html"
     page.write_text("<p>p</p>")
     for ticket, rel in (

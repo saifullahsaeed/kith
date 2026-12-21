@@ -84,12 +84,16 @@ def _adhoc_signature(where: canvas_frames.Scope) -> dict[str, str]:
         except OSError:
             continue
         for name in names:
-            if name.startswith(".") or os.path.splitext(name)[1].lower() not in canvas_frames.ADHOC_ASSET_SUFFIXES:
+            if (
+                name.startswith(".")
+                or os.path.splitext(name)[1].lower() not in canvas_frames.ADHOC_ASSET_SUFFIXES
+            ):
                 continue
             add(folder / name)
             if len(out) >= canvas_frames.MAX_FILES:
                 canvas_frames._say_once(
-                    f"many:{where.ticket}", f"an ad-hoc view's folders hold over {canvas_frames.MAX_FILES} files; watching the first"
+                    f"many:{where.ticket}",
+                    f"an ad-hoc view's folders hold over {canvas_frames.MAX_FILES} files; watching the first",
                 )
                 return out
     return out

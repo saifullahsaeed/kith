@@ -215,7 +215,14 @@ def _in_data_folder(path: Path) -> bool:
 #: Folders that hold everything, whose subtree a listed page never opens (I3). Compared as
 #: folders (`_same_folder`), so `/tmp` is `/private/tmp` and a name in other case is the same.
 def _everything_folders() -> list[Path]:
-    named = [Path("/"), Path.home(), Path("/tmp"), Path("/private/tmp"), Path("/var/folders"), Path(tempfile.gettempdir())]
+    named = [
+        Path("/"),
+        Path.home(),
+        Path("/tmp"),
+        Path("/private/tmp"),
+        Path("/var/folders"),
+        Path(tempfile.gettempdir()),
+    ]
     return [one.resolve() if one.exists() else one for one in named]
 
 

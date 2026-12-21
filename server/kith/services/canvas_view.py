@@ -87,7 +87,11 @@ def parse(raw: Any) -> dict | None:
             view[key] = items[:LIST_MOST]
     picked = raw.get("picked")
     if isinstance(picked, dict):
-        file, selector, text = _text(picked.get("file")), _text(picked.get("selector")), _text(picked.get("text"))
+        file, selector, text = (
+            _text(picked.get("file")),
+            _text(picked.get("selector")),
+            _text(picked.get("text")),
+        )
         if file and selector:
             view["picked"] = {"file": file, "selector": selector, **({"text": text} if text else {})}
     # Ordered as `line` reads it, so the record reads the same way.
@@ -143,6 +147,7 @@ def line(view: Any) -> str:
     kept = parse(view)
     if kept is None:
         return ""
+    parts: list[str] = []
     for most in _SHOWN:
         parts = _parts(kept, most)
         if len(_joined(parts)) <= LIMIT:

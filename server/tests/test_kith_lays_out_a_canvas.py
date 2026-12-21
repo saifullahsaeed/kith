@@ -634,7 +634,11 @@ def test_rows_titled_on_one_page_and_filled_on_another_come_to_the_frames(tmp_pa
     notes, boards = index["notes"], index["boards"]
     assert [notes[n]["page"] for n in ("n2", "n3", "n4")] == ["p2", "p2", "p2"]
     assert notes["n2"]["y"] == 0  # the first row of an empty page
-    for title, frames in (("n2", ["home.dc.html"]), ("n3", ["inbox.dc.html", "bill.dc.html"]), ("n4", ["scan.dc.html"])):
+    for title, frames in (
+        ("n2", ["home.dc.html"]),
+        ("n3", ["inbox.dc.html", "bill.dc.html"]),
+        ("n4", ["scan.dc.html"]),
+    ):
         assert {boards[f]["y"] for f in frames} == {notes[title]["y"] + layout.TITLE_BAND}
     assert boards["inbox.dc.html"]["x"] == 0 and boards["bill.dc.html"]["x"] == 470
     # Rows keep the layout's gap: 500px from one row's frames to the next's.
@@ -657,7 +661,9 @@ def test_a_title_sent_to_another_page_takes_its_row_along(tmp_path):
     index = layout.pages(index, "add", {"name": "Two"})
     index = layout.notes(index, titles("Keep", "Move", page="p1"))
     index, _ = layout.add(
-        index, [mobile("keep.dc.html", row="n1"), mobile("a.dc.html", row="n2"), mobile("b.dc.html", row="n2")], tmp_path
+        index,
+        [mobile("keep.dc.html", row="n1"), mobile("a.dc.html", row="n2"), mobile("b.dc.html", row="n2")],
+        tmp_path,
     )
     index = layout.notes(index, [{"text": "why", "near": "n2", "by": "kith"}])
 
@@ -665,7 +671,10 @@ def test_a_title_sent_to_another_page_takes_its_row_along(tmp_path):
 
     notes, boards = index["notes"], index["boards"]
     assert (notes["n2"]["page"], notes["n2"]["y"]) == ("p2", 0)
-    assert [(boards[f]["page"], boards[f]["y"]) for f in ("a.dc.html", "b.dc.html")] == [("p2", 223), ("p2", 223)]
+    assert [(boards[f]["page"], boards[f]["y"]) for f in ("a.dc.html", "b.dc.html")] == [
+        ("p2", 223),
+        ("p2", 223),
+    ]
     assert notes["n3"]["page"] == "p2"
     assert layout._page_of(index, boards["keep.dc.html"]) == "p1"
     assert layout.overlapping(index) == []
@@ -683,7 +692,9 @@ def test_kiths_arrange_may_not_land_a_frame_on_another(tmp_path):
     index = layout.notes(index, [{"text": "why", "near": "n1", "by": "kith"}])
     sticky = index["notes"]["n3"]
     with pytest.raises(layout.LayoutError, match="would cover n3"):
-        layout.arrange(index, [{"file": "b.dc.html", "x": sticky["x"], "y": sticky["y"]}], refuse_landing=True)
+        layout.arrange(
+            index, [{"file": "b.dc.html", "x": sticky["x"], "y": sticky["y"]}], refuse_landing=True
+        )
     # The window's drags are the person's: still free.
     layout.arrange(index, [{"file": "b.dc.html", "x": 0, "y": a["y"] + 500}])
     # A spot clear of everything is fine.
@@ -704,7 +715,9 @@ def test_a_canvas_already_piled_up_does_not_block_an_unrelated_move(tmp_path):
 def test_arrange_by_row_puts_a_frame_at_that_rows_end(tmp_path):
     index = layout.notes(fresh(), titles("One", "Two"))
     index, _ = layout.add(
-        index, [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n2"), mobile("c.dc.html", row="n2")], tmp_path
+        index,
+        [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n2"), mobile("c.dc.html", row="n2")],
+        tmp_path,
     )
 
     index = layout.arrange(index, [{"file": "c.dc.html", "row": "n1"}], refuse_landing=True)
@@ -731,13 +744,17 @@ def test_the_summary_says_what_covers_what(tmp_path):
 def test_a_frame_kith_resizes_in_place_makes_room_instead_of_being_refused(tmp_path):
     index = layout.notes(fresh(), titles("One", "Two"))
     index, _ = layout.add(
-        index, [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n1"), mobile("c.dc.html", row="n2")], tmp_path
+        index,
+        [mobile("a.dc.html", row="n1"), mobile("b.dc.html", row="n1"), mobile("c.dc.html", row="n2")],
+        tmp_path,
     )
     index = layout.notes(index, [{"text": "about a", "near": "a.dc.html", "by": "kith"}])
     index = layout.notes(index, [{"text": "about b", "near": "b.dc.html", "by": "kith"}])
     b_before, c_before = dict(index["boards"]["b.dc.html"]), dict(index["boards"]["c.dc.html"])
 
-    wider = layout.arrange(index, [{"file": "a.dc.html", "w": 1440, "h": 900}], make_room=True, refuse_landing=True)
+    wider = layout.arrange(
+        index, [{"file": "a.dc.html", "w": 1440, "h": 900}], make_room=True, refuse_landing=True
+    )
 
     assert wider["boards"]["b.dc.html"]["x"] == b_before["x"] + 1440 - 390
     assert wider["notes"]["n4"]["x"] == index["notes"]["n4"]["x"] + 1440 - 390  # b's sticky went with b

@@ -490,7 +490,9 @@ def overlapping(index: dict) -> list[tuple[str, str]]:
 
 def _span(index: dict, item: str) -> str:
     thing = index["boards"].get(item)
-    x, y, w, h = (thing["x"], thing["y"], thing["w"], thing["h"]) if thing else _note_box(index["notes"][item])
+    x, y, w, h = (
+        (thing["x"], thing["y"], thing["w"], thing["h"]) if thing else _note_box(index["notes"][item])
+    )
     return f"x {x}–{x + w}, y {y}–{y + h}"
 
 
@@ -578,8 +580,8 @@ def arrange(
     touched: set[str] = set()
     for entry in artboards or []:
         file = entry.get("file") if isinstance(entry, dict) else None
-        board = new["boards"].get(file)
-        if board is None:
+        board = new["boards"].get(file) if isinstance(file, str) else None
+        if not isinstance(file, str) or board is None:
             raise LayoutError(f"{file} is not on this canvas — add it first.")
         touched.add(file)
         if entry.get("row") is not None and ("x" in entry or "y" in entry):
@@ -658,7 +660,9 @@ def _grow_in_place(index: dict, file: str, was_w: int, was_h: int) -> dict:
     left, top = board["x"], board["y"]
     reach = top + max(board["h"], was_h) + ROW_GAP  # the row, and the gap its stickies sit in
     others = [b for f, b in index["boards"].items() if f != file and _page_of(index, b) == page]
-    stickies = [n for n in index["notes"].values() if _page_of(index, n) == page and n.get("kind") != "title1"]
+    stickies = [
+        n for n in index["notes"].values() if _page_of(index, n) == page and n.get("kind") != "title1"
+    ]
     if dw > 0:
         for item in others:
             if item["x"] >= left + was_w and item["y"] < reach and item["y"] + item["h"] > top:
@@ -849,7 +853,9 @@ def _open_row(index: dict, note: dict) -> None:
         note["x"], note["y"] = 0, 0
         return
     lowest = max([*(b["y"] + b["h"] for b in frames), *rows])
-    stickies = [n for n in index["notes"].values() if n.get("kind") != "title1" and _page_of(index, n) == page]
+    stickies = [
+        n for n in index["notes"].values() if n.get("kind") != "title1" and _page_of(index, n) == page
+    ]
     note["x"] = min((b["x"] for b in frames), default=0)
     # Clear of a long sticky under the last frames too, not only of the frames.
     note["y"] = max(

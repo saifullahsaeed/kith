@@ -117,7 +117,7 @@ def test_a_write_landing_during_a_load_cannot_be_overwritten_by_it(monkeypatch):
             # His drag lands after we read the index and before we would have stamped it.
             canvases._write_atomically(
                 folder / canvases.INDEX,
-                json.dumps({**content, "notes": {"n1": {"text": "dragged"}}}),
+                json.dumps({**(content or {}), "notes": {"n1": {"text": "dragged"}}}),
             )
         return content
 

@@ -402,7 +402,12 @@ def test_a_data_folder_below_a_listed_page_stays_closed(client, headers, places,
 
     base = _ticket(client, headers, files=[str(site / "a.html")])["base"]
     assert client.get(base + "img/z.png").status_code == 200
-    for refused in ("data/browser/x.png", "DATA/browser/x.png", "server/data/browser/y.png", "data/api.token"):
+    for refused in (
+        "data/browser/x.png",
+        "DATA/browser/x.png",
+        "server/data/browser/y.png",
+        "data/api.token",
+    ):
         assert client.get(base + refused).status_code == 404, refused
 
 
@@ -432,7 +437,17 @@ def test_odd_names_are_refused_over_http(client, headers, places, canvas):
     base = _ticket(client, headers, files=[str(site / "a.html")])["base"]
     assert client.get(base + "x.html").status_code == 200
     assert client.get(base + "fonts/u.woff2").status_code == 200
-    for odd in ("x.HTML", "X.html", "FONTS/u.woff2", "x.html/", "fonts/", "a.html/", "x.html%00", "x.html%00.css", "a.html%00"):
+    for odd in (
+        "x.HTML",
+        "X.html",
+        "FONTS/u.woff2",
+        "x.html/",
+        "fonts/",
+        "a.html/",
+        "x.html%00",
+        "x.html%00.css",
+        "a.html%00",
+    ):
         answer = client.get(base + odd)
         assert answer.status_code in (400, 404), odd
         assert answer.headers.get("Access-Control-Allow-Origin") != "*", odd
@@ -457,7 +472,12 @@ def test_a_sibling_component_is_served_as_a_canvas_serves_it(client, headers, tm
     assert sibling.headers["Access-Control-Allow-Origin"] == "*"
     assert sibling.headers["X-Content-Type-Options"] == "nosniff"
     assert sibling.headers["Content-Security-Policy"] == seal.canvas_policy("http://localhost" + base)
-    for escape in ("../secret.dc.html", "%2e%2e/secret.dc.html", "..%2fsecret.dc.html", "./../secret.dc.html"):
+    for escape in (
+        "../secret.dc.html",
+        "%2e%2e/secret.dc.html",
+        "..%2fsecret.dc.html",
+        "./../secret.dc.html",
+    ):
         refused = client.get(base + escape)
         assert refused.status_code == 404, escape
         # Not readable by a frame: a sealed frame's origin is "null", and only `*` lets it read.
@@ -476,7 +496,9 @@ def test_an_adhoc_page_that_declares_no_size_is_a_fill_page(client, headers, tmp
         """<x-dc data-props='{"$preview": "600x400"}'></x-dc><script type="text/dc-component"></script>"""
     )
     index = _ticket(
-        client, headers, files=[str(work / "plain.html"), str(work / "phone.html"), str(work / "card.dc.html")]
+        client,
+        headers,
+        files=[str(work / "plain.html"), str(work / "phone.html"), str(work / "card.dc.html")],
     )["index"]
     plain, phone, card = (index["boards"][name] for name in ("plain.html", "phone.html", "card.dc.html"))
 
@@ -559,7 +581,9 @@ def test_a_deleted_page_leaves_the_rest_of_the_view_open(client, headers, tmp_pa
     (work / "notes.txt").write_text("notes")
     for bad in (work / ".hidden" / "c.html", work / "notes.txt", work / ".hidden" / "gone.html"):
         answer = client.post(
-            "/api/canvas/ticket", json={"files": [str(work / "a.html"), str(work / "b.html"), str(bad)]}, headers=headers
+            "/api/canvas/ticket",
+            json={"files": [str(work / "a.html"), str(work / "b.html"), str(bad)]},
+            headers=headers,
         )
         assert answer.status_code == 400, (bad, answer.get_json())
 
@@ -647,7 +671,9 @@ def test_an_adhoc_index_lays_pages_out_as_a_canvas_does(tmp_path):
     none is a fill page here, and a plain 1200 artboard on a canvas: see the test above.)"""
     work = tmp_path / "work"
     (work / "nested").mkdir(parents=True)
-    (work / "a.html").write_text('<title> Home &amp; away </title><body data-k-frame="1200x900"><p>a</p></body>')
+    (work / "a.html").write_text(
+        '<title> Home &amp; away </title><body data-k-frame="1200x900"><p>a</p></body>'
+    )
     (work / "b.dc.html").write_text(
         """<x-dc data-props='{"$preview": "1440x2000"}'></x-dc><script type="text/dc-component"></script>"""
     )
@@ -1023,7 +1049,9 @@ def test_a_page_frame_that_grows_pushes_the_rows_below_it_down(client, headers):
 
     def lay(index):
         index = canvas_layout.notes(index, [{"id": "t1", "kind": "title1", "text": "1 · Getting in"}])
-        index, _ = canvas_layout.add(index, [{"file": "A.html", "fill": True}, {"file": "C.html"}], board.folder)
+        index, _ = canvas_layout.add(
+            index, [{"file": "A.html", "fill": True}, {"file": "C.html"}], board.folder
+        )
         index = canvas_layout.notes(index, [{"id": "t2", "kind": "title1", "text": "2 · Inside"}])
         index, _ = canvas_layout.add(index, [{"file": "B.html"}], board.folder)
         return index

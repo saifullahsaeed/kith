@@ -800,7 +800,7 @@ def _read(path: Path, args: dict):
         frames[file] = {
             # Drawn is a size. A report for this version with none is "it didn't render" (no size
             # within 5s of loading) or an error said before the first size.
-            "rendered": current and held.get("height") is not None,
+            "rendered": bool(current and held and held.get("height") is not None),
             "errors": list(held.get("errors") or []) if current and held else [],
             "overflow": bool(held.get("overflow")) if current and held else False,
         }
