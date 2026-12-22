@@ -432,6 +432,10 @@ One command does both:
 python3 <skill>/scripts/check_design.py ~/Kith/canvases/sign-in-flow/sign-in.dc.html
 ```
 
+Several screens are still one command: name them all, or `~/Kith/canvases/sign-in-flow/*.dc.html`.
+It draws a few at a time, so twelve take about as long as three; a shell loop over them is four times
+slower. A clean one comes back as one line with its pictures, a faulty one as the rows to fix.
+
 It draws the file the way the canvas does — at its board's size, with the tweaks he saved, its
 stylesheet and imports resolved in the canvas folder, a component on the same runtime — and
 reports what you cannot see: elements placed against the page, colours written as literals,

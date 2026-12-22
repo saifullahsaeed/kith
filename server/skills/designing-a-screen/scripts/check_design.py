@@ -46,8 +46,13 @@ Run it on the file before you attach it, and again after you change it:
 
     python3 check_design.py ~/Kith/canvases/sign-in/sign-in.dc.html
 
+Several screens are one command, not a loop: they are drawn a few at a time, a clean one is one
+line and a faulty one is only the rows that need fixing.
+
+    python3 check_design.py ~/Kith/canvases/sign-in/*.dc.html
+
 Exits non-zero if anything above the frame line is non-empty, so it chains with && while you
-iterate. Height is reported, never judged — a long page is a decision, not a defect.
+iterate; with several files, if any of them has something. Height is reported, never judged — a long page is a decision, not a defect.
 """
 
 from __future__ import annotations
@@ -56,7 +61,11 @@ import json
 import mimetypes
 import os
 import re
+import subprocess
 import sys
+from collections import Counter
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from html import unescape as _unescape
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -1394,10 +1403,73 @@ def check(path: Path) -> int:
     return 1 if failing else 0
 
 
+#: How many screens are drawn at a time. Each has a browser of its own, so this is memory as much as
+#: speed: twelve files took 22 s one after another and 6 s four at a time.
+AT_ONCE = 4
+
+#: A run long past what one screen takes. The browser has hung, and the others still have answers.
+_ONE_TIMEOUT = 120
+
+
+def _in_its_own_process(path: Path, shots: Path) -> tuple[int, str]:
+    """One file's report, from this same script run on it alone, with its pictures in `shots`."""
+    try:
+        done = subprocess.run(
+            [sys.executable, str(Path(__file__).resolve()), str(path)],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=_ONE_TIMEOUT,
+            env={**os.environ, "KITH_SCRATCH": str(shots)},
+        )
+    except subprocess.TimeoutExpired:
+        return 1, f"not checked: it had not finished after {_ONE_TIMEOUT}s\n"
+    return done.returncode, done.stdout + done.stderr
+
+
+def check_all(paths: list[Path], one: Callable[[Path, Path], tuple[int, str]] = _in_its_own_process) -> int:
+    """Check several screens, a few at a time, and say what each needs in the order given."""
+    # Pictures are named for the file, so two screens called `home` need a folder each.
+    names = Counter(path.stem for path in paths)
+    folders = [SHOTS / path.resolve().parent.name if names[path.stem] > 1 else SHOTS for path in paths]
+    faulty = 0
+    stopped: dict[str, list[Path]] = {}
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        for path, (code, said) in zip(paths, pool.map(one, paths, folders), strict=True):
+            rows = said.splitlines()
+            if code == 0:
+                shot = next((row[9:] for row in rows if row.startswith("shot ")), "")
+                print(f"ok       {path}  {shot}".rstrip())
+            elif not said.startswith("system "):
+                # No report at all: nothing about the screen, and usually the same for each of them.
+                stopped.setdefault(said.strip(), []).append(path)
+            else:
+                faulty += 1
+                print(f"\n===== {path} =====")
+                print("\n".join(row for row in rows if row[9:] != "ok"))
+    print()
+    for why, which in stopped.items():
+        print(
+            f"{len(which)} of {len(paths)} could not be checked ({', '.join(path.name for path in which)}):"
+        )
+        print(why)
+    if faulty:
+        print(f"{faulty} of {len(paths)} need fixing.")
+    elif not stopped:
+        print(f"All {len(paths)} pass.")
+    if len(paths) > sum(map(len, stopped.values())):
+        print(
+            "next     a screen that measures clean is hygienic, which is not the same as right. "
+            "Open the shots above and name what your eye hits first in each."
+        )
+    return 1 if faulty or stopped else 0
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
-    target = Path(sys.argv[1])
-    if not target.is_file():
-        sys.exit(f"no such file: {target}")
-    raise SystemExit(check(target))
+    targets = [Path(one) for one in sys.argv[1:]]
+    for target in targets:
+        if not target.is_file():
+            sys.exit(f"no such file: {target}")
+    raise SystemExit(check(targets[0]) if len(targets) == 1 else check_all(targets))

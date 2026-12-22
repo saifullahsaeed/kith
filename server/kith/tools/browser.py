@@ -41,6 +41,7 @@ import base64
 import json
 import re
 import secrets
+import tempfile
 import time
 from pathlib import Path
 
@@ -1083,8 +1084,6 @@ def _playwright(wanted: dict) -> dict:
     tab's size. Playwright's own API, locators and auto-waiting, for what the `browser` acts do
     not reach. Through the shell runner, so it is gated and confined exactly as `node` would be.
     """
-    import secrets as tokens
-
     from kith.infra import workspace as sandbox
 
     if wanted.get("path"):
@@ -1109,38 +1108,35 @@ def _playwright(wanted: dict) -> dict:
     viewport = (
         now.get("viewport") if isinstance(now.get("viewport"), dict) else {"width": 1280, "height": 800}
     )
-    run_id = tokens.token_hex(4)
-    job_path = f".kith/scratch/playwright-{run_id}.json"
-    script_path = f".kith/scratch/playwright-{run_id}.cjs"
-    answer_path = Path(sandbox.resolve(f".kith/scratch/playwright-{run_id}.out.json"))
     fallback = str(_KITH_PLAYWRIGHT) if _KITH_PLAYWRIGHT.exists() else ""
-    sandbox.write_file(
-        job_path,
-        json.dumps(
-            {
-                "code": wanted["code"],
-                "url": url,
-                "state": state,
-                "viewport": viewport,
-                "fallback": fallback,
-                "answer": str(answer_path),
-            }
-        ),
-    )
-    sandbox.write_file(script_path, _RUNNER)
-    try:
-        result = sandbox.run_command(f"node {script_path} {job_path}", timeout=120)
+    # A temporary folder only he can read, gone however the run ends: the job holds the site's
+    # logins. Not the project's `.kith/scratch`, where an agent started to read may not write — two
+    # testers of a game were refused the scripts they had been started to run.
+    with tempfile.TemporaryDirectory(prefix="kith-playwright-") as made:
+        folder = Path(made)
+        answer_path = folder / "answer.json"
+        (folder / "run.cjs").write_text(_RUNNER, encoding="utf-8")
+        (folder / "job.json").write_text(
+            json.dumps(
+                {
+                    "code": wanted["code"],
+                    "url": url,
+                    "state": state,
+                    "viewport": viewport,
+                    "fallback": fallback,
+                    "answer": str(answer_path),
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = sandbox.run_command(
+            f"node {shlex_quote(str(folder / 'run.cjs'))} {shlex_quote(str(folder / 'job.json'))}",
+            timeout=120,
+        )
         try:
             answer = answer_path.read_text(encoding="utf-8")
         except OSError:
             answer = ""
-    finally:
-        # The job holds the site's logins: never left lying in his folder.
-        for leftover in (job_path, script_path, str(answer_path)):
-            try:
-                Path(sandbox.resolve(leftover)).unlink(missing_ok=True)
-            except Exception:
-                pass
     if not answer:
         output = str(getattr(result, "output", "") or "")
         return {"error": f"Playwright did not answer: {output.strip()[-1500:] or 'no output'}"}

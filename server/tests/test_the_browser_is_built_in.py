@@ -857,7 +857,55 @@ def test_playwright_code_runs_in_its_own_browser_and_answers(monkeypatch, db: Pa
     assert answer["value"] == '"Done"'
     assert "clicked" in answer["logs"]
     assert answer["shot"]
-    assert not list((never_the_real_workspace / ".kith" / "scratch").glob("playwright-*"))
+    assert not list(never_the_real_workspace.rglob("*playwright*"))
+
+
+@pytest.mark.skipif(
+    not _REAL_PLAYWRIGHT.exists() or not __import__("shutil").which("node"),
+    reason="needs node and Playwright",
+)
+def test_playwright_code_runs_for_an_agent_that_may_change_nothing(monkeypatch, db: Path):
+    """The job used to be written into the project first, which an agent started to read is refused,
+    so two testers of a game could not run the scripts they were started for."""
+    from kith.infra import confinement
+    from kith.kernel import session_context
+
+    if not confinement.available() or not _playwright_can_launch():
+        pytest.skip("needs macOS's sandbox and Playwright's Chromium")
+    monkeypatch.setattr(browser_tool, "_KITH_PLAYWRIGHT", _REAL_PLAYWRIGHT)
+    monkeypatch.setattr(
+        renderer, "browse", lambda act, owner="", args=None: {"url": "about:blank", "title": ""}
+    )
+    with session_context.reading_only():
+        answer = call(db, act="playwright", code="return 6 * 7;")
+    assert answer.get("error") is None, answer.get("error")
+    assert answer["value"] == "42"
+
+
+def test_nothing_of_a_playwright_job_is_left_behind(monkeypatch, db: Path, tmp_path: Path):
+    """It can hold a site's logins. Private while it runs, and gone however the run ended."""
+    import tempfile
+
+    from kith.infra import workspace as sandbox
+
+    temp = tmp_path / "temporary"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    monkeypatch.setattr(
+        renderer, "browse", lambda act, owner="", args=None: {"url": "about:blank", "title": ""}
+    )
+    seen = []
+
+    def stops(command, timeout=None):
+        (folder,) = temp.iterdir()
+        seen.append((folder.stat().st_mode & 0o777, sorted(one.suffix for one in folder.iterdir())))
+        raise sandbox.WorkspaceError("That took longer than 120s and was stopped.")
+
+    monkeypatch.setattr(sandbox, "run_command", stops)
+    with pytest.raises(sandbox.WorkspaceError):
+        call(db, act="playwright", code="return 1;")
+    assert seen == [(0o700, [".cjs", ".json"])]
+    assert list(temp.iterdir()) == []
 
 
 def test_faking_answers_on_a_website_asks_first(shell, db: Path):
