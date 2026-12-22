@@ -172,6 +172,14 @@ start_server() {
   local python="${here}/server/.venv/bin/python"
   [[ -x "$python" ]] || { say "no virtualenv at server/.venv — run: cd server && uv sync"; exit 1; }
 
+  # ripgrep, which his search runs. Fetched once and then a file check; offline the server still
+  # starts, with the slower `grep` it falls back to.
+  if [[ ! -x "${here}/server/bin/rg" ]]; then
+    say "fetching ripgrep…"
+    "$python" "${here}/server/scripts/fetch_tools.py" --quiet ||
+      say "could not fetch it — search will be slow until server/scripts/fetch_tools.py succeeds"
+  fi
+
   say "starting the server…"
   (
     cd "${here}/server"

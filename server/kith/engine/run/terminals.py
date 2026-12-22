@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from kith.engine.run.screen import plain
+from kith.infra import executables
 from kith.kernel import changes, session_context, stopping
 
 #: Most open at once in one conversation, for each owner. A row of tabs nobody can read is a loop
@@ -517,7 +518,9 @@ def _environment(shell: str, his: bool) -> dict[str, str]:
     # accented letter.
     if not (env.get("LC_ALL") or env.get("LC_CTYPE") or env.get("LANG")):
         env["LANG"] = "en_US.UTF-8"
-    return env | _HIS if his else env
+    if his:
+        env |= {"PATH": executables.with_shipped(env.get("PATH", "")), **_HIS}
+    return env
 
 
 def _spawn(argv: list[str], here: Path, env: dict[str, str], cols: int, rows: int) -> tuple[Any, int, str]:

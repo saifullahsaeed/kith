@@ -112,6 +112,10 @@ jobs:
           server/.venv/bin/pip install --quiet -r server/requirements.txt
           server/.venv/bin/pip install --quiet -r server/requirements-dev.txt
 
+      # ripgrep, which the app ships. Here so the tests that need it run instead of skipping.
+      - name: Fetch the programs Kith ships
+        run: server/.venv/bin/python server/scripts/fetch_tools.py
+
       - name: Install ui dependencies
         working-directory: ui
         run: npm ci

@@ -304,7 +304,7 @@ class Processes:
                     # and says so. A background process blocked on one looks identical to a
                     # healthy slow one — `alive: true`, nothing new to read — forever, with
                     # nothing to tell them apart.
-                    env={**os.environ, "KITH_WORKSPACE": str(here), **sandbox._NON_INTERACTIVE},
+                    env=sandbox.shell.environment(here),
                     # Its own process group, so stopping it takes the whole tree. A dev server
                     # started through `npm run dev` is a shell that spawns node: killing the
                     # shell alone leaves node holding the port, and the next start fails with

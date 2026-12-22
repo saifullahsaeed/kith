@@ -16,11 +16,11 @@ a search that walks a monorepo's worth of files for ten seconds is not a slow se
 worker taken out of the pool while the next keystroke's request queues behind it. `truncated` is
 how the interface can say "showing the first 50" rather than implying that was all of them.
 
-**ripgrep when it is on this machine, Python when it is not.** Found through `executables.which`
-rather than `shutil.which`, because a Finder-launched app inherits launchd's four-entry `PATH`
-where ripgrep never is (see that module). Both paths skip the same folders, skip binaries and files
-over a megabyte, and never follow a link out of his folder — the fallback is not a degraded mode,
-it is the same search done slower.
+**ripgrep, or Python where it was never fetched.** It ships with Kith, and is found through
+`executables.which` rather than `shutil.which`, because a Finder-launched app inherits launchd's
+four-entry `PATH` where a copy of the person's own never is (see that module). Both paths skip the
+same folders, skip binaries and files over a megabyte, and never follow a link out of his folder —
+the fallback is not a degraded mode, it is the same search done slower.
 """
 
 from __future__ import annotations
@@ -59,6 +59,8 @@ SKIP_DIRS = frozenset(
         "target",
         "vendor",
         ".cache",
+        # Copies of the project inside the project.
+        ".worktrees",
         sandbox.INTERNAL_DIR,
     }
 )

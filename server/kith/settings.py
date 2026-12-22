@@ -135,6 +135,10 @@ VERSION = "0.11.0"
 #: already replaced on disk. Ships at the root of the bundle, beside ``persona/`` and ``skills/``.
 SHIPPED_HISTORY_PATH = SERVER_ROOT / "shipped.json"
 
+#: Programs that ship with Kith: ripgrep, put there by ``scripts/fetch_tools.py`` and carried in
+#: the packaged app. Looked in last, after everything the person has — see ``infra/executables.py``.
+BUNDLED_BIN_DIR = SERVER_ROOT / "bin"
+
 #: What ``infra/seed.py`` last placed in the data directory. Here rather than inside the folders
 #: it describes because it covers both of them, and because a record kept inside ``persona/``
 #: would be a file the persona editor lists and offers to delete.

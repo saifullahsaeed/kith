@@ -23,6 +23,8 @@ desktop/release/
 server/dist/
 server/build/
 desktop/resources/*.png
+# Programs that ship with Kith, fetched and checksum-checked by server/scripts/fetch_tools.py.
+server/bin/
 
 # ── Caches and tool state ──────────────────────────────────────────────────────
 __pycache__/

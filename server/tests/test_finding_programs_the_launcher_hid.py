@@ -20,8 +20,8 @@ developer's machine ripgrep is found; in every shipped copy it was not, so users
 the broken path.
 
 The subtle half of the fix, and the one worth a test of its own: finding the binary is not
-enough. `grep` assembles a command *string* for a shell, so a bare `rg` would be
-resolved a second time against the same broken `PATH`. It has to be the absolute path.
+enough. A bare `rg` would be resolved a second time against the same broken `PATH`. It has to be
+the absolute path that is run.
 """
 
 from __future__ import annotations
@@ -143,29 +143,18 @@ class TestWhatItRecovers:
         assert executables.which("definitely-not-a-real-program-xyzzy") is None
 
 
-class TestTheAbsolutePathReachesTheShell:
-    def test_grep_names_ripgrep_by_its_full_path(self, monkeypatch, tmp_path):
-        """Finding it and then writing `rg` into a shell command would look correct and change
-        nothing, because the shell resolves argv[0] against the same broken PATH."""
+class TestTheAbsolutePathIsWhatRuns:
+    def test_grep_runs_the_ripgrep_that_was_found(self, monkeypatch, tmp_path):
+        """Finding it and then running a bare `rg` would look correct and change nothing, because
+        that is looked up again in the same broken PATH."""
         from kith.infra import workspace as ws
 
         monkeypatch.setattr(ws.paths.settings, "WORKSPACE_DIR", str(tmp_path), raising=False)
-        (tmp_path / "a.txt").write_text("hello\n")
+        found = tmp_path / "somewhere" / "rg"
+        found.parent.mkdir()
+        found.write_text("#!/bin/sh\necho 'a.txt:1:from the one that was found'\n")
+        found.chmod(0o755)
 
-        seen: list[str] = []
-
-        def capture(command, **_kwargs):
-            seen.append(command)
-
-            class R:
-                exit_code = 1
-                output = ""
-
-            return R()
-
-        monkeypatch.setattr(ws.files, "run_command", capture)
-        monkeypatch.setattr(
-            executables, "which", lambda name: "/opt/somewhere/bin/rg" if name == "rg" else None
-        )
-        ws.grep("hello", ".")
-        assert seen and seen[0].startswith("/opt/somewhere/bin/rg"), seen
+        monkeypatch.setenv("PATH", LAUNCHD_PATH)
+        monkeypatch.setattr(executables, "which", lambda name: str(found) if name == "rg" else None)
+        assert "from the one that was found" in ws.grep("hello", ".")

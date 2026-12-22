@@ -7,11 +7,18 @@ tolerant matching with nothing else.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import glob as globs
 import mimetypes
+import os
+import re
 import shlex
 import shutil
+import signal
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 
 from kith.infra import executables, permissions
@@ -19,7 +26,7 @@ from kith.kernel import changes
 
 from .base import _EXEC_TIMEOUT, WorkspaceError
 from .checkpoints import _checkpoint_before_change
-from .paths import INTERNAL_DIR, display, resolve, root
+from .paths import INTERNAL_DIR, base_dir, display, resolve, root
 from .shell import run_command
 
 
@@ -215,6 +222,11 @@ def read_raw(path: str, max_bytes: int = _MAX_UI_READ) -> str:
         raise WorkspaceError(f"cannot read {path}: {exc}") from None
 
 
+#: Copies of the project inside the project: worktrees, his own and other tools'. Left out of a search
+#: because the first sixty matches would be one line, from six copies of the file it is in — and
+#: because in one real project they are 4.5 GB. `.kith` is his own bookkeeping besides.
+_COPIES = (INTERNAL_DIR, ".worktrees", ".claude/worktrees")
+
 #: What ripgrep skips for free, and plain grep does not.
 #:
 #: This is the difference between the fallback being correct and being usable. ripgrep reads
@@ -224,39 +236,40 @@ def read_raw(path: str, max_bytes: int = _MAX_UI_READ) -> str:
 #: he was looking for is never reached, so the tool answers confidently with the wrong sixty
 #: lines. Worse than empty, because empty at least reads as "look elsewhere".
 #:
-#: Anyone who installs ripgrep never sees this list. Anyone who downloads a build and does not
-#: have it does, which is most people, so the list is what they get instead of `.gitignore`.
-_SKIP = tuple(
-    f"--exclude-dir={name}"
-    for name in (
-        ".git",
-        "node_modules",
-        ".venv",
-        "venv",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        "dist",
-        "build",
-        "out",
-        "release",
-        "coverage",
-        ".next",
-        ".turbo",
-        "target",
-        "vendor",
-        ".cache",
-    )
+#: ripgrep ships with Kith (`scripts/fetch_tools.py`), so this is for a checkout that never fetched
+#: it, and for the second look `_only_in_ignored_files` takes.
+_DEPENDENCIES = (
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
+    "out",
+    "release",
+    "coverage",
+    ".next",
+    ".turbo",
+    "target",
+    "vendor",
+    ".cache",
+)
+
+#: How long one search gets. ripgrep takes half a second on the largest project here.
+_SEARCH_SECONDS = 60
+
+#: Said whenever a search found nothing, because "no matches" is only true of where it looked.
+_LEFT_OUT = (
+    "Not looked in: files git ignores, dependencies and build output (node_modules, dist, …), and "
+    "worktree copies. Name one of those as `path` to look there."
 )
 
 
 def grep(pattern: str, path: str = ".", glob: str | None = None, max_matches: int = 60) -> str:
-    """Search with ripgrep if it is installed, grep if it is not.
-
-    Falling back matters more here than it did in the container: there we shipped the
-    image and knew rg was in it. On your machine it is whatever you happen to have.
-    """
+    """Search with the ripgrep that ships with Kith, or `grep` where it was never fetched."""
     target = Path(resolve(path))
     permissions.require_path("read", target, root())
     # Said before searching, because "no matches under a path that is not there" is a sentence
@@ -264,16 +277,12 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_matches: in
     if not target.exists():
         return f"There is nothing at {path} to search."
 
-    # The **absolute** path, not the bare name, and that is the whole fix. This command is
-    # assembled into a string and handed to a shell, so a bare `rg` would be resolved again
-    # against the process `PATH` — the one a Finder-launched app inherits from launchd, where
-    # ripgrep is not. Finding it here and then naming it `rg` there would have looked correct
-    # and changed nothing.
     ripgrep = executables.which("rg")
     if ripgrep:
+        # `--hidden` because `.github` and `.storybook` are the project too, and with it `.git` has
+        # to be named. The exclusions go after his glob: the last one that matches decides.
         args = [ripgrep, "--line-number", "--no-heading", "--color", "never", "--max-columns", "300"]
-        if glob:
-            args += ["--glob", glob]
+        args += ["--hidden", *(["--glob", glob] if glob else []), *_without((".git", *_COPIES), glob)]
         args += ["-e", pattern, str(target)]
     else:
         # `-E`, and this is the bug that made the tool look broken most of the time.
@@ -282,30 +291,102 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_matches: in
         # *basic* one, where `|` is the literal character — so `_parse_mcp_json|connector` was
         # searched for as that whole string, found nothing, and reported "No matches". The same
         # pattern on the same file gave opposite answers depending on which binary happened to
-        # be installed, and ripgrep is not installed here.
-        args = ["grep", "-rInE", "--color=never", *_SKIP]
-        if glob:
-            args += [f"--include={glob}"]
-        args += ["-e", pattern, str(target)]
-    # Errors are kept, not discarded. `2>/dev/null` meant a bad regex, an unreadable directory
-    # and a genuine absence of matches all arrived as empty output — and empty output was
-    # reported as "No matches", so every failure was indistinguishable from a successful search
-    # that found nothing, and there was nothing to correct.
-    result = run_command(f"{shlex.join(args)} 2>&1 | head -n {int(max_matches)}", timeout=60)
-    out = result.output.strip()
-    # 0 found something, 1 found nothing, anything else went wrong — the convention both
-    # binaries share. 141 is `head` closing the pipe early, which is not a failure.
-    if result.exit_code not in (0, 1, 141) and out:
-        return f"The search failed: {out}"
-    if not out:
-        return f"No matches for {pattern!r} under {path}."
-    lines = out.splitlines()
-    tail = (
-        f"\n… [showing first {max_matches} matches; narrow the pattern or set a path for the rest]"
-        if len(lines) >= max_matches
-        else ""
+        # be installed.
+        #
+        # It knows a folder only by its own name, so `.claude/worktrees` is `worktrees` here.
+        skip = (".git", *(one.rsplit("/", 1)[-1] for one in _COPIES), *_DEPENDENCIES)
+        args = ["grep", "-rInE", "--color=never", *(f"--exclude-dir={one}" for one in skip)]
+        args += [*([f"--include={glob}"] if glob else []), "-e", pattern, str(target)]
+    lines, problem, late = _searched(args, int(max_matches))
+    if late:
+        lines.append(
+            f"… [stopped after {_SEARCH_SECONDS}s, before the end — search a narrower `path`, or give a `glob`]"
+        )
+    if not lines:
+        # A bad pattern and an unreadable folder used to arrive as "No matches", so every failure
+        # was indistinguishable from a search that worked and found nothing.
+        if problem:
+            return f"The search failed: {problem}"
+        elsewhere = _only_in_ignored_files(ripgrep, pattern, target, glob) if ripgrep else ""
+        return elsewhere or f"No matches for {pattern!r} under {path}. {_LEFT_OUT}"
+    if len(lines) >= max_matches and not late:
+        lines.append(
+            f"… [showing first {max_matches} matches; narrow the pattern or set a path for the rest]"
+        )
+    return "\n".join(lines)
+
+
+def _without(folders: tuple[str, ...], glob: str | None) -> list[str]:
+    """ripgrep's flags for leaving `folders` out, except one his own glob names."""
+    return [flag for one in folders if one not in (glob or "") for flag in ("--glob", f"!**/{one}")]
+
+
+def _searched(args: list[str], limit: int) -> tuple[list[str], str, bool]:
+    """Run a search: its first `limit` lines, what went wrong if it failed, and whether it ran out
+    of time.
+
+    Run directly rather than through the shell he types commands into. The path has already been
+    checked, there is nothing here for a shell to do, and a search that runs out of time has
+    usually found something — which a command that is stopped throws away.
+    """
+    with tempfile.TemporaryFile() as errors:
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                stdin=subprocess.DEVNULL,
+                cwd=str(base_dir()),
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return [], str(exc), False
+        late = threading.Event()
+
+        def end() -> None:
+            # The group, not the process: an `rg` that is a wrapper script leaves the real one
+            # holding the pipe, and the read below would wait for it.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+
+        def stop() -> None:
+            late.set()
+            end()
+
+        # From outside the loop, because a search that is finding nothing prints nothing to read.
+        timer = threading.Timer(_SEARCH_SECONDS, stop)
+        timer.start()
+        lines: list[str] = []
+        assert proc.stdout is not None
+        try:
+            for raw in proc.stdout:
+                lines.append(raw.decode(errors="replace").rstrip("\r\n"))
+                if len(lines) >= limit:
+                    end()
+                    break
+            # Waited for rather than killed when it ended by itself: how it ended is what says
+            # whether nothing was found or nothing was searched.
+            code = proc.wait()
+        finally:
+            timer.cancel()
+            proc.stdout.close()
+        # 0 found something, 1 found nothing, a negative one is ours. Both programs agree.
+        errors.seek(0)
+        problem = errors.read(2_000).decode(errors="replace").strip() if code > 1 else ""
+    return lines, problem, late.is_set()
+
+
+def _only_in_ignored_files(ripgrep: str, pattern: str, target: Path, glob: str | None) -> str:
+    """What to say when only files git ignores have it, or "" when they do not either."""
+    args = [ripgrep, "--files-with-matches", "--color", "never", "--hidden", "--no-ignore"]
+    args += [*(["--glob", glob] if glob else []), *_without((".git", *_COPIES, *_DEPENDENCIES), glob)]
+    found, _, _ = _searched([*args, "-e", pattern, str(target)], 10)
+    if not found:
+        return ""
+    return (
+        f"No matches for {pattern!r} in the files git keeps, but these ignored ones have it — name "
+        "one as `path` to see the lines:\n" + "\n".join(found)
     )
-    return out + tail
 
 
 def write_file(path: str, content: str) -> str:
@@ -933,15 +1014,9 @@ def glob(pattern: str, path: str = ".") -> str:
     if not target.is_dir():
         raise WorkspaceError(f"{path} is not a folder to search in")
     wanted = str(pattern or "").strip() or "*"
-    skip = {"node_modules", ".git", "__pycache__", ".venv", "venv", "dist", "build"}
-    found = [
-        item
-        for item in target.rglob(wanted)
-        if item.is_file() and not (skip & set(item.relative_to(target).parts))
-    ]
+    found = _matching(target, wanted)
     if not found:
-        return f"Nothing under {path} matches {wanted}"
-    found.sort(key=lambda item: item.stat().st_mtime, reverse=True)
+        return f"Nothing under {path} matches {wanted}. {_LEFT_OUT}"
     shown = found[:200]
     # `display` rather than `relative_to(root())`, which crashed on every result that lived in a
     # linked project — see its docstring. The header names what the short paths are relative to,
@@ -951,6 +1026,48 @@ def glob(pattern: str, path: str = ".") -> str:
     if len(found) > len(shown):
         body += f"\n… [{len(found) - len(shown)} more; narrow the pattern]"
     return body
+
+
+#: Folders `glob` does not go into. Shorter than what a text search skips: `target` and `vendor` are
+#: ordinary names for a folder of somebody's own, and a listing that leaves one out looks complete.
+_NOT_LISTED = (
+    ".git",
+    *_COPIES,
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "dist",
+    "build",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+)
+
+
+def _matching(target: Path, wanted: str) -> list[Path]:
+    """The files under `target` matching `wanted` at any depth, newest first.
+
+    A folder that is left out is never entered. `rglob` walked every one of them and the names were
+    dropped afterwards, which on a project with 4.5 GB of worktree copies was all of the time taken.
+    """
+    matches = re.compile(
+        globs.translate(f"**/{wanted.removeprefix('./')}", recursive=True, include_hidden=True), re.IGNORECASE
+    ).match
+    named = f"/{wanted}/"
+    skip = tuple(f"/{one}" for one in _NOT_LISTED if f"/{one}/" not in named)
+    found: list[tuple[float, Path]] = []
+    for here, dirs, files in os.walk(target):
+        inside = Path(here).relative_to(target).as_posix()
+        at = "" if inside == "." else f"{inside}/"
+        dirs[:] = [one for one in dirs if not f"/{at}{one}".endswith(skip)]
+        for name in files:
+            if matches(at + name):
+                try:
+                    found.append(((Path(here) / name).stat().st_mtime, Path(here) / name))
+                except OSError:
+                    continue  # a link to nothing, or gone since
+    return [one for _, one in sorted(found, key=lambda pair: pair[0], reverse=True)]
 
 
 def list_files(path: str = ".") -> str:

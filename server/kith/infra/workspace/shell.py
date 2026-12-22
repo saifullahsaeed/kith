@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-from kith.infra import confinement, permissions
+from kith.infra import confinement, executables, permissions
 from kith.kernel import session_context, stopping, tool_output
 
 from .base import _EXEC_TIMEOUT, ExecResult, StillRunning, WorkspaceError
@@ -91,7 +91,17 @@ def _prepare(command: str) -> tuple[list[str], Path, dict[str, str]]:
             argv = confinement.read_only(argv)
         except confinement.ConfinementError as exc:
             raise WorkspaceError(str(exc)) from None
-    return argv, here, {**os.environ, "KITH_WORKSPACE": str(here), **_NON_INTERACTIVE}
+    return argv, here, environment(here)
+
+
+def environment(here: Path) -> dict[str, str]:
+    """What a command he runs gets, in the shell and in the background alike."""
+    return {
+        **os.environ,
+        "PATH": executables.with_shipped(os.environ.get("PATH", "")),
+        "KITH_WORKSPACE": str(here),
+        **_NON_INTERACTIVE,
+    }
 
 
 def _capture(command: str, timeout: int) -> tuple[int, str]:

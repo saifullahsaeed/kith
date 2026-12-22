@@ -24,7 +24,14 @@ one, where `|` is the literal character."* On the development machine ripgrep is
 good path runs; in every shipped copy it never was, so the broken-regex path is the only one
 users have ever had.
 
-**Two strategies, because neither alone is enough.** Asking the login shell is the only way to
+**So ripgrep ships with Kith** (2026-12-23), in `settings.BUNDLED_BIN_DIR`, put there by
+`scripts/fetch_tools.py`. Finding what is installed was never going to be enough on a machine where
+it is not, and `grep` is not a slower ripgrep: the same search of one real project took 0.48 s and
+had not finished after 40 s. That folder is the last place looked, so a copy the person installed
+is the one that runs, and `with_shipped` puts it on the `PATH` of the commands he runs, where he had
+typed `rg` five times in two days and been told "command not found" each time.
+
+**Two strategies for the rest, because neither alone is enough.** Asking the login shell is the only way to
 learn about a `PATH` someone set in their own dotfiles — nvm, pyenv, a custom prefix — and it
 is what every Electron app eventually reimplements. It is also the part that can hang, on a
 shell that prompts or prints, so it is given a deadline and its output is fenced with a
@@ -45,6 +52,8 @@ import shutil
 import subprocess
 import threading
 from pathlib import Path
+
+from kith import settings
 
 #: How long the login shell gets. It is asked once per process, so this is a deadline for a
 #: pathological shell rather than a budget — a shell that has not answered in three seconds is
@@ -108,8 +117,8 @@ def search_path() -> str:
 
     Order is deliberate. The inherited environment comes first so that anything deliberately
     set for this process still wins; the shell's answer next, because it is the user's real
-    configuration; the known directories last, as a backstop. Duplicates are dropped keeping
-    the first occurrence, so precedence survives.
+    configuration; the known directories after it, as a backstop; and what ships with Kith last.
+    Duplicates are dropped keeping the first occurrence, so precedence survives.
     """
     global _resolved
     if _resolved is not None:
@@ -121,6 +130,7 @@ def search_path() -> str:
         for chunk in (os.environ.get("PATH", ""), _from_login_shell()):
             parts.extend(one for one in chunk.split(os.pathsep) if one)
         parts.extend(str(Path(one).expanduser()) for one in KNOWN_BINS)
+        parts.append(str(settings.BUNDLED_BIN_DIR))
 
         seen: set[str] = set()
         keep: list[str] = []
@@ -137,6 +147,16 @@ def search_path() -> str:
 def which(name: str) -> str | None:
     """`shutil.which`, against a `PATH` that reflects the machine rather than the launcher."""
     return shutil.which(name, path=search_path())
+
+
+def with_shipped(path: str) -> str:
+    """A `PATH` for a command he runs: `path`, then the folder of programs that ship with Kith.
+
+    Added to what the process was given rather than replaced by `search_path`, because the command
+    runs in a login shell, which reads the person's own dotfiles and adds the rest itself.
+    """
+    shipped = settings.BUNDLED_BIN_DIR
+    return os.pathsep.join(filter(None, (path, str(shipped)))) if shipped.is_dir() else path
 
 
 def forget() -> None:

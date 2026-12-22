@@ -20,7 +20,7 @@
     "prestart": "bash scripts/brand-dev-bundle.sh",
     "predev": "bash scripts/brand-dev-bundle.sh",
     "predev:hot": "bash scripts/brand-dev-bundle.sh",
-    "freeze": "cd ../ui && npm run build && cd ../server && .venv/bin/pyinstaller kith-server.spec --noconfirm --log-level WARN && .venv/bin/pyinstaller kith-cli.spec --noconfirm --log-level WARN",
+    "freeze": "cd ../ui && npm run build && cd ../server && .venv/bin/python scripts/fetch_tools.py && .venv/bin/pyinstaller kith-server.spec --noconfirm --log-level WARN && .venv/bin/pyinstaller kith-cli.spec --noconfirm --log-level WARN",
     "//freeze": "Two binaries, one step. The CLI is frozen separately from the server rather than as a second EXE in one spec, because the server bundle carries Flask, SQLAlchemy and the whole built interface and the CLI needs none of it — 19MB against 55MB. Both land in server/dist and both are copied into Resources by extraResources below. Packaging the app without the CLI is what made `kith install` a command nobody could reach."
   },
   "devDependencies": {
