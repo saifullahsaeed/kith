@@ -9,6 +9,7 @@ from pathlib import Path
 
 from kith.domain.tooling import many
 from kith.engine.run import processes as process_service
+from kith.engine.run.terminals import Terminal, TerminalError, terminals
 from kith.infra import workspace as sandbox
 from kith.infra.workspace import base as limits
 from kith.kernel import session_context
@@ -87,28 +88,17 @@ def _handed_over(command: str, running: limits.StillRunning, so_far: str) -> dic
 def _adopt(command: str, running: limits.StillRunning) -> str:
     """Put a command the shell left running into the background-process registry. Returns its name.
 
-    From then on it is the same as one `start_process` started: `check_process` reads what it
-    prints after what the shell already showed, `stop_process` stops its whole group, it is
-    listed for this conversation alone, and when it ends the conversation is told.
-
-    This belongs in `Processes` as an `adopt` beside `start`, and is here only because
-    `processes.py` has uncommitted edits from another session. It uses the registry's own lock,
-    key and `Background` record, so moving it there is a cut and paste.
-
-    Adopted even when `MAX_RUNNING` are already going. That cap stops a loop from starting
-    servers; this command was started already, and stopping it would throw away the very
-    work this exists to keep. `start_process` will refuse the next start until one is stopped.
+    From then on it is the same as one started in the background: `shell` with its name reads what
+    it prints after what was already shown, `stop` ends its whole group, it is listed for this
+    conversation alone, and when it ends the conversation is told.
     """
-    chat = session_context.current()
     name = f"shell-{running.process.pid}"
     try:
         pgid = os.getpgid(running.process.pid)
     except OSError:
         pgid = running.process.pid  # its own group's leader, by `start_new_session`
-    registry = process_service.processes
-    with registry._lock:
-        registry._reap()
-        registry._running[process_service._key(chat, name)] = process_service.Background(
+    process_service.processes.adopt(
+        process_service.Background(
             name=name,
             command=command,
             cwd=running.cwd,
@@ -117,15 +107,9 @@ def _adopt(command: str, running: limits.StillRunning) -> str:
             started=running.started,
             pgid=pgid,
             read_to=running.read_to,
-            conversation_id=chat,
+            conversation_id=session_context.current(),
         )
-    # The other session's edit makes the panel hear a process end the moment it does. Looked up
-    # rather than imported, so this keeps working whether or not that edit lands; without it the
-    # scheduler's thirty-second check reports the end instead.
-    announce = getattr(process_service, "_announce_when_it_ends", None)
-    if callable(announce):
-        announce(running.process, name, chat)
-    process_service._changed(chat)
+    )
     return name
 
 
@@ -148,6 +132,11 @@ def _adopt(command: str, running: limits.StillRunning) -> str:
         "ends it and what it started. Leave a server your person is using running, and say where "
         "it is. Test suites go to `check` tests. `nohup … &` is refused here. Nothing can answer a prompt either, so "
         "pass the flag that avoids the question (`-y`, `--yes`, `--no-input`) rather than hoping. "
+        "\n\nA TERMINAL — for what has to be answered, or has to stay open between commands: an SSH "
+        "session, a REPL, a login. `name` with `input` types a line into it and returns what it "
+        "printed, opening it the first time; `^C` sends the key. Your person sees it and can type "
+        "in it too: leave passwords and codes for them to enter there. Their own terminals are "
+        "private to them. "
         "\n\nWRITE A SCRIPT INSTEAD OF PIPING ONE IN, whenever you will do the same kind of thing "
         "twice, or anything that CHANGES a live system — a database, an accounting system, "
         "someone's account. Put it in `.kith/scratch/` and run it by name: a heredoc runs the "
@@ -167,7 +156,11 @@ def _adopt(command: str, running: limits.StillRunning) -> str:
         },
         "wait": {
             **INT,
-            "description": "With `name` alone: seconds to wait for it to finish first, up to 300.",
+            "description": "With `name` alone or with `input`: seconds to wait for it to finish first, up to 300.",
+        },
+        "input": {
+            **STR,
+            "description": "With `name`: a line to type into that terminal, sent with Return.",
         },
         "stop": {**BOOL, "description": "With `name`: end it and everything it started."},
     },
@@ -183,11 +176,25 @@ def shell(path: Path, args: dict):
     either way. The flag says up front what the hand-over decided afterwards. Following a named
     one and stopping it are the same registry's `check` and `stop`, so the group kill and the
     "since you last looked" read stay exactly what they were.
+
+    A terminal is the third thing a name can mean: a shell that is typed into (`terminals`).
     """
     from kith.tools import code
 
     command = str(args.get("command") or "").strip()
     name = str(args.get("name") or "").strip()
+    typed = str(args.get("input") or "")
+    if typed and not command and not args.get("stop"):
+        return _type(name, typed, args.get("wait"))
+    held = _terminal(name)
+    if held is not None and not command:
+        if args.get("stop"):
+            terminals.close(held)
+            return {"stopped": held.name, "note": "the terminal is closed"}
+        _wait_in(held, args.get("wait"))
+        return terminals.look(held)
+    if held is not None and held.open and args.get("background"):
+        return {"error": f"`{held.name}` is a terminal you have open. Give this another name."}
     if args.get("stop"):
         if not name:
             return {"error": "Say which one to stop: its `name`."}
@@ -196,7 +203,57 @@ def shell(path: Path, args: dict):
         return code.start_process(path, {"command": command, "name": name or _name_for(command)})
     if command:
         return _shell(command)
-    return code.check_process(path, {"name": name, "wait": args.get("wait")})
+    listed: dict = code.check_process(path, {"name": name, "wait": args.get("wait")})
+    his = [one for one in terminals.of(session_context.current()) if one.his]
+    if name or not his:
+        return listed
+    return {**listed, "terminals": [{"name": one.name, "alive": one.open, "busy": one.busy} for one in his]}
+
+
+def _terminal(name: str) -> Terminal | None:
+    """The terminal he opened in this conversation under that name."""
+    if not name:
+        return None
+    try:
+        return terminals.his(process_service._clean_name(name), session_context.current())
+    except process_service.ProcessError:
+        return None
+
+
+def _type(name: str, text: str, wait: object) -> dict:
+    from kith.domain import secrets
+
+    if not name:
+        return {"error": "Say which terminal: its `name`. A new name opens a new one."}
+    chat = session_context.current()
+    try:
+        name = process_service._clean_name(name)
+        running = process_service.processes.mine(chat) if chat else []
+        if any(one.name == name and one.running for one in running):
+            return {
+                "error": f"`{name}` was started with `background`, which has nowhere to type. Stop it and "
+                "run it again in a terminal, with `input`, if it has to be answered."
+            }
+        answer = terminals.enter(chat, name, text, _seconds(wait))
+    except (TerminalError, process_service.ProcessError) as exc:
+        return {"error": str(exc)}
+    answer |= _shown(answer["output"], None)
+    if secrets.carries_a_secret(text):
+        answer["remark"] = secrets.ADVICE
+    return answer
+
+
+def _seconds(wait: object) -> float | None:
+    """`wait` as a number of seconds, None when it was not given."""
+    try:
+        return min(300.0, float(str(wait))) if wait else None
+    except ValueError:
+        return None
+
+
+def _wait_in(held: Terminal, wait: object) -> None:
+    """Sit until what is running in a terminal has finished, if asked to."""
+    terminals.wait_for_prompt(held, _seconds(wait) or 0.0)
 
 
 def _name_for(command: str) -> str:
@@ -210,7 +267,7 @@ def _shell_mode(args: dict) -> str:
         return "stop"
     if str(args.get("command") or "").strip():
         return "background" if args.get("background") else ""
-    return "follow"
+    return "input" if args.get("input") else "follow"
 
 
 actions.MODES["shell"] = _shell_mode

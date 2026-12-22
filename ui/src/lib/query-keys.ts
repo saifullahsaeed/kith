@@ -90,6 +90,8 @@ export const keys = {
   question: (conversationId: string) => ["question", conversationId] as const,
   /** Long-running work started from this conversation. */
   processes: (conversationId: string) => ["processes", conversationId] as const,
+  /** This conversation's terminals, and the same long-running work, as the Terminal panel lists it. */
+  terminals: (conversationId: string) => ["terminals", conversationId] as const,
   /** The agents under one conversation, nested, with the chain above it — `GET …/agents`. Keyed by
    *  the conversation asked about, because the answer is that conversation's subtree: the sidebar
    *  asks about a root, an agent's own page about itself. */
@@ -184,7 +186,7 @@ export const STALE_ON: Record<ChangeKind, Stale[]> = {
   project: [["brain"], ["projects"], ["conversations"], ["timeline"]],
   // The inbox badge, and the board's own count of what is waiting on you.
   message: [["messages"], ["brain"], ["timeline"]],
-  process: [{ scoped: ["processes"] }],
+  process: [{ scoped: ["processes"] }, { scoped: ["terminals"] }],
   workspace: [["workspace"], ["workspace-search"]],
   // The panel marks which conversation is blocked on you, so a question opening or being answered
   // changes the list as much as it changes the card.

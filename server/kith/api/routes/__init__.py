@@ -33,6 +33,7 @@ from kith.api.routes import (  # noqa: F401 - imported for registration
     setup,
     showing,
     skills,
+    terminals,
     tuning,
     updates,
     voice,

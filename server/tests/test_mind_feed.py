@@ -53,6 +53,11 @@ def test_every_tool_reads_as_english() -> None:
     )
 
 
+#: Phrases for a way of using a tool rather than a tool: `shell` with `input` is drawn under this
+#: name (`tool-legacy.ts`), because typing into a terminal and running a command read differently.
+USES = {"type_in_terminal"}
+
+
 def test_the_table_has_no_entries_for_tools_that_do_not_exist() -> None:
     registered = {schema["function"]["name"] for schema in registry.schemas()}
     # A retired tool keeps its phrase on purpose. Transcripts outlive tools: every
@@ -65,7 +70,7 @@ def test_the_table_has_no_entries_for_tools_that_do_not_exist() -> None:
     # a rename: the old name keeps its phrase while the new one silently has none. A name in
     # ALIASES counts as accounted for too — the milestone tools went with nothing to translate
     # them into, so their names point at the nearest tool instead of being retired into one.
-    stale = sorted(phrased_tools() - registered - set(RETIRED) - set(ALIASES) - set(REMOVED))
+    stale = sorted(phrased_tools() - registered - set(RETIRED) - set(ALIASES) - set(REMOVED) - USES)
     assert not stale, f"tool-language.ts describes tools that no longer exist: {stale}"
 
 

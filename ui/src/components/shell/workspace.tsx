@@ -37,6 +37,7 @@ import { ChatPane } from "@/components/chat/chat-pane";
 import { ConductorTabs } from "@/components/chat/conductor-tabs";
 import { WorkPanel } from "@/components/chat/work-panel";
 import { ProjectFiles } from "@/components/chat/project-files";
+import { TerminalPanel } from "@/components/chat/terminal-panel";
 import { HistoryPanel } from "@/components/chat/history-panel";
 import { LayoutView } from "@/components/shell/layout/layout-view";
 import { useLayout } from "@/components/shell/layout/store";
@@ -677,6 +678,13 @@ export function Workspace({
           return (
             <ErrorBoundary where="The canvas" compact>
               <CanvasPanel host={tabKey({ surface: "chat", conversationId: ref.conversationId ?? "" })} />
+            </ErrorBoundary>
+          );
+
+        case "terminal":
+          return (
+            <ErrorBoundary where="The terminal" compact>
+              <TerminalPanel conversationId={ref.conversationId ?? conversationId} />
             </ErrorBoundary>
           );
 

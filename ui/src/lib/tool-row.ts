@@ -321,7 +321,9 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
       return parts.join(" · ") || (r.ok ? "passed" : "");
     }
     case "start_process":
+    case "type_in_terminal":
     case "check_process": {
+      if (r.terminal) return r.alive ? s(r.note) : "ended";
       if (Array.isArray(r.running)) {
         const alive = r.running.filter((one) => isObj(one) && one.alive).length;
         return `${alive} running`;

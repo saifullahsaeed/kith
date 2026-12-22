@@ -320,7 +320,9 @@ export const ProcessCard: FC<{ value: Obj }> = ({ value }) => {
           {stopped
             ? `stopped after ${s(value.ranFor)}`
             : alive
-              ? `running · ${s(value.for)}`
+              ? value.terminal
+                ? s(value.note)
+                : `running · ${s(value.for)}`
               : value.exitCode !== undefined
                 ? `exited ${s(value.exitCode)} after ${s(value.for)}`
                 : "done"}

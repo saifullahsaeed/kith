@@ -382,6 +382,15 @@ describe("reading a merged call back as the old one", () => {
     });
   });
 
+  it("reads a line typed into a terminal as typing, not as a check on it", () => {
+    expect(legacyCall("shell", { name: "aws", input: "aws sso login" })).toEqual({
+      name: "type_in_terminal",
+      args: { name: "aws", input: "aws sso login" },
+    });
+    const back = ok({ name: "aws", terminal: true, alive: true, output: "", note: "back at the prompt" });
+    expect(digestOf("shell", { name: "aws", input: "ls" }, back)).toBe("back at the prompt");
+  });
+
   it("reads a shell call with no command and no name as checking on every process, as the server runs it", () => {
     expect(legacyCall("shell", {})).toEqual({ name: "check_process", args: {} });
     const listing = ok({ running: [{ name: "dev", alive: true }, { name: "db", alive: false }] });

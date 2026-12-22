@@ -182,6 +182,8 @@ export const TOOL: Record<string, { verb: string; of?: string; group: keyof type
   start_process: { verb: "started", of: "name", group: "shell" },
   check_process: { verb: "checked on", of: "name", group: "shell" },
   stop_process: { verb: "stopped", of: "name", group: "shell" },
+  // `shell` with `input`: a line typed into a terminal that stays open.
+  type_in_terminal: { verb: "typed in the terminal", of: "input", group: "shell" },
   // `process` became `shell` itself: a `shell` call with `background`, a bare `name` or `stop` reads
   // as the process tool it replaced (`tool-legacy.ts`).
   process: { verb: "looked after", of: "name", group: "shell" },

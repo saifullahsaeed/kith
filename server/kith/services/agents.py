@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kith.engine.run import processes as process_service
+from kith.engine.run import terminals as terminal_service
 from kith.infra.db import repositories as repo
 from kith.infra.workspace import worktrees
 from kith.infra.workspace.base import WorkspaceError
@@ -976,7 +977,10 @@ def end_what_it_runs(conversation_id: str) -> list[str]:
     found = row(conversation_id)
     if not found or not found.get("parent_id"):
         return []
-    return process_service.processes.stop_everything_of(conversation_id)
+    return [
+        *process_service.processes.stop_everything_of(conversation_id),
+        *terminal_service.terminals.close_all_of(conversation_id, his_only=True),
+    ]
 
 
 def close(handler_id: str, names: list[str], *, force: bool = False) -> dict:
@@ -1038,6 +1042,8 @@ def _close_one(found: dict) -> None:
     # `_halt` leaves a finished agent alone, but closing is for good: a done agent's dev server
     # outlived it by days, holding its port.
     end_what_it_runs(conversation_id)
+    # Yours on its page too: the folder they are in is about to go.
+    terminal_service.terminals.close_all_of(conversation_id)
     repo.conversations.set_agent(AGENT_DB_PATH, conversation_id, agent_state=CLOSED)
     branch = str(found.get("agent_branch") or "")
     worktree = str(found.get("agent_worktree") or "")

@@ -11,6 +11,8 @@ export type ConfirmOptions = {
   description?: string;
   /** The thing being acted on, quoted back so you can see what you're about to hit. */
   subject?: string;
+  /** A command about to run, shown whole: it scrolls rather than being cut to a few lines. */
+  code?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   /** Red confirm button + warning glyph. Default for deletes. */
@@ -71,6 +73,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 <p className="mt-3 line-clamp-4 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-ui leading-relaxed break-words text-muted-foreground">
                   {o.subject}
                 </p>
+              ) : null}
+              {o?.code ? (
+                <pre className="mt-3 max-h-64 overflow-auto rounded-lg border border-border/60 bg-muted/40 px-3 py-2 font-mono text-ui-sm leading-relaxed break-all whitespace-pre-wrap">
+                  {o.code}
+                </pre>
               ) : null}
             </div>
           </div>

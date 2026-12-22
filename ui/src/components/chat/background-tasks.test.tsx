@@ -8,7 +8,7 @@
  * The payload shape is copied from `processes.check()` with no name, which is what `/api/processes`
  * returns.
  */
-import { render, screen, waitFor } from "@/test/render";
+import { fireEvent, render, screen, waitFor } from "@/test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BackgroundTasks } from "./background-tasks";
@@ -36,6 +36,18 @@ describe("background tasks", () => {
     // The command, because a name chosen an hour ago does not always say what is running.
     expect(screen.getByText("pytest tests/")).toBeInTheDocument();
     expect(screen.getByText("12m")).toBeInTheDocument();
+  });
+
+  it("stops one, once you have said so", async () => {
+    answering({ running: [{ id: "p1", name: "dev", command: "npm run dev", alive: true, for: "2m" }] });
+    render(<BackgroundTasks conversationId="c-1" />);
+    const stopped = () =>
+      vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "DELETE").map(([url]) => url);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop dev" }));
+    expect(stopped()).toEqual([]);
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(stopped()).toEqual(["/api/terminals/p1"]));
   });
 
   it("says done rather than an elapsed time once it has exited", async () => {

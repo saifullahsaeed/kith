@@ -135,6 +135,15 @@ def _recover_interrupted_questions() -> None:
         print(f"[kith] recovered {recovered} unanswered question(s) from an interrupted turn")
 
 
+def _pick_up_background_commands() -> None:
+    """List again what an earlier run of the server left running, so it can be read and stopped."""
+    from kith.engine.run.processes import processes
+
+    found = processes.pick_up_what_is_still_running()
+    if found:
+        print(f"[kith] picked up {len(found)} background command(s) still running: {', '.join(found)}")
+
+
 def _retire_superseded_plugins() -> None:
     """Uninstall a plugin whose job Kith now does itself — the browser, today.
 
@@ -192,6 +201,7 @@ def create_app() -> APIFlask:
 
     if _owns_background():
         _recover_interrupted_questions()
+        _pick_up_background_commands()
         _retire_superseded_plugins()
         _start_background()
 

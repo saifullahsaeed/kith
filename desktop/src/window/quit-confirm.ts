@@ -27,6 +27,8 @@ import { getMainWindow } from "./window";
 export interface Running {
   chats: { title: string; working: boolean; agents: number }[];
   tasks: string[];
+  /** What each is running. */
+  terminals: string[];
 }
 
 /** Long enough for a busy server, short enough that Cmd+Q still feels like it did something. */
@@ -36,8 +38,9 @@ const NAMED = 5;
 
 type Row = Record<string, unknown>;
 
-/** Chats with a turn running or an agent busy, and background tasks that are still alive. */
-export function runningFrom(conversations: Row[], processes: Row[]): Running {
+/** Chats with a turn running or an agent busy, background tasks that are still alive, and terminals
+ *  with something running in them. One sitting at its prompt is not work. */
+export function runningFrom(conversations: Row[], processes: Row[], terminals: Row[] = []): Running {
   return {
     chats: conversations
       .map((one) => ({
@@ -47,6 +50,9 @@ export function runningFrom(conversations: Row[], processes: Row[]): Running {
       }))
       .filter((one) => one.working || one.agents > 0),
     tasks: processes.filter((one) => one.alive === true).map((one) => String(one.name ?? "task")),
+    terminals: terminals
+      .filter((one) => one.kind === "terminal" && one.busy === true)
+      .map((one) => String(one.command || one.name || "a terminal").replace(/\s+/g, " ")),
   };
 }
 
@@ -69,8 +75,8 @@ export function quitQuestion(running: Running | null, stopsWork: boolean): Messa
       detail: "Kith could not check whether anything is still running.",
     };
   }
-  const { chats, tasks } = running;
-  if (!chats.length && !tasks.length) {
+  const { chats, tasks, terminals } = running;
+  if (!chats.length && !tasks.length && !terminals.length) {
     return { ...options, defaultId: 0, message: "Quit Kith?", detail: "Nothing is running right now." };
   }
   const lines = chats.slice(0, NAMED).map((one) => {
@@ -83,6 +89,8 @@ export function quitQuestion(running: Running | null, stopsWork: boolean): Messa
     const more = tasks.length > NAMED ? ` and ${tasks.length - NAMED} more` : "";
     lines.push(`• ${plural(tasks.length, "background task")}: ${names}${more}`);
   }
+  for (const one of terminals.slice(0, NAMED)) lines.push(`• In a terminal: ${clipped(one)}`);
+  if (terminals.length > NAMED) lines.push(`• ${plural(terminals.length - NAMED, "more terminal")}`);
   return {
     ...options,
     type: "warning",
@@ -94,13 +102,15 @@ export function quitQuestion(running: Running | null, stopsWork: boolean): Messa
 }
 
 /** What quitting does to the work just listed. Background tasks run in a process group of their
- *  own and nothing stops them with the server, so they outlive the app whoever started it. */
-function consequence({ chats, tasks }: Running, stopsWork: boolean): string[] {
-  if (chats.length && !stopsWork) {
+ *  own and nothing stops them with the server, so they outlive the app whoever started it. A
+ *  terminal is held open by the server, and ends with it. */
+function consequence({ chats, tasks, terminals }: Running, stopsWork: boolean): string[] {
+  if ((chats.length || terminals.length) && !stopsWork) {
     return ["The Kith server runs separately, so this carries on after the app quits."];
   }
   return [
     ...(chats.length ? ["Quitting stops Kith in the middle of its work."] : []),
+    ...(terminals.length ? ["What is running in a terminal ends with the app."] : []),
     ...(tasks.length ? ["Background tasks keep running after the app quits."] : []),
   ];
 }
@@ -118,11 +128,17 @@ async function whatIsRunning(): Promise<Running | null> {
   try {
     // Asked now rather than taken from the tray: its state is a refresh behind, and reads a
     // server it cannot reach as "nothing running".
-    const [conversations, processes] = await Promise.all([
+    const [conversations, processes, terminals] = await Promise.all([
       read("/api/conversations?limit=200"),
       read("/api/processes"),
+      // A server from before there were terminals has none to lose.
+      read("/api/terminals").catch((): Row => ({})),
     ]);
-    return runningFrom((conversations.conversations ?? []) as Row[], (processes.running ?? []) as Row[]);
+    return runningFrom(
+      (conversations.conversations ?? []) as Row[],
+      (processes.running ?? []) as Row[],
+      (terminals.terminals ?? []) as Row[],
+    );
   } catch {
     return null;
   }

@@ -11,7 +11,7 @@ vi.mock("../server/server-process", () => ({ ownsServer: () => true }));
 
 import { quitQuestion, runningFrom } from "./quit-confirm";
 
-const nothing = { chats: [], tasks: [] };
+const nothing = { chats: [], tasks: [], terminals: [] };
 const chat = { title: "Whiteboard", working: true, agents: 0 };
 
 describe("what counts as still running", () => {
@@ -30,6 +30,15 @@ describe("what counts as still running", () => {
     expect(found.chats.map((one) => one.title)).toEqual(["Whiteboard", "Waiting on its agent"]);
     expect(found.tasks).toEqual(["preview"]);
   });
+
+  it("takes a terminal with something running in it, and not one at its prompt", () => {
+    const found = runningFrom([], [], [
+      { kind: "terminal", name: "Terminal", busy: true, command: "npm run dev" },
+      { kind: "terminal", name: "Terminal 2", busy: false, command: "ls" },
+      { kind: "process", name: "preview", busy: true, command: "vite" },
+    ]);
+    expect(found.terminals).toEqual(["npm run dev"]);
+  });
 });
 
 describe("what it asks", () => {
@@ -40,7 +49,7 @@ describe("what it asks", () => {
   });
 
   it("names the work, and makes Cancel what Return does", () => {
-    const asked = quitQuestion({ chats: [{ ...chat, agents: 2 }], tasks: ["preview"] }, true);
+    const asked = quitQuestion({ ...nothing, chats: [{ ...chat, agents: 2 }], tasks: ["preview"] }, true);
     expect(asked.message).toContain("still working");
     expect(asked.detail).toContain("Whiteboard (2 agents working)");
     expect(asked.detail).toContain("1 background task: preview");
@@ -51,6 +60,13 @@ describe("what it asks", () => {
   it("says work stops only when the server goes with the app", () => {
     expect(quitQuestion({ ...nothing, chats: [chat] }, true).detail).toContain("Quitting stops Kith");
     expect(quitQuestion({ ...nothing, chats: [chat] }, false).detail).toContain("carries on after the app quits");
+  });
+
+  it("says a terminal ends with the app, unless the server stays", () => {
+    const running = { ...nothing, terminals: ["npm run dev"] };
+    expect(quitQuestion(running, true).detail).toContain("In a terminal: npm run dev");
+    expect(quitQuestion(running, true).detail).toContain("ends with the app");
+    expect(quitQuestion(running, false).detail).toContain("carries on after the app quits");
   });
 
   it("says background tasks outlive the app, which they do whoever owns the server", () => {

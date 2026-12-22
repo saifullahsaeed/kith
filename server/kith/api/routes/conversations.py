@@ -5,6 +5,7 @@ from __future__ import annotations
 from flask import jsonify, request
 
 from kith.api.blueprint import api
+from kith.engine.run.terminals import terminals
 from kith.infra.db import repositories as repo
 from kith.services import agents, conversations
 from kith.settings import AGENT_DB_PATH
@@ -179,5 +180,7 @@ def set_conversation_project(conversation_id: str):
 def delete_conversation(conversation_id: str):
     purge = str(request.args.get("purge", "")).lower() in ("1", "true", "yes")
     agents.forget(conversation_id)
+    # A shell in a chat that is gone is one nobody can get back to.
+    terminals.close_all_of(conversation_id)
     conversations.delete(AGENT_DB_PATH, conversation_id, keep_file=not purge)
     return jsonify({"ok": True, "purged": purge})

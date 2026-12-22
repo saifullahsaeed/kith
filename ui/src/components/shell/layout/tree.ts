@@ -47,6 +47,8 @@ export type SurfaceId =
   | "files"
   /* The designs he showed in this chat, beside it — the board that used to cover the window. */
   | "canvas"
+  /* The shells open in this chat, yours and his, and what he left running. */
+  | "terminal"
   /* Every plugin surface, under one member.
    *
    * Not `SurfaceId = string`, and not a member per plugin. Widening to `string` produces **zero**
@@ -151,7 +153,7 @@ export type Edge = "left" | "right" | "top" | "bottom" | "center";
  *
  * `board` and `settings` are deliberately absent — they are about Kith, not about a chat.
  */
-export const BOUND: ReadonlySet<SurfaceId> = new Set(["work", "context", "browser", "files", "canvas", "plugin"]);
+export const BOUND: ReadonlySet<SurfaceId> = new Set(["work", "context", "browser", "files", "canvas", "terminal", "plugin"]);
 
 /**
  * The surfaces that are not panes at all, and cannot be put in this tree.

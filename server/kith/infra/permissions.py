@@ -672,6 +672,19 @@ def check_command(command: str, root: Path, purpose: str = "") -> Decision:
     return Decision(True)
 
 
+def second_look(command: str) -> str:
+    """What a command would do that cannot be taken back, or "" for an ordinary one.
+
+    For a command the *person* is running with a click. Not a permission — it is their machine —
+    but a block in a reply can run off the edge of its box, and these are the ones worth reading
+    whole first. The same list Kith himself is asked about, plus any delete.
+    """
+    for pattern, description in _DANGEROUS:
+        if pattern.search(command):
+            return description
+    return "deleting files" if command_intent(command) == "delete" else ""
+
+
 def spawn_signature(owner: str, command: str, args, env_keys, *, seal: str = "open", reach: str = "") -> str:
     """What a person is saying yes to when they let a program act for him.
 

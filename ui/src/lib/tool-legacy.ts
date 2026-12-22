@@ -124,6 +124,7 @@ function shellCall(args: Args): Call | null {
   const name = String(args.name ?? "").trim();
   const flags = (one: Args) => swap(swap(one, "stop"), "background");
   if (args.stop) return { name: "stop_process", args: flags(swap(args, "command")) };
+  if (!command && args.input) return { name: "type_in_terminal", args: flags(swap(args, "command")) };
   if (!command) return { name: "check_process", args: flags(swap(args, "command")) };
   if (args.background) {
     return { name: "start_process", args: flags(name ? args : { ...args, name: nameFor(command) }) };

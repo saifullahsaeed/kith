@@ -16,12 +16,19 @@ banner every time is how a watcher fills a context.
 **Named, not numbered.** A model handles `dev-server` far better than it handles `p3`, and
 the name is also the thing that stops it starting four copies: starting a name that is
 already running says so instead.
+
+**Written down, so a restart does not lose them.** They run in their own group and outlive the
+server on purpose, and the list of them was in memory only: after a restart a dev server from
+yesterday still held its port and nothing in Kith could see it, let alone stop it. Each one now
+has a record beside its log, and `pick_up_what_is_still_running` reads them back at startup.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import secrets
 import signal
 import subprocess
 import threading
@@ -51,8 +58,32 @@ FINISHED_PREVIEW_CHARS = 6_000
 STOP_GRACE = 3.0
 
 
+#: What `poll` answers for a process picked up from an earlier server once it has ended. It was not
+#: this server's child, so its exit code went to nobody.
+UNKNOWN = -999
+
+
 class ProcessError(Exception):
     """The process could not be started, found, or stopped."""
+
+
+class PickedUp:
+    """A process an earlier run of the server started: the parts of `Popen` this module uses, for
+    something that is not our child."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def poll(self) -> int | None:
+        return UNKNOWN if _group_is_empty(self.pid) else None
+
+    def wait(self, timeout: float | None = None) -> int:
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired("", timeout or 0)
+            time.sleep(0.5 if deadline is None else 0.05)
+        return UNKNOWN
 
 
 @dataclass
@@ -60,7 +91,7 @@ class Background:
     name: str
     command: str
     cwd: str
-    process: subprocess.Popen
+    process: subprocess.Popen | PickedUp
     log: Path
     started: float
     #: The process group, captured at spawn rather than looked up when stopping.
@@ -83,6 +114,8 @@ class Background:
     #: ever.
     _reported: bool = field(default=False, repr=False)
     _stopped: bool = field(default=False, repr=False)
+    #: What the interface calls it. A name is only unique within its chat.
+    id: str = field(default_factory=lambda: f"p{secrets.token_hex(6)}")
 
     @property
     def running(self) -> bool:
@@ -90,7 +123,49 @@ class Background:
 
     @property
     def exit_code(self) -> int | None:
-        return self.process.poll()
+        """Its exit code; None while it runs, and for one from an earlier run of the server, whose
+        ending nobody was told."""
+        code = self.process.poll()
+        return None if code == UNKNOWN else code
+
+    @property
+    def ending(self) -> str:
+        """How it ended, for a sentence that starts "it has"."""
+        if self._stopped:
+            return "been stopped by your person"
+        code = self.process.poll()
+        if code == UNKNOWN:
+            return "ended (it outlived a restart, so its exit code is not known)"
+        return "finished" if code == 0 else f"exited with code {code}"
+
+    def since(self, position: int, limit: int) -> tuple[int, bytes]:
+        """What its log holds from `position` on, for the panel. Moves nobody's place in it."""
+        try:
+            size = self.log.stat().st_size
+            start = min(max(0, position), size)
+            with self.log.open("rb") as handle:
+                handle.seek(start)
+                return start, handle.read(limit)
+        except OSError:
+            return 0, b""
+
+    def public(self) -> dict[str, Any]:
+        code = self.exit_code
+        return {
+            "id": self.id,
+            "name": self.name,
+            "kind": "process",
+            "by": "kith",
+            "conversation": self.conversation_id,
+            "cwd": self.cwd,
+            "command": self.command,
+            "ran": "",
+            "alive": self.running,
+            "busy": self.running,
+            "startedAt": self.started,
+            "exitCode": code,
+            "stopped": self._stopped,
+        }
 
     def tail(self, limit: int = MAX_CHUNK) -> tuple[str, int]:
         """The end of the log, regardless of what has already been read.
@@ -247,15 +322,17 @@ class Processes:
                 pgid = os.getpgid(process.pid)
             except OSError:
                 pgid = process.pid  # start_new_session makes it its own leader anyway
-            self._running[_key(_current_conversation(), wanted)] = Background(
-                name=wanted,
-                command=command,
-                cwd=str(here),
-                process=process,
-                log=log,
-                started=time.time(),
-                pgid=pgid,
-                conversation_id=_current_conversation(),
+            self._enter(
+                Background(
+                    name=wanted,
+                    command=command,
+                    cwd=str(here),
+                    process=process,
+                    log=log,
+                    started=time.time(),
+                    pgid=pgid,
+                    conversation_id=_current_conversation(),
+                )
             )
 
         # A command that is going to fail — a typo, a missing binary, a port in use — usually
@@ -265,6 +342,86 @@ class Processes:
         time.sleep(0.4)
         _changed(_current_conversation())
         return self.check(wanted, told=False)
+
+    def _enter(self, one: Background) -> None:
+        """Put one in the registry, in place of a finished one by that name, and write it down."""
+        key = _key(one.conversation_id, one.name)
+        before = self._running.get(key)
+        if before is not None and before.log != one.log:
+            _forget(before)
+        self._running[key] = one
+        _remember(one)
+
+    def adopt(self, one: Background) -> None:
+        """Take on a command that is already running: one `shell` started that outlived its wait.
+
+        Whatever the count. `MAX_RUNNING` stops a loop from starting servers; this was started
+        already, and stopping it would throw away the work this exists to keep.
+        """
+        with self._lock:
+            self._reap()
+            self._enter(one)
+        _announce_when_it_ends(one.process, one.name, one.conversation_id)
+        _changed(one.conversation_id)
+
+    def get(self, process_id: str) -> Background | None:
+        """The one the interface means by that id."""
+        with self._lock:
+            return next((one for one in self._running.values() if one.id == process_id), None)
+
+    def stopped_by_the_person(self, one: Background) -> None:
+        """End one because the person pressed Stop on it.
+
+        Unlike `stop` it stays listed, so the next time he looks he reads that they stopped it
+        rather than that no such process exists. Nothing wakes him over it: they know.
+        """
+        if one.running:
+            one._stopped = True
+        one._reported = True
+        _terminate(one.process, one.pgid)
+        _forget(one)
+        _changed(one.conversation_id)
+
+    def dismiss(self, one: Background) -> None:
+        """Take a finished one off the list."""
+        with self._lock:
+            if not one.running:
+                self._running.pop(_key(one.conversation_id, one.name), None)
+        _forget(one)
+        _changed(one.conversation_id)
+
+    def pick_up_what_is_still_running(self) -> list[str]:
+        """Put back what an earlier run of the server started and is still going. Their names.
+
+        A process id alone proves nothing days later — the number is handed out again — so the
+        leader's own start time has to match the one written down.
+        """
+        found = []
+        for record in _folder().glob("*.json"):
+            try:
+                held = json.loads(record.read_text())
+                pid, started = int(held["pid"]), float(held["started"])
+                one = Background(
+                    name=str(held["name"]),
+                    command=str(held["command"]),
+                    cwd=str(held["cwd"]),
+                    process=PickedUp(pid),
+                    log=Path(str(held["log"])),
+                    started=started,
+                    pgid=pid,
+                    conversation_id=str(held["conversation"]),
+                )
+            except (OSError, ValueError, KeyError, TypeError):
+                record.unlink(missing_ok=True)
+                continue
+            if abs(_started_at(pid) - started) > 5:
+                record.unlink(missing_ok=True)
+                continue
+            with contextlib.suppress(OSError):
+                one.read_to = one.log.stat().st_size
+            self.adopt(one)
+            found.append(one.name)
+        return found
 
     def wait(self, name: str, seconds: float, conversation_id: str | None = None) -> None:
         """Block until that process has ended, or ``seconds`` have passed.
@@ -307,6 +464,7 @@ class Processes:
                             "name": one.name,
                             "command": one.command,
                             "alive": one.running,
+                            "stopped": one._stopped,
                             "for": _ago(one.started),
                             # And the raw start, so a panel can count the minutes itself.
                             #
@@ -317,6 +475,7 @@ class Processes:
                             # last timer in the app with a real reason behind it. With the
                             # timestamp, the data is pushed and the clock is local.
                             "startedAt": one.started,
+                            "id": one.id,
                         }
                         for one in self.mine(conversation_id)
                     ]
@@ -346,8 +505,9 @@ class Processes:
                 result["skipped"] = f"{skipped} earlier characters not shown"
             if not alive:
                 result["exitCode"] = found.exit_code
-                ending = "finished" if found.exit_code == 0 else f"exited with code {found.exit_code}"
-                result["note"] = f"it has {ending} — {'the end of' if replayed else 'this is'} its output"
+                result["note"] = (
+                    f"it has {found.ending} — {'the end of' if replayed else 'this is'} its output"
+                )
                 # Seen finishing, so there is nothing left to tell anyone. Without this the
                 # conversation is woken anyway once its turn ends, and pays for a whole turn to
                 # say so: a test run read here at 11:36 woke the chat at 11:38 to re-send 349k
@@ -392,6 +552,7 @@ class Processes:
                 known = ", ".join(one.name for one in self.mine()) or "nothing"
                 raise ProcessError(f"no background process called `{name}` — running: {known}")
             self._running.pop(_key(found.conversation_id, found.name), None)
+        _forget(found)
 
         already = not found.running
         # Terminated either way. "The direct child has exited" is not the same as "nothing is
@@ -431,6 +592,7 @@ class Processes:
             mine = [one for one in self._running.values() if one.conversation_id == conversation_id]
             for one in mine:
                 self._running.pop(_key(one.conversation_id, one.name), None)
+                _forget(one)
         ended = [one.name for one in mine if one.running]
         for one in mine:
             with contextlib.suppress(Exception):
@@ -446,6 +608,7 @@ class Processes:
             everything = list(self._running.values())
             self._running.clear()
         for one in everything:
+            _forget(one)
             with contextlib.suppress(Exception):
                 _terminate(one.process, one.pgid)
         for conversation_id in {one.conversation_id for one in everything}:
@@ -480,7 +643,7 @@ def _group_is_empty(pgid: int) -> bool:
     return False
 
 
-def _terminate(process: subprocess.Popen, pgid: int) -> None:
+def _terminate(process: subprocess.Popen | PickedUp, pgid: int) -> None:
     """Stop a process and everything it started.
 
     Waiting on the direct child is not enough, and this cost a leaked dev server to learn.
@@ -542,12 +705,56 @@ def _log_path(name: str, conversation_id: str = "") -> Path:
     A conversation id is already filename-safe (`20260812-144708094-4fdf58`). Unscoped keeps the bare
     name, so a process started outside a chat still lands where it always did.
     """
+    stem = f"{conversation_id}-{name}" if conversation_id else name
+    return _folder() / f"{stem}.log"
+
+
+def _folder() -> Path:
     from kith.infra import workspace as sandbox
 
     folder = Path(sandbox.internal()) / "processes"
     folder.mkdir(parents=True, exist_ok=True)
-    stem = f"{conversation_id}-{name}" if conversation_id else name
-    return folder / f"{stem}.log"
+    return folder
+
+
+def _record(one: Background) -> Path:
+    return one.log.with_suffix(".json")
+
+
+def _remember(one: Background) -> None:
+    """Write down what a later run of the server needs to find this again. Not a reason to fail
+    starting it: without the record it is only as lost as every one of them used to be."""
+    held = {
+        "pid": one.pgid,
+        "started": one.started,
+        "name": one.name,
+        "command": one.command,
+        "cwd": one.cwd,
+        "log": str(one.log),
+        "conversation": one.conversation_id,
+    }
+    with contextlib.suppress(OSError):
+        _record(one).write_text(json.dumps(held))
+
+
+def _forget(one: Background) -> None:
+    with contextlib.suppress(OSError):
+        _record(one).unlink(missing_ok=True)
+
+
+def _started_at(pid: int) -> float:
+    """When a process started, in unix seconds; 0 when there is none by that number."""
+    try:
+        said = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env={**os.environ, "LC_ALL": "C"},
+        ).stdout.strip()
+        return time.mktime(time.strptime(said, "%a %b %d %H:%M:%S %Y")) if said else 0.0
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
 
 
 def _ago(started: float) -> str:
@@ -573,7 +780,7 @@ def _changed(conversation_id: str = "") -> None:
         pass
 
 
-def _announce_when_it_ends(process: subprocess.Popen, name: str, conversation_id: str) -> None:
+def _announce_when_it_ends(process: subprocess.Popen | PickedUp, name: str, conversation_id: str) -> None:
     """Publish a `process` change the moment this process exits.
 
     Before this, an exit was published only from `finished_since_last_look`, on the scheduler's
@@ -677,7 +884,7 @@ def finished_since_last_look() -> dict[str, list[str]]:
         if not background.conversation_id:
             continue  # nowhere to report to
         code = background.exit_code
-        how = "finished" if code == 0 else f"failed with exit code {code}"
+        how = "finished" if code == 0 else f"failed with exit code {code}" if code else background.ending
         note = f"The background task `{background.name}` ({background.command}) {how}."
         note += _finished_output(background)
         by_chat.setdefault(background.conversation_id, []).append(note)

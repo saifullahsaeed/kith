@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Activity, FolderTree, Globe, Maximize2, Minimize2, Palette, Plus, X, type LucideIcon } from "lucide-react";
+import {
+  Activity,
+  FolderTree,
+  Globe,
+  Maximize2,
+  Minimize2,
+  Palette,
+  Plus,
+  SquareTerminal,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 
 import { fetchProcesses } from "@/components/chat/background-tasks";
 import { useLayout } from "@/components/shell/layout/store";
@@ -14,6 +25,7 @@ import { useColumnWiden } from "@/lib/column";
 import { useCanvasHost } from "@/lib/design/canvas-panel";
 import { indexSettled, pluginSurfaces, watchPluginSurfaces, type PluginSurface } from "@/lib/plugin-index";
 import { keys } from "@/lib/query-keys";
+import { fetchSessions, useFront } from "@/lib/terminals";
 import { cn } from "@/lib/utils";
 
 /**
@@ -27,7 +39,7 @@ import { cn } from "@/lib/utils";
  * **Tabs, not a stack.** It used to stack every attached panel and share the height between
  * them, so a Browser with nothing loaded took half the column from the Work panel beside it, and
  * three open panels were three slivers. Now the column is one surface at full height and a 44px
- * row above it: Activity · Browser · Canvas · Files, a dot on a tab with something live
+ * row above it: Activity · Browser · Canvas · Files · Terminal, a dot on a tab with something live
  * in it, and a button that opens the column across the whole tab.
  *
  * A tab is shown by *attaching* its surface — the same `attach` the header button and the store's
@@ -126,10 +138,14 @@ function slotOf(key: string): Slot | null {
   if (key === "browser" || key.startsWith("browser@")) return "browser";
   if (key === "files" || key.startsWith("files@")) return "files";
   if (key === "canvas" || key.startsWith("canvas@")) return "canvas";
+  if (key === "terminal" || key.startsWith("terminal@")) return "terminal";
   const plugin = /^plugin:([^/@#]+)\/([^/@#]+)/.exec(key);
   if (plugin) return `plugin:${plugin[1]}/${plugin[2]}`;
   return null;
 }
+
+/** The slots that have a tab of their own in the row, or — Context — none at all. */
+const CORE: ReadonlySet<string> = new Set(["activity", "context", "browser", "files", "canvas", "terminal"]);
 
 /** The Browser's entry in the set of what a turn is using. Not a plugin id — those have no `@` —
  *  so it can never be confused with one. */
@@ -238,6 +254,14 @@ export function Companions({
     const shownCanvas = panels.find((one) => slotOf(one.key) === "canvas");
     if (shownCanvas) setPicked(shownCanvas.key);
   }
+  /* And for a terminal: a command run from a reply is watched where it runs. */
+  const terminalAsked = useFront(hostKey).asked;
+  const [terminalSeen, setTerminalSeen] = useState(terminalAsked);
+  if (terminalSeen !== terminalAsked) {
+    setTerminalSeen(terminalAsked);
+    const shownTerminal = panels.find((one) => slotOf(one.key) === "terminal");
+    if (shownTerminal) setPicked(shownTerminal.key);
+  }
   /* The column taking the whole tab: this row's button, his `full: true` on a show, or the
    * canvas's own toggle. Shared through `lib/column.ts` so they all agree, and unstored on
    * purpose: a tab that came back from storage already filled by a panel would read as a tab
@@ -343,7 +367,7 @@ export function Companions({
     ...panels
       .filter((one) => {
         const slot = slotOf(one.key);
-        return slot !== "activity" && slot !== "context" && slot !== "browser" && slot !== "files" && slot !== "canvas";
+        return !CORE.has(slot ?? "");
       })
       .map((one): Tab => {
         const slot = slotOf(one.key) ?? "";
@@ -365,6 +389,12 @@ export function Companions({
       label: "Files",
       panel: bySlot("files"),
       attach: bound ? { surface: "files", conversationId } : undefined,
+    },
+    {
+      id: "terminal",
+      label: "Terminal",
+      panel: bySlot("terminal"),
+      attach: bound ? { surface: "terminal", conversationId } : undefined,
     },
   ];
   /** What "+" offers: every enabled plugin surface about a chat that is not open here yet. */
@@ -548,6 +578,10 @@ function LiveRow({
     queryKey: keys.processes(conversationId),
     queryFn: () => fetchProcesses(conversationId),
   });
+  const { data: sessions = [] } = useQuery({
+    queryKey: keys.terminals(conversationId),
+    queryFn: () => fetchSessions(conversationId),
+  });
   // The chat's own record, for its title when the column is full width. A cache read only — see
   // the same lookup in `WorkPanel` for why this key must never be fetched from here.
   const { data: detail } = useQuery({
@@ -594,6 +628,12 @@ function LiveRow({
           : { ...tab, disabled: true, title: "No designs in this chat yet — the canvas opens once he shows you some" };
       case "files":
         return { ...tab, title: "This chat's project files" };
+      case "terminal":
+        return {
+          ...tab,
+          title: "Run commands in this chat's folder",
+          live: sessions.some((one) => one.busy) ? "working" : null,
+        };
       default:
         return tab.plugin ? { ...tab, live: using.has(tab.plugin) && turnLive ? "working" : null } : tab;
     }
@@ -609,6 +649,7 @@ const TAB_ICONS: Record<string, LucideIcon> = {
   browser: Globe,
   canvas: Palette,
   files: FolderTree,
+  terminal: SquareTerminal,
 };
 
 function TabRow({ tabs, more, onCloseTab, shown, expanded, widthInPanel, onPick, onExpand, onCloseAll, about }: RowProps) {
@@ -640,7 +681,7 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, widthInPanel, onPick,
   };
 
   return (
-    <div className="border-border flex h-bar shrink-0 items-center gap-1 border-b px-2">
+    <div className="border-border @container flex h-bar shrink-0 items-center gap-1 border-b px-2">
       <div
         ref={list}
         role="tablist"
@@ -672,7 +713,9 @@ function TabRow({ tabs, more, onCloseTab, shown, expanded, widthInPanel, onPick,
                 tab.closable && "pe-7",
               )}
             >
-              {Icon ? <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden /> : null}
+              {/* The names are what the row is for, so at the width it opens at the icons make way
+                  rather than the last tab's name. */}
+              {Icon ? <Icon className="size-3.5 shrink-0 opacity-80 @max-[31rem]:hidden" aria-hidden /> : null}
               {tab.label}
               {tab.live ? (
                 <span

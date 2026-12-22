@@ -154,7 +154,7 @@ describe("the Browser tab", () => {
       ),
     );
     const tabs = screen.getAllByRole("tab").map((one) => one.textContent);
-    expect(tabs).toEqual(["Activity", "Browser", "Canvas", "Files"]);
+    expect(tabs).toEqual(["Activity", "Browser", "Canvas", "Files", "Terminal"]);
     expect(screen.queryByRole("button", { name: "Close Browser" })).toBeNull();
   });
 });
@@ -180,6 +180,7 @@ describe("the Files tab", () => {
       "Browser",
       "Canvas",
       "Files",
+      "Terminal",
     ]);
   });
 });
@@ -204,6 +205,7 @@ describe("the Canvas tab", () => {
       "Browser",
       "Canvas",
       "Files",
+      "Terminal",
     ]);
   });
 

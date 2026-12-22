@@ -1160,6 +1160,7 @@ function keyedCard(name: string, args: Args, result: unknown): ReactNode | null 
     case "start_process":
     case "check_process":
     case "stop_process":
+    case "type_in_terminal":
       return object ? <ProcessCard value={object} /> : null;
     case "list_schedules":
     case "list_reminders":

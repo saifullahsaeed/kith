@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { Square } from "lucide-react";
 
+import { showTerminal } from "@/components/chat/terminal-panel";
+import { useConfirm } from "@/components/ui/confirm";
+import { IconButton } from "@/components/ui/icon-button";
 import { ago, useNow } from "@/hooks/use-now";
+import { useFileHost } from "@/lib/file-panel";
 import { keys } from "@/lib/query-keys";
+import { endSession } from "@/lib/terminals";
 import { cn } from "@/lib/utils";
 
 /**
@@ -15,9 +21,9 @@ import { cn } from "@/lib/utils";
  * Scoped to this conversation. Two projects are two chats, and listing every session's work would
  * show you a suite you cannot explain, stop, or take credit for.
  *
- * Read-only. Starting and stopping stay his, through the tools: a process he started and you killed
- * is a turn carrying on against a world that changed under it. (The design draws Stop and Open on
- * this card; there is no route for either, and adding one is that decision reopened, not styling.)
+ * A row opens what it has printed in the Terminal tab, and Stop ends it. Both used to be his alone,
+ * on the reasoning that a process you killed is a turn carrying on against a world that changed
+ * under it. He is told now: the next time he looks at it, it says you stopped it.
  */
 
 export interface Task {
@@ -28,6 +34,9 @@ export interface Task {
   for: string;
   /** Unix seconds. What lets the elapsed time be counted here instead of re-fetched. */
   startedAt?: number;
+  /** What the Terminal tab calls it. Absent from a server that has no terminals yet. */
+  id?: string;
+  stopped?: boolean;
 }
 
 /** This conversation's processes, from `/api/processes`. Shared with the companion's tab row,
@@ -52,6 +61,18 @@ export function BackgroundTasks({ conversationId }: { conversationId?: string })
    * `startedAt` now, so the data is pushed and the counting is local. A clock, not a poll: see
    * hooks/use-now.ts. */
   const now = useNow(30_000);
+  const host = useFileHost()?.host ?? "";
+  const confirm = useConfirm();
+  const stop = async (task: Task) => {
+    const sure = await confirm({
+      title: `Stop ${task.name}?`,
+      description: "Kith started it. He will see that you stopped it.",
+      code: task.command,
+      confirmLabel: "Stop",
+      destructive: true,
+    });
+    if (sure && task.id) await endSession(task.id).catch(() => {});
+  };
 
   if (!tasks.length) return null;
 
@@ -74,25 +95,36 @@ export function BackgroundTasks({ conversationId }: { conversationId?: string })
               task.alive ? "bg-roam" : "bg-muted-foreground/40",
             )}
           />
-          <span className="flex min-w-0 flex-1 flex-col gap-px">
-            <span className="truncate text-ui">{task.name}</span>
+          <button
+            type="button"
+            disabled={!task.id || !host}
+            onClick={() => task.id && showTerminal(host, task.id)}
+            title="Show what it has printed"
+            className="focus-visible:ring-ring flex min-w-0 flex-1 flex-col gap-px rounded-sm text-start enabled:cursor-pointer focus-visible:ring-2 focus-visible:outline-none"
+          >
+            <span className="max-w-full truncate text-ui">{task.name}</span>
             {/* The command, because a name you chose an hour ago is not always enough to say
                 what is actually running. */}
-            <code className="truncate font-mono text-ui-xs text-muted-foreground/80">
-              <span>{task.command}</span>
-              {" · "}
+            <code className="flex max-w-full gap-[1ch] font-mono text-ui-xs text-muted-foreground/80">
+              <span className="truncate">{task.command}</span>
+              <span aria-hidden>·</span>
               {task.alive ? (
-                <>
+                <span className="shrink-0">
                   up{" "}
                   {/* `startedAt` when the server sent one, and its own sentence otherwise — a
                       running process from a server that predates the field still reads right. */}
                   <span>{task.startedAt ? ago(task.startedAt, now) : task.for}</span>
-                </>
+                </span>
               ) : (
-                <span>done</span>
+                <span className="shrink-0">{task.stopped ? "you stopped it" : "done"}</span>
               )}
             </code>
-          </span>
+          </button>
+          {task.id && task.alive ? (
+            <IconButton size="xs" label={`Stop ${task.name}`} onClick={() => void stop(task)}>
+              <Square />
+            </IconButton>
+          ) : null}
         </div>
       ))}
     </section>

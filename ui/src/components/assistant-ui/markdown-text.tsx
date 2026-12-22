@@ -15,11 +15,13 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { MarkdownPicture } from "@/components/assistant-ui/inline-picture";
 import { MermaidBlock } from "@/components/assistant-ui/mermaid-diagram";
+import { RunBlock } from "@/components/assistant-ui/run-block";
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { WideTable } from "@/components/ui/wide-table";
 import { copyText, linkTarget, looksLikeHisFile, useOpenable } from "@/lib/files";
 import { useOpenFile } from "@/lib/file-panel";
 import { grammarFor, highlight } from "@/lib/highlight";
+import { hasClosed, isShell } from "@/lib/terminals";
 import { cn } from "@/lib/utils";
 
 /** A ```mermaid fence is a picture, not a listing — see `mermaid-diagram.tsx`.
@@ -72,6 +74,13 @@ export const MarkdownText = memo(MarkdownTextImpl);
  */
 const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
   const [isCopied, setIsCopied] = useState(false);
+  // The turn rather than the part: a part's own status never reads "running" here.
+  const writing = useAuiState(
+    (s) =>
+      (s.message.status?.type === "running" || (s.thread.isRunning && s.message.isLast)) &&
+      s.part.type === "text" &&
+      !hasClosed(code, s.part.text),
+  );
   const onCopy = () => {
     if (!code || isCopied) return;
     void copyText(code).then((ok) => {
@@ -86,10 +95,14 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
       <span className="aui-code-header-language text-muted-foreground font-medium lowercase">
         {language}
       </span>
-      <TooltipIconButton tooltip="Copy" onClick={onCopy}>
-        {!isCopied && <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />}
-        {isCopied && <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />}
-      </TooltipIconButton>
+      <span className="flex min-w-0 items-center gap-1">
+        {/* Not until it has all arrived: half a command is a different command. */}
+        {code && !writing && isShell(language) ? <RunBlock code={code} /> : null}
+        <TooltipIconButton tooltip="Copy" onClick={onCopy}>
+          {!isCopied && <CopyIcon className="animate-in zoom-in-75 fade-in duration-150" />}
+          {isCopied && <CheckIcon className="animate-in zoom-in-50 fade-in duration-200 ease-out" />}
+        </TooltipIconButton>
+      </span>
     </div>
   );
 };

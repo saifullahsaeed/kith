@@ -17,6 +17,7 @@ import {
   Scroll,
   Settings,
   Square,
+  SquareTerminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -66,6 +67,8 @@ export const SURFACES: Record<SurfaceId, Surface> = {
   browser: { title: "Browser", icon: Globe, minWidth: 480 },
   files: { title: "Files", icon: FolderOpen, minWidth: 280 },
   canvas: { title: "Canvas", icon: Palette, minWidth: 320 },
+  /* 80 columns at the panel's type size, which is what most programs lay themselves out for. */
+  terminal: { title: "Terminal", icon: SquareTerminal, minWidth: 320 },
   /* The placeholder every plugin surface resolves through when its own declaration is not
    * (yet) known. A real static key, which is what keeps the four `SURFACES[...]` derefs safe by
    * construction rather than by a guard someone could forget — see `SurfaceId` in `tree.ts`. */

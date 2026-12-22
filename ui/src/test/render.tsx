@@ -2,7 +2,8 @@
  * `render`, with the things every screen in this app is mounted inside.
  *
  * Server state lives in one cache now, so a component that reads any of it needs a
- * `QueryClientProvider` above it — and a test that renders one without gets "No QueryClient set"
+ * `QueryClientProvider` above it, and anything that asks before it acts needs the dialog that does
+ * the asking — and a test that renders one without gets "No QueryClient set"
  * rather than a failed assertion, which says nothing about the component. Re-exporting a wrapped
  * `render` means a test file says what it is testing and nothing about the plumbing.
  *
@@ -15,6 +16,8 @@
 import type { ReactElement, ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render as base, type RenderOptions } from "@testing-library/react";
+
+import { ConfirmProvider } from "@/components/ui/confirm";
 
 export function testQueryClient(): QueryClient {
   return new QueryClient({
@@ -31,7 +34,9 @@ export function render(
 ) {
   const { client = testQueryClient(), ...rest } = options;
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      <ConfirmProvider>{children}</ConfirmProvider>
+    </QueryClientProvider>
   );
   return { client, ...base(ui, { wrapper: Wrapper, ...rest }) };
 }

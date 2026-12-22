@@ -33,6 +33,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { PaneShowing } from "@/lib/pane-showing";
 import { cn } from "@/lib/utils";
 
 import {
@@ -1319,7 +1320,7 @@ function PaneBody({ showing, children }: { showing: boolean; children: ReactNode
       )}
       inert={!showing}
     >
-      {children}
+      <PaneShowing.Provider value={showing}>{children}</PaneShowing.Provider>
     </div>
   );
 }
