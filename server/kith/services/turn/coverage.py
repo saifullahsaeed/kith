@@ -47,7 +47,7 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
-from kith.domain.tooling import many
+from kith.domain.tooling import file_and_lines, many
 
 #: The one tool whose output is a file, line by line.
 READ = "read_file"
@@ -257,5 +257,7 @@ def _key(path: str) -> str:
     function of the messages is what lets `history._settle_pointers` re-ask this question later
     and get the same answer. A file spelled once relative and once absolute is simply not matched,
     which costs a repeat and never a wrong answer.
+
+    The lines a path asks for (`app.py:120-220`) are not part of the file's name.
     """
-    return os.path.normpath(path)
+    return os.path.normpath(file_and_lines(path)[0])

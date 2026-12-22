@@ -47,7 +47,10 @@ _THEN = (
     "not a report — or that nothing has, if that's the honest answer."
 )
 DUE = f"One of your reminders just fired. {_THEN}"
-FINISHED = f"Something you started in the background has finished. {_THEN}"
+FINISHED = (
+    f"Something you started in the background has finished. {_THEN} If they are waiting on it, the "
+    "first word is whether it is done, not done or failed."
+)
 
 
 def wake_finished(resume: Resume) -> list[str]:

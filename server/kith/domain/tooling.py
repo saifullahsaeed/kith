@@ -18,6 +18,7 @@ the loop knowing what a subagent is.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -94,6 +95,30 @@ def many(args: dict, plural: str, singular: str) -> list[str]:
     if isinstance(found, list):
         return [str(one) for one in found if str(one).strip()]
     return [str(found)]
+
+
+#: `app.py:120-220`, `app.py:120-`, `app.py:120` — a file, and the lines of it wanted.
+_WITH_LINES = re.compile(r"(?P<file>.*[^:\s]):(?P<first>\d+)(?:[-–](?P<last>\d*))?", re.S)
+
+
+def file_and_lines(path: str) -> tuple[str, int | None, int | None]:
+    """A `read_file` path as ``(file, offset, limit)``: ``("app.py", 120, 101)`` for
+    ``app.py:120-220``. Both are None when the path names no lines.
+
+    In the path because that is the only place a batch has one of per file, and written the way
+    `search` prints where a match is, so a place it found can be asked for as it stands. Every reader
+    of a `read_file` call asks this one function what file a path names: the tool, the list of files
+    touched (`services/touched`) and the check for lines already read (`services/turn/coverage`).
+    """
+    found = _WITH_LINES.fullmatch(path)
+    if not found:
+        return path, None, None
+    first = max(1, int(found["first"]))
+    if not found["last"]:
+        return found["file"], first, None
+    last = max(1, int(found["last"]))
+    first, last = min(first, last), max(first, last)
+    return found["file"], first, last - first + 1
 
 
 def call_failed(envelope: object) -> bool:

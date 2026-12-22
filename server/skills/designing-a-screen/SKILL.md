@@ -432,25 +432,22 @@ One command does both:
 python3 <skill>/scripts/check_design.py ~/Kith/canvases/sign-in-flow/sign-in.dc.html
 ```
 
-Several screens are still one command: name them all, or `~/Kith/canvases/sign-in-flow/*.dc.html`.
-It draws a few at a time, so twelve take about as long as three; a shell loop over them is four times
-slower. A clean one comes back as one line with its pictures, a faulty one as the rows to fix.
+Several screens are one command, not a loop: name them all, or `sign-in-flow/*.dc.html`. Four are
+drawn at a time; a clean one comes back as one line, a faulty one as the rows to fix.
 
 It draws the file the way the canvas does — at its board's size, with the tweaks he saved, its
 stylesheet and imports resolved in the canvas folder, a component on the same runtime — and
 reports what you cannot see: elements placed against the page, colours written as literals,
 spacing off the scale, text failing contrast, which inventory components the screen is made of,
 anything wider than what contains it or taller than a fixed frame, what the runtime refused, and
-the height. It exits non-zero while any of that is outstanding, so you can chain it while you
-iterate. Fix what it names; every one of those is something he would otherwise have to tell you.
+the height. It exits non-zero while any of that is outstanding. Fix what it names: he would
+otherwise have to tell you.
 
 **Do not do the checker's arithmetic in your head.** Contrast especially: it measures the
 rendered text against what is *actually* behind it, which includes the tint, the overlay and
 the inherited background, and you cannot know any of those until it renders. Computing WCAG
-ratios by hand before the run costs a great deal and answers a question you were about to be
-told the real answer to — and it is a different question, because your version compares the
-two colours you had in mind rather than the two the browser produced. Write the screen, run
-the checker, fix what it names.
+ratios by hand costs a great deal and compares the two colours you had in mind rather than the
+two the browser produced. Write the screen, run the checker, fix what it names.
 
 **A clean run is not the bar.** The script says so itself: it is deliberately blind to whether
 the thing looks good. Every check it runs is hygiene. A screen can pass all of them and be

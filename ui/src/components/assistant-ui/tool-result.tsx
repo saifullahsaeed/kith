@@ -31,7 +31,7 @@ import {
   TestsCard,
   WroteCard,
 } from "@/components/assistant-ui/tool-cards";
-import { outcomeOf } from "@/lib/tool-row";
+import { fileOf, outcomeOf } from "@/lib/tool-row";
 import { describeCall, shortPath } from "@/lib/tool-language";
 import { legacyCall } from "@/lib/tool-legacy";
 import { useProjectRoot } from "@/lib/project-root";
@@ -1444,7 +1444,7 @@ ToolResultBody.displayName = "ToolResultBody";
 
 /** Enough to highlight a read. Reuses the viewer's own table by extension. */
 function languageOf(path: string): string {
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
+  const ext = fileOf(path).split(".").pop()?.toLowerCase() ?? "";
   const map: Record<string, string> = {
     ts: "typescript",
     tsx: "typescript",

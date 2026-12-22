@@ -95,6 +95,11 @@ export function outcomeOf(name: string, wrapped: unknown): Outcome {
   return done;
 }
 
+/** The file a `read_file` path names, without the lines it asks for: `app.py:120-220` is `app.py`. */
+export function fileOf(path: string): string {
+  return path.replace(/(?<=[^:\s]):\d+(?:[-–]\d*)?$/, "");
+}
+
 /* ── the digest ─────────────────────────────────────────────────────────── */
 
 const s = (value: unknown) => (value == null ? "" : String(value));

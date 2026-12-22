@@ -391,7 +391,7 @@ class TestEveryRequestCarriesWhatTheLastOneDid:
         tuning.apply({"fold_at_tokens": 1_000_000})
         convo = self.history(5)  # pictures at 2, 5, 8, 11, 14; the last two in the second block
 
-        def fold(c, ask, *_rest):
+        def fold(c, ask, *_rest, **_how):
             del c[1:4]  # the first look, picture and all
             return compaction.Folded("notes", c[1:])
 

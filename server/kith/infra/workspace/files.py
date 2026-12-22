@@ -163,13 +163,20 @@ def read_file(path: str, offset: int | None = None, limit: int | None = None) ->
     body = "\n".join(rendered)
 
     last = start + shown - 1
+    if start > max(1, len(lines)):
+        # Empty output reads as an empty file.
+        return f"[{path} has {len(lines)} lines, so there is nothing from line {start} on]"
     if shown < len(window) or len(lines) > end:
         # Whichever limit bit, the sentence is the same and it always carries the offset.
         reason = "output limit" if shown < len(window) else f"{count}-line window"
         body += (
             f"\n… [showing lines {start}-{last} of {len(lines)} — stopped at the {reason}; "
-            f"read with offset={last + 1} for the rest]"
+            f"read with offset={last + 1} for the rest, or `{path}:{last + 1}-` in a batch]"
         )
+    elif start > 1:
+        # Said at the end of the file too: without it, a read of the last page is recorded as a read
+        # of the whole file (`services/touched._extent`).
+        body += f"\n… [showing lines {start}-{last} of {len(lines)} — the end of the file]"
     return body
 
 

@@ -32,7 +32,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from kith.domain.tooling import many
+from kith.domain.tooling import file_and_lines, many
 from kith.infra import workspace
 from kith.infra.db import repositories as repo
 from kith.infra.workspace.git import project_of
@@ -76,10 +76,11 @@ def record(path: Path, tool_name: str, arguments: dict, result: object = None) -
     conversation_id = session_context.current()
     if not action or not conversation_id:
         return
-    extent = _extent(result) if action == "read" else ""
-    for wanted in _paths(tool_name, arguments or {}):
+    wanted_all = _paths(tool_name, arguments or {})
+    extents = _extents(result, wanted_all) if action == "read" else [""] * len(wanted_all)
+    for wanted, extent in zip(wanted_all, extents, strict=True):
         try:
-            resolved = workspace.resolve(wanted)
+            resolved = workspace.resolve(file_and_lines(wanted)[0] if action == "read" else wanted)
             repo.touches.touch(path, conversation_id, resolved, action, _version(resolved), extent)
         except Exception:
             # Bookkeeping must never fail the call it describes. The tool has already run and
@@ -260,6 +261,26 @@ def _paths(tool_name: str, arguments: dict) -> list[str]:
 #: budget — produce different reasons and the same sentence, and only that sentence knows
 #: which lines actually came back.
 _WINDOW = re.compile(r"showing lines (\d+)-(\d+) of (\d+)")
+
+
+def _extents(result: object, wanted: list[str]) -> list[str]:
+    """How much of each file one read returned: `_extent`, asked of each file's own part.
+
+    A batch comes back as one text, each file under ``===== <path> =====`` in the order asked, so it
+    is cut at those headings, matched in that order.
+    """
+    if isinstance(result, dict):  # a batch with a picture in it carries its text beside them
+        result = result.get("text")
+    if len(wanted) < 2 or not isinstance(result, str):
+        return [_extent(result)] * len(wanted)
+    parts: list[list[str]] = []
+    for line in result.split("\n"):
+        if len(parts) < len(wanted) and line == f"===== {wanted[len(parts)]} =====":
+            parts.append([])
+        elif parts:
+            parts[-1].append(line)
+    parts += [[] for _ in range(len(wanted) - len(parts))]
+    return [_extent("\n".join(part)) for part in parts]
 
 
 def _extent(result: object) -> str:

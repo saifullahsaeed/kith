@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { describeCall } from "@/lib/tool-language";
-import { digestOf, gitShortstat, outcomeOf, shortPath, splitDiff } from "@/lib/tool-row";
+import { digestOf, fileOf, gitShortstat, outcomeOf, shortPath, splitDiff } from "@/lib/tool-row";
 
 /**
  * Every sample here is a real result from his transcripts (server/data/conversations), trimmed.
@@ -264,5 +264,17 @@ describe("a tool that no longer exists", () => {
     expect(digestOf("read_journal", { limit: 10 }, ok({ items: [], total: 12 }))).toBe("12 items");
     expect(digestOf("journal", { entry: "Shipped the sign-in." }, ok({ id: 709 }))).toBe("");
     expect(outcomeOf("journal", ok({ id: 709 })).state).toBe("done");
+  });
+});
+
+describe("the file a read names", () => {
+  it.each([
+    ["server/app.py:120-220", "server/app.py"],
+    ["app.py:120-", "app.py"],
+    ["app.py:120", "app.py"],
+    ["app.py", "app.py"],
+    ["notes: 12", "notes: 12"],
+  ])("%s", (path, file) => {
+    expect(fileOf(path)).toBe(file);
   });
 });

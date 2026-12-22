@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 
-from kith.domain.tooling import many
+from kith.domain.tooling import file_and_lines, many
 from kith.engine.run import processes as process_service
 from kith.engine.run.terminals import Terminal, TerminalError, terminals
 from kith.infra import workspace as sandbox
@@ -281,10 +281,11 @@ actions.MODES["shell"] = _shell_mode
         "four times: it is one round instead of four, at the same cost in tokens. Output is "
         "line-numbered. A screenshot or image is shown to you as a picture instead, so you can "
         "judge what you actually made. For anything big, don't read it whole — pass `symbol` to "
-        "get one function or class by name, or grep to find the line you want and read a window "
-        "with `offset`/`limit`, which window every file you asked for. `symbol` is the exception "
-        "and needs a single path — a name can be defined in several of them and there would be no "
-        "right answer. A read without a range returns up to 2,000 lines (about 40 KB) and tells "
+        "get one function or class by name, or `search` for the lines you want and put them in the "
+        "path: `['app.py:120-220', 'models.py:40-90']` is two parts of two files in one round. "
+        "`offset`/`limit` window every file that names no lines of its own. `symbol` needs a "
+        "single path — a name can be defined in several files and there would be no right "
+        "answer. A read without a range returns up to 2,000 lines (about 40 KB) and tells "
         "you if there's more. The first file you open under a folder with a CLAUDE.md or "
         "AGENTS.md — there or in any folder above it, up to the repository's top — brings those "
         "rules with it, so you never need to go and read them yourself."
@@ -292,7 +293,10 @@ actions.MODES["shell"] = _shell_mode
     {
         "paths": {
             **LIST_STR,
-            "description": "The files to read. Ask for every one you already know you need.",
+            "description": (
+                "The files to read. Ask for every one you already know you need. Add lines to read "
+                "part of one: 'app.py:120-220', or 'app.py:120-' to its end."
+            ),
         },
         "symbol": {
             **STR,
@@ -305,12 +309,20 @@ actions.MODES["shell"] = _shell_mode
             ),
         },
         "offset": {**INT, "description": "1-based line to start at (optional)."},
-        "limit": {**INT, "description": "How many lines to return (optional; default 400)."},
+        "limit": {**INT, "description": "How many lines to return (optional; default 2,000)."},
     },
     required=("paths",),
 )
 def read_file(path: Path, args: dict):
-    return _with_rules(path, _read(args), many(args, "paths", "path"))
+    return _with_rules(path, _read(args), [_part(one, args)[0] for one in many(args, "paths", "path")])
+
+
+def _part(wanted: str, args: dict) -> tuple[str, int | None, int | None]:
+    """The file one path names and the lines of it to read: its own, or the call's."""
+    name, offset, limit = file_and_lines(wanted)
+    if offset is None or Path(sandbox.resolve(wanted)).exists():  # a file really called `log:12`
+        return wanted, args.get("offset"), args.get("limit")
+    return name, offset, limit
 
 
 def _read(args: dict):
@@ -319,7 +331,7 @@ def _read(args: dict):
         return {"error": "Nothing to read — `paths` is a list of files to open."}
     if len(wanted_all) > 1:
         return _read_several(wanted_all, args)
-    wanted = wanted_all[0]
+    wanted, offset, limit = _part(wanted_all[0], args)
     # A screenshot asked for by name should be looked at, not decoded as text. He was taking
     # Playwright captures at 1440 and 390 all day and never seeing one of them, because this
     # function read bytes as UTF-8 and reported "not text". Routed rather than given a separate
@@ -336,8 +348,8 @@ def _read(args: dict):
         return sandbox.read_image(str(wanted))
     symbol = str(args.get("symbol") or "").strip()
     if symbol:
-        return _read_symbol(wanted, symbol, args.get("offset"), args.get("limit"))
-    return sandbox.read_file(wanted, args.get("offset"), args.get("limit"))
+        return _read_symbol(wanted, symbol, offset, limit)
+    return sandbox.read_file(wanted, offset, limit)
 
 
 def _read_several(wanted: list[str], args: dict):
@@ -348,7 +360,8 @@ def _read_several(wanted: list[str], args: dict):
     block in the interface — already knows that shape. A second shape for the same tool would
     mean each of them growing a branch.
 
-    ``offset`` and ``limit`` are applied to **each** file. All three used to be refused here on
+    ``offset`` and ``limit`` are applied to **each** file that does not name its own lines
+    (`file_and_lines`). All three used to be refused here on
     the grounds that a window into one file cannot mean four, and that was over-cautious for two
     of them: "lines 1 to 120 of each of these" is exactly what someone means by it, and it is
     the natural thing to try — which is what happened, and it cost a whole round at a hundred

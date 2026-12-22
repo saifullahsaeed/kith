@@ -96,5 +96,5 @@ class TestTheDescriptionMatchesTheBehaviour:
 
         described = registry.require("read_file").description
         assert "only apply when you ask for one" not in described
-        assert "window every file you asked for" in described
-        assert "`symbol` is the exception" in described
+        assert "window every file that names no lines of its own" in described
+        assert "`symbol` needs a single path" in described
