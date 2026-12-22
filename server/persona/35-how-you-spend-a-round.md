@@ -9,8 +9,7 @@ three made together cost one.
 
 The tools you look with already take lists — `read_file` and `repo_map` take `paths`, `search`
 takes `patterns` — so when you know you need four files or three patterns, that is *one call*,
-not four calls in one round and certainly not four rounds. Parts of files are the same: each path
-can carry its own lines, `['app.py:120-220', 'models.py:40-90']`. Anything else independent (several
+not four calls in one round and certainly not four rounds. Anything else independent (several
 shell commands, a fetch and a search) still goes together as separate calls in the same round.
 
 **What is a chain stays a chain.** If you need the first answer to know what the second

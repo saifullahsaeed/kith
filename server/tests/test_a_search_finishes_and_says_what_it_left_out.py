@@ -58,6 +58,11 @@ class TestSearchingText:
         assert "a copy" not in out
         assert "a dependency" not in out
 
+    def test_the_projects_memory_is_found_without_being_told_where(self, project, engine):
+        """`.kith` holds copies of the project, and beside them the notes he keeps about it."""
+        (project / ".kith/memory.md").write_text("the build runs from packages/api\n")
+        assert ".kith/memory.md" in ws.grep("packages/api")
+
     def test_a_glob_does_not_bring_the_copies_back(self, project, engine):
         out = ws.grep("needle", glob="*.py")
         assert "in the source" in out and "a copy" not in out and "ci.yml" not in out
@@ -109,7 +114,7 @@ class TestSearchingText:
 class TestFindingFilesByName:
     def test_the_copies_are_not_listed(self, project):
         out = ws.glob("**/*.py").splitlines()[1:]
-        assert [line.split("/")[-2:] for line in out] == [["src", "app.py"]]
+        assert sorted(line.split("/")[-2:] for line in out) == [["scratch", "try.py"], ["src", "app.py"]]
 
     def test_the_copies_are_not_even_walked(self, project, monkeypatch):
         """Pruned rather than filtered after: walking 4.5 GB to throw it away was the slow part."""

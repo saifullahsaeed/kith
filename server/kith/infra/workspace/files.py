@@ -231,8 +231,9 @@ def read_raw(path: str, max_bytes: int = _MAX_UI_READ) -> str:
 
 #: Copies of the project inside the project: worktrees, his own and other tools'. Left out of a search
 #: because the first sixty matches would be one line, from six copies of the file it is in — and
-#: because in one real project they are 4.5 GB. `.kith` is his own bookkeeping besides.
-_COPIES = (INTERNAL_DIR, ".worktrees", ".claude/worktrees")
+#: because in one real project they are 4.5 GB. Not the whole of `.kith`: `.kith/memory.md` is what he
+#: knows about the project, and is there to be found.
+_COPIES = (f"{INTERNAL_DIR}/worktrees", ".worktrees", ".claude/worktrees")
 
 #: What ripgrep skips for free, and plain grep does not.
 #:
@@ -301,7 +302,7 @@ def grep(pattern: str, path: str = ".", glob: str | None = None, max_matches: in
         # be installed.
         #
         # It knows a folder only by its own name, so `.claude/worktrees` is `worktrees` here.
-        skip = (".git", *(one.rsplit("/", 1)[-1] for one in _COPIES), *_DEPENDENCIES)
+        skip = (".git", ".worktrees", "worktrees", *_DEPENDENCIES)
         args = ["grep", "-rInE", "--color=never", *(f"--exclude-dir={one}" for one in skip)]
         args += [*([f"--include={glob}"] if glob else []), "-e", pattern, str(target)]
     lines, problem, late = _searched(args, int(max_matches))
