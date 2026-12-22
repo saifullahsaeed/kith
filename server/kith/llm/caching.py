@@ -168,6 +168,8 @@ def apply(
         # fields depend on; only plain string content is safe to restructure.
         if isinstance(last.get("content"), str) and last["content"]:
             last["content"] = _with_breakpoint(last["content"])
+        elif isinstance(last.get("content"), list):
+            last["content"] = _parts_with_breakpoint(last["content"])
 
     return marked
 
@@ -218,6 +220,33 @@ def _with_breakpoint(text: str) -> list[dict[str, Any]]:
     across sessions, which this is not.
     """
     return [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]
+
+
+def _parts_with_breakpoint(parts: list[Any]) -> list[Any]:
+    """The same parts with the marker on the last text one, or as they came when none is text.
+
+    A picture is a message of parts, and it is the last message of the round after every
+    screenshot. Unmarked, that round read nothing past the system prompt: measured Dec 21 2026 on
+    ``claude-sonnet-5.6``, 27 of 27 of them, $6 of a $12 session. On a text part because that is
+    the only kind OpenRouter takes a breakpoint on; the picture after it is written by the next
+    round's marker.
+    """
+    at = next(
+        (
+            index
+            for index in range(len(parts) - 1, -1, -1)
+            if isinstance(parts[index], dict)
+            and parts[index].get("type") == "text"
+            and parts[index].get("text")
+        ),
+        None,
+    )
+    if at is None:
+        return parts
+    return [
+        {**part, "cache_control": {"type": "ephemeral"}} if index == at else part
+        for index, part in enumerate(parts)
+    ]
 
 
 def session_id(stored: dict[str, Any], remember) -> str:

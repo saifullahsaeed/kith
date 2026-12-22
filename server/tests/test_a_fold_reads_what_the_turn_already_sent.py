@@ -9,8 +9,8 @@ end of it, sent with no session id down the routing path for requests that belon
 conversation. A model handed a long dialogue carries it on. And what each fold cost was thrown
 away, so none of it reached the meter, the session budget or the transcript.
 
-So a fold now sends what the turn would have sent — cut where the fold ends, on the same host,
-with the same tools — and asks last. What comes back is taken only if it is a brief, and what it
+So a fold now sends what the turn would have sent — on the same host, with the same tools — and
+asks last. Inside a turn that is the whole of it, since Dec 23: see `TestWithinATurn`. What comes back is taken only if it is a brief, and what it
 cost is counted either way.
 """
 
@@ -244,9 +244,9 @@ def _drive(generator):
 
 
 class TestWithinATurn:
-    def test_the_request_is_the_turn_up_to_the_cut_on_its_session_with_its_tools(self, monkeypatch):
-        convo, schemas, room = _a_long_turn()
-        before = [dict(m) for m in convo]
+    @staticmethod
+    def _sent(monkeypatch, convo, schemas, room) -> dict:
+        """The one request a fold of ``convo`` makes."""
         sent: list[dict] = []
 
         def stream(messages, config, host, tools=None, tool_choice="auto", routing=None):
@@ -263,13 +263,54 @@ class TestWithinATurn:
 
         monkeypatch.setattr(agent_loop, "_stream_once", stream)
         _drive(_make_room(convo, schemas, room))
+        assert len(sent) == 1
+        return sent[0]
 
-        request = sent[0]["messages"]
-        assert request[:-1] == before[: len(request) - 1]
+    def test_the_request_is_the_whole_turn_on_its_session_with_its_tools(self, monkeypatch):
+        """The whole of it, not the turn cut where the fold ends.
+
+        Measured Dec 21-22 on Gemini: a request that carries on from the last one sent read its
+        cache 1,474 times in 1,512. A fold, cut a few requests back, read it 2 times in 14 and paid
+        full price for ~340,000 tokens the rest — though the prompt it was cut to had been sent
+        a minute before.
+        """
+        convo, schemas, room = _a_long_turn()
+        before = [dict(m) for m in convo]
+
+        sent = self._sent(monkeypatch, convo, schemas, room)
+
+        request = sent["messages"]
+        assert request[:-1] == before
         assert request[-1]["role"] == "user" and request[-1]["content"].startswith("Stop here.")
-        assert sent[0]["config"].session_id == "the-conversations-own", "it used to be blanked"
-        assert sent[0]["tools"] == schemas and sent[0]["choice"] == "auto"
-        assert sent[0]["routing"] == "the-turns-routing"
+        assert sent["config"].session_id == "the-conversations-own", "it used to be blanked"
+        assert sent["tools"] == schemas and sent["choice"] == "auto"
+        assert sent["routing"] == "the-turns-routing"
+
+    def test_it_says_how_much_of_what_it_reads_stays(self, monkeypatch):
+        """The model is shown the recent stretch and it is kept whole after the brief, so it is told
+        how long that stretch is, and to write a thing down when it cannot tell."""
+        convo, schemas, room = _a_long_turn()
+        before = len(convo)
+
+        asked = self._sent(monkeypatch, convo, schemas, room)["messages"][-1]["content"]
+
+        kept = len([m for m in convo if m["role"] in ("assistant", "tool")])
+        assert 0 < kept < before
+        assert f"last {kept} messages" in asked
+        assert "not sure" in asked
+
+    def test_when_room_is_running_out_it_is_cut_where_the_fold_ends(self, monkeypatch):
+        """The whole turn, a brief and the instruction have to fit the window. When the turn is
+        already tight they might not, and a fold that is refused for size frees nothing."""
+        convo, schemas, room = _a_long_turn()
+        before = [dict(m) for m in convo]
+        monkeypatch.setattr(type(room), "is_tight", lambda self, chars: chars > 100_000)
+
+        request = self._sent(monkeypatch, convo, schemas, room)["messages"]
+
+        assert len(request) - 1 < len(before)
+        assert request[:-1] == before[: len(request) - 1]
+        assert "stay as they are" not in request[-1]["content"]
 
     def test_a_summariser_that_keeps_failing_is_asked_twice(self, monkeypatch):
         """The cap once counted the notes in the conversation, and a failed fold leaves none — so a

@@ -22,8 +22,12 @@ leaves a summary and a small recent stretch. So does this now:
   said mid-turn, along with the message this turn opened with and its present-state block.
 * **It is saved** (`save`), at the place in the transcript the cut fell on. The next turn builds its
   prompt from the same brief and the same cut, so it begins with exactly what this one was sending.
-* **The request that writes it is the turn's own prompt** up to the cut with the instruction
-  appended, so it is read from the cache.
+* **The request that writes it is the turn's own prompt**, whole, with the instruction appended, so
+  it is read from the cache. It was the prompt *up to the cut* until 2026-12-23, on the argument
+  that the host already held that too. DeepSeek does (99.8% read). Gemini mostly does not: over two
+  days a request that carried on from the last one sent read its cache 1,474 times in 1,512, and a
+  fold cut a few requests back read it 2 times in 14, at ~340,000 tokens full price each. So the
+  model is shown the stretch that stays and told that it stays.
 """
 
 from __future__ import annotations
@@ -107,14 +111,20 @@ def can_fold(convo: list[dict[str, Any]], keep_chars: float) -> bool:
     return _plan(convo, keep_chars) is not None
 
 
-def fold(convo: list[dict[str, Any]], ask, keep_chars: float, files: str = "") -> Folded | None:
+def fold(
+    convo: list[dict[str, Any]], ask, keep_chars: float, files: str = "", whole: bool = True
+) -> Folded | None:
     """Fold `convo` in place. Returns what was made, or None when nothing changed.
 
     ``ask(messages) -> str`` makes the one model call and returns the brief, or "" when what came
-    back is not usable. It is handed the turn's own messages up to the cut with the instruction
+    back is not usable. It is handed the turn's own messages with the instruction
     appended, and is injected rather than imported so this is testable without a provider and so
     the caller decides which model, tools and host to spend — which must be the turn's own, or
     the request is not the prompt the host already holds.
+
+    ``whole`` hands it every message, the stretch that stays included, so the request carries on from
+    the last one sent. False cuts it where the fold ends, for a turn so near its window that the
+    whole of it and a brief might not fit.
 
     ``files`` is the list of files this conversation has touched, written by the code that kept
     count rather than by the model, which names the ones it remembers.
@@ -127,8 +137,10 @@ def fold(convo: list[dict[str, Any]], ask, keep_chars: float, files: str = "") -
     if plan is None:
         return None
     head, past, cut, place, earlier = plan
+    shown = convo if whole else convo[: head + place]
+    stays = len(convo) - (head + place) if whole else 0
     try:
-        text = str(ask([*convo[: head + place], history.request(earlier, keep_chars)]) or "").strip()
+        text = str(ask([*shown, history.request(earlier, keep_chars, stays)]) or "").strip()
     except Exception:
         text = ""
     if not text:

@@ -444,8 +444,9 @@ def adds_to(earlier: str, keep: float) -> bool:
     return is_a_brief(earlier) and len(earlier) <= keep * _BRIEF_SHARE
 
 
-def request(earlier: str, keep: float) -> dict[str, Any]:
-    """The message appended to a prompt to ask for a brief of it, given the brief already in it."""
+def request(earlier: str, keep: float, stays: int = 0) -> dict[str, Any]:
+    """The message appended to a prompt to ask for a brief of it, given the brief already in it and
+    how many of its last messages the brief does not replace."""
     adding = adds_to(earlier, keep)
     return {
         "role": "user",
@@ -454,6 +455,7 @@ def request(earlier: str, keep: float) -> dict[str, Any]:
             earlier=_SUMMARY_HEADER if earlier else "",
             continuing=adding,
             overgrown=is_a_brief(earlier) and not adding,
+            stays=stays,
         ),
     }
 

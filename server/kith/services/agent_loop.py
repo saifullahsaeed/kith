@@ -489,14 +489,14 @@ def _summarise(
 ) -> brief.Reply:
     """The one model call that folds a long turn into notes. Never raises.
 
-    **Deliberately the turn's own conversation**, cut where the fold ends and with the
-    instruction appended — the reverse of what this was. It used to send a fresh, tool-less
-    request with the middle rendered as a transcript, on the argument that re-sending the live
-    history would send the very thing being shrunk. That is true and it is the cheap part: the
-    history up to the cut is exactly what the last round sent, so it is a cache read. The fresh
-    request was a cold read of all of it, a transcript that invites the model to carry on the
-    conversation, and — with the session id blanked to keep it out of the cache lineage — a
-    request that landed on whichever host happened to be first.
+    **Deliberately the turn's own conversation** with the instruction appended — the reverse of
+    what this was. It used to send a fresh, tool-less request with the middle rendered as a
+    transcript, on the argument that re-sending the live history would send the very thing being
+    shrunk. That is true and it is the cheap part: the history is exactly what the last round
+    sent, so it is a cache read. The fresh request was a cold read of all of it, a transcript
+    that invites the model to carry on the conversation, and — with the session id blanked to
+    keep it out of the cache lineage — a request that landed on whichever host happened to be
+    first.
 
     Same session, routing and tools as the rounds, for the same reason: a different tools block,
     or a `tool_choice` that changes how it is rendered, is a different prompt. A model that uses
@@ -719,7 +719,7 @@ def _make_room(
             files = (
                 touched.listed(agent_db_path, conversation_id) if agent_db_path and conversation_id else ""
             )
-            folded = compaction.fold(convo, ask, keep, files)
+            folded = compaction.fold(convo, ask, keep, files, whole=not tight)
             saved = folded is None or not conversation_id or compaction.save(conversation_id, folded)
             for reply in replies:
                 spent = measured(reply.stats)

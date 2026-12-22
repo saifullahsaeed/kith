@@ -14,8 +14,8 @@ with their last section missing; two came back as the next chat reply, because a
 long dialogue and a system message at the far end of it continues the dialogue. It was also a
 request no host had ever seen, so every token of it — up to ~520k — was billed uncached, and it
 went to a different host from the conversation's own. Sending what the turn would have sent
-anyway, cut at the fold point, makes the fold a cache read on the host that already holds it,
-and puts the instruction where the model looks last.
+anyway makes the fold a cache read on the host that already holds it, and puts the instruction
+where the model looks last.
 
 **A reply is a brief only if it could be one.** A tool call, a reply cut off at the output cap,
 or prose without the headings is a failed fold, never a worse brief — the brief is the only
@@ -150,7 +150,7 @@ _GUIDANCE = {
 
 
 def instruction(
-    replaces: str, *, earlier: str = "", continuing: bool = False, overgrown: bool = False
+    replaces: str, *, earlier: str = "", continuing: bool = False, overgrown: bool = False, stays: int = 0
 ) -> str:
     """The message appended to the prompt to ask for a brief of it.
 
@@ -160,6 +160,8 @@ def instruction(
     is kept (see `carried`), so only what is new is asked for. With ``overgrown`` it is a brief of
     this shape that has been added to until it is too long, and is written again as one with what
     is new. With neither, it is an older shape that this brief replaces along with the rest.
+    ``stays`` is how many of the last messages above are kept whole after the brief: shown because
+    the request carries on from the last one sent (see `compaction.fold`), and not to be retold.
 
     Opens by telling the model to stop, because the message it follows is a conversation that is
     mid-flight and the most natural thing to do with one is to carry on with it — which is what
@@ -182,6 +184,14 @@ def instruction(
         "said, error text, identifiers, figures. A short verbatim extract beats a longer "
         "description of one. Invent nothing — if it is not in the text, it does not go in.",
     ]
+    if stays:
+        lines += [
+            "",
+            f"The last {stays} messages above stay as they are, right after what you write. Read them "
+            "for 'What is still open' and 'Where it stands', which describe this moment, and do not "
+            "retell their details in the other four sections. When you are not sure whether something "
+            "is in that stretch or before it, write it down.",
+        ]
     if earlier and continuing:
         kept = ", ".join(f"'{heading}'" for heading in ACCUMULATING)
         lines += [

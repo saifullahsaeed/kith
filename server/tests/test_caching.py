@@ -117,6 +117,38 @@ class TestPlacement:
         assert marked(out[0]), "prefix"
         assert marked(out[-1]), "tail"
 
+    def test_a_picture_at_the_tail_is_marked_too(self):
+        """A picture arrives as a list of parts, and the tail used to be marked only when it was a
+        string. So the round after every screenshot read nothing past the system prompt: measured
+        Dec 21 on `claude-sonnet-5.6`, 27 of 27 such rounds paid full price for the whole
+        conversation, $6 of a $12 session.
+        """
+        convo = [
+            system(),
+            {"role": "user", "content": BIG},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "Here is one.png:"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+                    {"type": "text", "text": "Here is two.png:"},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,BBBB"}},
+                ],
+            },
+        ]
+        out = caching.apply(convo, "anthropic/claude-sonnet-5")
+        parts = out[-1]["content"]
+        # On the last *text* part: that is where OpenRouter documents a breakpoint in a message of
+        # several parts.
+        assert [("cache_control" in part) for part in parts] == [False, False, True, False]
+        assert [part.get("text") for part in parts] == ["Here is one.png:", None, "Here is two.png:", None]
+        assert "cache_control" not in convo[-1]["content"][2], "the caller's own parts are not touched"
+
+    def test_pictures_with_no_words_are_left_alone(self):
+        picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        convo = [system(), {"role": "user", "content": BIG}, {"role": "user", "content": [picture]}]
+        assert caching.apply(convo, "anthropic/claude-sonnet-5")[-1]["content"] == [picture]
+
     def test_a_short_conversation_gets_only_the_prefix(self):
         out = caching.apply([system(), {"role": "user", "content": "hi"}], "anthropic/claude-sonnet-5")
         assert marked(out[0])

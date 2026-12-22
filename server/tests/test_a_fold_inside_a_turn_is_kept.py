@@ -178,10 +178,15 @@ class TestTheWholeConversationIsFolded:
         assert len(talk.folds) > 2
         assert max(len(_text(r)) for r in talk.rounds) < 20_000 * 4.5
 
-    def test_the_fold_reads_the_prompt_the_last_round_sent(self, talk):
+    def test_the_fold_carries_on_from_the_prompt_the_last_round_sent(self, talk):
+        """From the last one, not from one a few rounds back: Gemini's cache is read by the first and
+        seldom by the second (see `compaction`)."""
         talk.turn("a long job", 30, "done")
         asked = talk.folds[0][:-1]
-        assert any(r[: len(asked)] == asked for r in talk.rounds), "all but the instruction was already sent"
+        inside = [r for r in talk.rounds if asked[: len(r)] == r]
+        assert inside, "the fold is not the turn's own prompt"
+        assert len(asked) == max(map(len, inside)) + 2, "the last round sent, its answer and what that ran"
+        assert talk.rounds.index(max(inside, key=len)) == len(asked) // 2 - 2, "and no round came after it"
 
 
 class TestItLastsIntoTheNextTurn:
