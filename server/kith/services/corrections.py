@@ -25,8 +25,8 @@ It reads English, and it is patterns: a complaint put another way is not heard, 
 by that but the reminder.
 
 **Asking.** :func:`hold` never blocks. It asks when screens of a running app were changed after a
-correction and no rule was written after it, once for each batch of corrections. Writing the rule settles them, and
-the record then says where (``kept``).
+correction and no rule was written after it, once for each batch of corrections. Writing the rule
+settles them, and the record then says where (``kept``).
 """
 
 from __future__ import annotations
