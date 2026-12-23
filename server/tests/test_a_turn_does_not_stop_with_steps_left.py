@@ -74,6 +74,7 @@ class TestStepsLeftOnTheList:
         assert "1.2 Save to the server" in hold.said and "2 The audit page" in hold.said
         assert "1.1" not in hold.said
         assert "`needs_you`" in hold.said and "`not_done`" in hold.said
+        assert "their approval" in hold.said, "a step may be a deploy, and this is not a yes to one"
 
     def test_changing_files_is_work_too(self, chat):
         _says(chat, "build the portal")
@@ -226,6 +227,14 @@ class TestAnOfferToDoWhatTheySaidToDo:
             assert "already" in finishing.before_ending(chat, "One is in. Want me to do the next one?")
             assert finishing.before_ending(chat, "Two are in. Want me to do the next one?") == ""
 
+    def test_but_again_when_they_say_it_again(self, chat):
+        """With no list there are no steps to tell one time from the next, and it was said once in a
+        conversation and never again, however often they repeated themselves."""
+        for _ in range(2):
+            _says(chat, "do all of them")
+            with session_context.a_turn():
+                assert "already" in finishing.before_ending(chat, "One is in. Want me to do the next one?")
+
 
 def test_a_real_turn_goes_on_from_its_own_offer(db, chat, monkeypatch):
     """Through the turn itself: what it did is read from the transcript while it is still running."""
@@ -366,6 +375,17 @@ def test_answers_that_end_on_an_offer(answer):
         "Done. If you want, I can explain how it works.",
         "It costs $4 a run. Want me to run it?",
         "Want me to run it on production?",
+        "Want me to destroy the old stack?",
+        "Want me to purge the cache?",
+        "Want me to tear down the old servers?",
+        "Want me to truncate the table?",
+        "Shall I kill the old workers?",
+        "Want me to uninstall it?",
+        "Want me to roll back the last one?",
+        "Want me to run the migration?",
+        "Want me to migrate the accounts?",
+        "Want me to clear out the bucket?",
+        "Want me to force it through?",
         "Everything is in. Nothing is left, and it needs nothing from you.",
         "I asked “want me to go on?” earlier.\n\nThat is settled.\n\nAll five are in.\n\nEach one saves.",
         "The test for the text `want me to` passes.",

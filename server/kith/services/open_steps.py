@@ -38,7 +38,7 @@ def hold(conversation_id: str) -> Hold | None:
     record = conversations.read(conversation_id)
     if left and not _worked(conversation_id, record):
         left = []
-    told = _last_instruction(record, agents.is_agent(conversation_id)) if offered else ""
+    told, when = _last_instruction(record, agents.is_agent(conversation_id)) if offered else ("", "")
     if not carrying_on.go_ahead(told):
         offered = ""
     if not (left or offered):
@@ -51,8 +51,9 @@ def hold(conversation_id: str) -> Hold | None:
             steps += f"; and {len(left) - _NAMED} more"
         said.append(
             f"Still open on your list, with nobody working on them: {steps}. Tick what is done and do the "
-            "rest now. One that waits on your person, or that they asked you to stop before, ends as "
-            "`needs_you` with the question; one that will not be done ends as `not_done` with the reason."
+            "rest now. One that waits on your person (their approval, an answer, or because they asked you "
+            "to stop before it) ends as `needs_you` with the question; one that will not be done ends as "
+            "`not_done` with the reason."
         )
     if offered:
         said.append(
@@ -64,8 +65,12 @@ def hold(conversation_id: str) -> Hold | None:
         key="open_steps",
         said=" ".join(said),
         # The words of each step beside its id: ids are positions, so "1" on the next list is another
-        # step. Not its status, which moves without anything being finished.
-        about="|".join([*(f"{one['id']} {one['text']}" for one in left), *(["offered"] if offered else [])]),
+        # step. Not its status, which moves without anything being finished. An offer is about the words
+        # it answers, by when they were said: with no list there is nothing else to tell two apart, and
+        # it would be said once in the conversation and never again.
+        about="|".join(
+            [*(f"{one['id']} {one['text']}" for one in left), *([f"told {when}"] if offered else [])]
+        ),
         report=f"Still open on its own list: {steps}." if left else "",
     )
 
@@ -105,8 +110,9 @@ def _worked(conversation_id: str, record: list[dict]) -> bool:
     return any(str(one.get("at") or "") >= since and not one.get("by") for one in done)
 
 
-def _last_instruction(record: list[dict], agent: bool) -> str:
-    """The person's most recent words here: what they wrote, or the answer they picked to a question.
+def _last_instruction(record: list[dict], agent: bool) -> tuple[str, str]:
+    """The person's most recent words here, and when: what they wrote, or the answer they picked to a
+    question.
 
     Never an agent's report or a notice, which are recorded as `system`, and never a handler's
     instruction to an agent, which is recorded as `user` with who sent it.
@@ -116,11 +122,12 @@ def _last_instruction(record: list[dict], agent: bool) -> str:
             sender = entry.get("from")
             if agent and (not isinstance(sender, dict) or sender.get("kind") != "person"):
                 continue
-            return str(entry.get("content") or "").removeprefix("[From your person]").strip()
+            words = str(entry.get("content") or "").removeprefix("[From your person]").strip()
+            return words, str(entry.get("at") or "")
         if entry.get("type") == "tool_result" and entry.get("name") == "ask" and not agent:
             if picked := _picked(entry.get("result")):
-                return picked
-    return ""
+                return picked, str(entry.get("at") or "")
+    return "", ""
 
 
 def _picked(result: Any) -> str:

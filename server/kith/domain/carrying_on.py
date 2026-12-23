@@ -114,8 +114,10 @@ _NOTHING_LEFT = re.compile(
 #: of these. Wider than it need be, because the cost of a miss here is a deploy nobody asked for.
 _THEIR_CALL = re.compile(
     r"\b(?:deploy|push|merg|publish|releas|ship|delet|remov|drop|wip|eras|reset|overwrit|restart|terminat|revok"
+    r"|destroy|purg|truncat|kill|uninstall|migrat|forc|clear|clean|empty|expir|disabl|revert|replac|rotat"
     r"|pay|buy|spend|purchas|subscrib|upgrad|charg|send|email|e-mail|messag|post|submit|invit|announc)"
-    r"(?:e|ping|ing|ment)?\b|\b(?:go|goes|going) live\b|\broll(?:ing)? (?:it )?out\b"
+    r"(?:e|ping|ing|ment|ion)?\b|\b(?:go|goes|going) live\b|\b(?:roll|tear|tak|shut|switch)(?:e|ing)? "
+    r"(?:\w+ ){0,3}?(?:out|back|down|off|over)\b"
     r"|\$\d|\bcosts?\b|\bprod(?:uction)?\b|\bapprov\w*\b|\bpermission\b"
 )
 _TWO_ROADS = re.compile(r"\bor\b")

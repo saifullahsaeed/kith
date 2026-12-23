@@ -41,7 +41,7 @@ from kith.infra.workspace import worktrees
 from kith.infra.workspace.base import WorkspaceError
 from kith.infra.workspace.paths import base_dir, root
 from kith.kernel import changes, live_turns, session_context, turns
-from kith.services import conversations, steering, task_list, touched, tuning
+from kith.services import conversations, steering, touched, tuning
 from kith.services.turn import stop as turn_stop
 from kith.settings import AGENT_DB_PATH
 
@@ -345,6 +345,8 @@ def _where(handler_id: str, asked: str) -> tuple[Path | str, bool]:
 def _start_one(
     handler_id: str, handler: dict, folder: Path, project_id: int | None, name: str, task: str, spec: dict
 ) -> dict:
+    from kith.services import task_list
+
     # After the handler's own words, which name the conversation and head the `[Your agents]` line.
     # Here rather than on the spec, which is kept and sent again when a start had no folder.
     if added := task_list.check_brief(handler_id, spec.get("step")):
