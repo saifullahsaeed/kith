@@ -100,6 +100,31 @@ def within(folder: str, path: str, home: str = "~") -> str:
     return posixpath.normpath(f"{folder}/{path}")
 
 
+def script_of(words: Iterable[str]) -> tuple[str, list[str]]:
+    """The file a shell or an interpreter was told to run, and what that file was given.
+
+    "" when there is none: the program is on the line (``-c``), typed in (``python3 - name``,
+    ``bash -s -- name``), or a module. Then what follows is only what it was given.
+    """
+    program, *rest = words
+    program = program.rsplit("/", 1)[-1]
+    shell = program in _SHELLS or program in ("source", ".")
+    if program in ("deno", "bun") and rest[:1] == ["run"]:
+        rest = rest[1:]
+    while rest and rest[0][:1] in ("-", "+"):
+        flag, rest = rest[0], rest[1:]
+        if flag == "--" or (flag == "-" and shell):
+            break
+        # `bash -n` checks a script and runs nothing.
+        if flag == "-" or re.fullmatch(
+            r"-[a-z]*[cns][a-z]*" if shell else r"-[a-zA-Z]*[cemp]|--eval|--print", flag
+        ):
+            return "", []
+        if (shell and re.fullmatch(r"[-+][a-z]*[oO]", flag)) or (not shell and flag in _BEFORE_A_SCRIPT):
+            rest = rest[1:]
+    return (rest[0], rest[1:]) if rest else ("", [])
+
+
 def only_looks(words: Iterable[str]) -> bool:
     """Whether these arguments ask what would happen, or how to use it, and do nothing."""
     words = list(words)
@@ -222,6 +247,8 @@ _WRAPPERS_OF_TWO: dict[tuple[str, str], frozenset[str]] = {
 _SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
 _PYTHON = re.compile(r"python(\d(\.\d+)?)?$")
 _JAVASCRIPT = {"node", "bun", "deno", "tsx", "ts-node"}
+#: What an interpreter takes a value for, ahead of the script it runs.
+_BEFORE_A_SCRIPT = listed("-X -W -r --require --import --loader --experimental-loader --config")
 #: ssh's options that take a value, which would otherwise read as the machine's name.
 _SSH_VALUES = frozenset("-" + one for one in "bcDEeFIiJLlmOopQRSWw")
 _EXEC_VALUES = frozenset({"-e", "--env", "-u", "--user", "-w", "--workdir", "-n", "--namespace", "-c",
@@ -420,8 +447,8 @@ class _Reader:
             self._node(body, written, scope, standing, fed)
             scope.args, scope.inside = before, outside
             return None
-        if _PYTHON.match(program) and len(words) > 2 and words[1] == "-m":
-            words, program = words[2:], words[2]  # `python -m pytest` is pytest
+        if _PYTHON.match(program) and (module := _module(words)):
+            words, program = module, module[0]  # `python -m pytest` is pytest
         self.calls.append(
             Call(
                 words=tuple(str(one) for one in words),
@@ -522,9 +549,10 @@ class _Reader:
     # ── the programs that run other programs ──────────────────────────────────
 
     def _shell(self, rest: list[str], scope: _Scope, standing: _Standing, fed: _Fed) -> None:
-        on = 0
+        on, typed_in = 0, False
         while on < len(rest) and rest[on][:1] in "-+" and rest[on]:
             flag = rest[on]
+            typed_in = typed_in or re.fullmatch(r"-[a-z]*s[a-z]*", flag) is not None
             if flag.startswith("--"):
                 on += 1
             elif "n" in flag and "c" not in flag:
@@ -536,10 +564,10 @@ class _Reader:
                 return
             else:
                 on += 2 if flag[-1] in "oO" else 1
-        if on < len(rest):
+        if on < len(rest) and not typed_in:
             self._script(rest[on:], scope, standing, shell=True)
-        elif fed.text:
-            self.text(fed.text, scope.inner(stops_on_error=False, args=[]), standing)
+        elif fed.text:  # and with `-s`, the words on the line are what it was given
+            self.text(fed.text, scope.inner(stops_on_error=False, args=rest[on:]), standing)
 
     def _script(
         self, words: list[str], scope: _Scope, standing: _Standing, *, shell: bool = False, same: bool = False
@@ -864,6 +892,14 @@ def _unwrapped(words: list[str], env: dict[str, str]) -> list[str]:
             on = words.index("--") + 1
         words = words[on:]
     return words
+
+
+def _module(words: list[str]) -> list[str]:
+    """What `python -u -m pytest -q` runs, as `pytest -q`. Empty when it is not given a module."""
+    on = 1
+    while on < len(words) and words[on].startswith("-") and words[on] not in ("-", "--", "-m"):
+        on += 2 if words[on] in _BEFORE_A_SCRIPT else 1
+    return words[on + 1 :] if words[on : on + 1] == ["-m"] else []
 
 
 def _past_options(words: list[str], on: int, takes_a_value: frozenset[str]) -> int:

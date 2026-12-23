@@ -210,6 +210,8 @@ class TestEveryKindOfWipe:
             ("gh api -X DELETE repos/someone/shop", "repository `someone/shop`"),
             ("ssh web 'sudo rm -rf /srv/shop/releases'", "`/srv/shop/releases` on `web`"),
             ("ssh -i key.pem admin@web <<'EOF'\ncd /srv\nrm -rf shop\nEOF", "`/srv/shop` on `admin@web`"),
+            ("bash -s -- shop <<'EOF'\naws s3 rb s3://$1 --force\nEOF", "bucket `shop`"),
+            ("ssh web 'bash -s -- shop' <<'EOF'\nrm -rf /srv/$1\nEOF", "`/srv/shop` on `web`"),
             ("ssh web \"psql shop -c 'DROP TABLE carts'\"", "table `carts`"),
             (
                 "aws ssm send-command --instance-ids i-1 --document-name AWS-RunShellScript "

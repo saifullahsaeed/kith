@@ -22,7 +22,7 @@ import posixpath
 import re
 from dataclasses import dataclass, replace
 
-from kith.domain.shell_reading import Call, Files, known, only_looks, values_of, within
+from kith.domain.shell_reading import Call, Files, known, only_looks, script_of, values_of, within
 from kith.domain.shell_syntax import listed
 
 PYTEST, NODE, GO, CARGO = "pytest", "npm test", "go test", "cargo test"
@@ -135,17 +135,11 @@ def _named(words: tuple[str, ...]) -> tuple[list[str], str]:
     """The runner and its arguments, past what starts it; and the script, when it is a file."""
     program = words[0].rsplit("/", 1)[-1]
     rest = list(words[1:])
-    if program in _SHELLS:
-        while rest and rest[0].startswith("-"):
-            if "c" in rest[0] or "n" in rest[0]:
-                return [], ""
-            rest = rest[1:]
-        return (rest, rest[0]) if rest else ([], "")
     if program == "coverage" and "-m" in rest:
         return rest[rest.index("-m") + 1 :], ""
-    if re.match(r"python[\d.]*$", program):
-        rest = [one for index, one in enumerate(rest) if not one.startswith("-") or index]
-        return (rest, rest[0]) if rest else ([], "")
+    if program in _SHELLS or re.match(r"python[\d.]*$", program):
+        name, given = script_of(words)
+        return ([name, *given], name) if name else ([], "")
     if program in _PACKAGE_MANAGERS and rest:
         after = _positionals(rest, _TAKES[NODE])
         if after and after[0] in _NODE_RUNNERS:

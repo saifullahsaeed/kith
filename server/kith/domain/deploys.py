@@ -21,6 +21,7 @@ from kith.domain.shell_reading import (
     Files,
     known,
     only_looks,
+    script_of,
     values_of,
     waits_for_a_go_ahead,
     within,
@@ -185,14 +186,7 @@ def _started(call: Call) -> tuple[str, list[str]]:
     words = list(call.words)
     program = call.program
     if program in _SHELLS or _CODE.match(program):
-        rest = words[1:]
-        while rest and rest[0].startswith("-"):
-            if program in _SHELLS and re.match(r"-\w*[cn]", rest[0]):
-                return "", []  # a command given as text is read by itself, and `-n` runs nothing
-            if rest[0] in ("-c", "-e", "-m", "--eval"):
-                return "", []
-            rest = rest[1:]
-        return (rest[0], rest[1:]) if rest else ("", [])
+        return script_of(words)
     if program in _TOOLS:
         return "", []  # `/usr/local/bin/terraform` is terraform, wherever it is kept
     if "/" in words[0] or _SCRIPT_FILE.search(words[0]):
@@ -225,7 +219,7 @@ def _puts_live(call: Call, script: str, rest: list[str], home: str) -> str | Non
     if script:
         named = _says_so(posixpath.basename(script))
         plain = [one for one in rest if not one.startswith("-")]
-        if named or (plain and _says_so(plain[0])):
+        if named or (plain and _tells_it_to(plain[0])):
             return posixpath.dirname(within(folder, script, home)) or folder
         return None
     words = _plain(call.words[1:], _TASK_TAKES)
@@ -278,7 +272,7 @@ def _by_tool(call: Call, home: str) -> str | None:
         and words[1] in ("heroku", "dokku", "production")
     ):
         return where
-    if program == "gh" and words[:2] == ["workflow", "run"] and _any(words[2:3]):
+    if program == "gh" and words[:2] == ["workflow", "run"] and any(_says_so(one) for one in words[2:3]):
         return where
     if program == "aws" and words[:1] == ["s3"] and _sends_a_site(words[1:]):
         return where
@@ -307,8 +301,19 @@ def _says_so(name: str) -> bool:
     return bool(_SAYS_SO.intersection(parts)) and not _ONLY_ABOUT_IT.intersection(parts)
 
 
+def _tells_it_to(word: str) -> bool:
+    """Whether the first thing a script is given tells it to: `deploy`, `deploy-prod`.
+
+    Not a file it is to read (`page-deploy.html`), and not a name with the word somewhere in it,
+    which is how a bucket kept for deploys is called.
+    """
+    first = re.match(r"[A-Za-z]+", word)
+    return first is not None and first.group().lower() in _SAYS_SO and _any([word])
+
+
 def _any(words: Iterable[str]) -> bool:
-    return any(_says_so(one) for one in words if "=" not in one)
+    """Whether one of these targets is called so. A file to be made is not a target of that kind."""
+    return any(_says_so(one) for one in words if not re.search(r"[/=]|\.\w+$", one))
 
 
 def _plays(call: Call) -> bool:
