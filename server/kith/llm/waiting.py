@@ -10,6 +10,11 @@ any host would do. The person asked for this instead.)
 It is said while it happens, Stop ends it, and it does not go on for ever: past `HOLD_SECONDS` the
 call fails with the reason.
 
+The refusal usually says how long to wait, and that is how long it waits. The limit that is hit most
+is one OpenRouter shares between all of its customers at a provider, counted by the minute: whoever
+asks just after the minute turns gets in, and whoever asks every few seconds mostly does not. A key
+of the person's own at that provider, added at OpenRouter, has a limit of its own.
+
 A host that *refuses* is another matter. "No endpoints found" is not a queue, so that failure goes
 back to the caller, which may let another host have the round.
 """
@@ -30,7 +35,7 @@ HOLD_SECONDS = 30 * 60
 #: How long the call that folds a conversation waits. Short: when it fails, nothing is folded and
 #: the round goes ahead, and the round does its waiting where the person can see it.
 FOLD_HOLD_SECONDS = 60
-#: The pauses between tries, the last one repeated.
+#: The pauses between tries when the refusal does not say how long to wait, the last one repeated.
 _PAUSES = (1.0, 2.0, 4.0, 8.0, 15.0)
 
 #: The kind of a failure that has been waited for already, so nobody tries it again.
@@ -114,7 +119,10 @@ def for_the_pin(
             "host": routing.pinned,
         }
         yield notice
-        if _stopped_during(_PAUSES[min(tries, len(_PAUSES)) - 1]):
+        told = float(full.get("retry_after") or 0)
+        # A little past the time it gave, which is a whole number of seconds rounded who knows how.
+        pause = min(told, 60.0) + 0.5 if told else _PAUSES[min(tries, len(_PAUSES)) - 1]
+        if _stopped_during(pause):
             yield notice  # so whoever drives the turn has the floor, and ends it
             yield {**full, "kind": STILL_FULL}
             return

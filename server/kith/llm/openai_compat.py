@@ -99,6 +99,18 @@ def _body(response) -> str:
         return ""
 
 
+def _retry_after(response) -> float:
+    """How many seconds a refusal says to wait before asking again, or 0 when it does not say.
+
+    OpenRouter sends it with a 429 from the limit it shares with a provider, which is counted by the
+    minute. The header may also be a date, which none of the hosts here has sent.
+    """
+    try:
+        return max(0.0, float(getattr(response, "headers", {}).get("Retry-After") or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _refuses_reasoning(response: requests.Response) -> bool:
     """Is this 400 specifically about the reasoning switch?
 
@@ -521,9 +533,11 @@ def stream_once(
         except requests.exceptions.RequestException:
             pass
         response.close()
+        after = _retry_after(response)
         yield {
             "type": "error",
             "message": f"Cloud model returned {response.status_code}" + (f": {detail}" if detail else ""),
+            **({"retry_after": after} if after else {}),
         }
         return
 

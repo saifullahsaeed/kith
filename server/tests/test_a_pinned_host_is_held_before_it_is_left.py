@@ -14,6 +14,7 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import replace
+from typing import ClassVar
 
 from kith.cli import render
 from kith.domain.chat import Config, Routing
@@ -38,10 +39,14 @@ def _sender(*outcomes: list[dict]):
 
 
 def _run(monkeypatch, routing, *outcomes, convo=None):
+    monkeypatch.setattr(waiting, "_stopped_during", lambda _s: False)
+    return _run_as_is(monkeypatch, routing, *outcomes, convo=convo)
+
+
+def _run_as_is(monkeypatch, routing, *outcomes, convo=None):
     fake, sent = _sender(*outcomes)
     monkeypatch.setattr(agent_loop, "_stream_once", fake)
     monkeypatch.setattr(agent_loop.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(waiting, "_stopped_during", lambda _s: False)
     gen = agent_loop._send_round(convo or [], _config(), "host", [], agent_loop._Retries(), routing=routing)
     try:
         while True:
@@ -166,3 +171,41 @@ def test_the_command_line_says_what_it_waits_for():
         "retrying", {"type": "retrying", "attempt": 9, "message": "x", "host": "openai/flex"}
     )
     assert said == "waiting for openai/flex, which is full"
+
+
+class TestItWaitsAsLongAsItIsTold:
+    """The shared limit is counted by the minute, and the refusal says how much of it is left. Asking
+    again every few seconds missed the turn of the minute by up to fifteen (2026-12-23)."""
+
+    def _pauses(self, monkeypatch, *refusals: dict) -> list[float]:
+        paused: list[float] = []
+        monkeypatch.setattr(waiting, "_stopped_during", lambda seconds: paused.append(seconds) or False)
+        (_, _, _, failure, _), _ = _run_as_is(
+            monkeypatch, Routing(pinned="openai/flex"), *([one] for one in refusals), OK
+        )
+        assert failure is None
+        return paused
+
+    def test_the_time_in_the_refusal_is_the_pause(self, monkeypatch):
+        paused = self._pauses(monkeypatch, {**BUSY[0], "retry_after": 26.0}, {**BUSY[0], "retry_after": 3.0})
+        assert 26 <= paused[0] < 28 and 3 <= paused[1] < 5
+
+    def test_with_none_it_asks_again_after_a_growing_pause(self, monkeypatch):
+        assert self._pauses(monkeypatch, *BUSY * 3) == [1.0, 2.0, 4.0]
+
+    def test_an_hour_is_not_slept_through(self, monkeypatch):
+        """Whoever is waiting is told again at least every minute, and Stop is not the only news."""
+        assert self._pauses(monkeypatch, {**BUSY[0], "retry_after": 3600.0})[0] <= 61
+
+    def test_the_transport_reads_it_off_the_refusal(self, monkeypatch):
+        class Refused:
+            status_code = 429
+            text = '{"error":{"message":"Provider returned error","code":429}}'
+            headers: ClassVar[dict[str, str]] = {"Retry-After": "26"}
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(openai_compat, "_post", lambda *_a: Refused())
+        event = next(iter(openai_compat.stream_once([{"role": "user", "content": "go"}], _cloud())))
+        assert event["type"] == "error" and event["retry_after"] == 26.0
