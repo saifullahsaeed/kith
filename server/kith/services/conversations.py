@@ -477,6 +477,15 @@ def full_messages(conversation_id: str) -> list[dict]:
         elif kind == "said":
             said.append(str(entry.get("text") or ""))
             rounds_seen = True
+        elif kind == "directive" and entry.get("held"):
+            # The one directive that is replayed: a turn that answered and was sent back to finish
+            # (`services/finishing`). It went on from its own answer, so both went out in every
+            # later round, and without them here the answer it had already given is lost.
+            answered = (preamble + "".join(said)).strip()
+            said, preamble = [], ""
+            if answered:
+                out.append({"role": "assistant", "content": answered})
+            out.append({"role": "system", "content": str(entry.get("text") or ""), "_directive": True})
         elif kind == "stats" and entry.get("purpose") != "fold":
             # A fold's own call is recorded as a `stats` line too, and it is not a round of this
             # turn: nothing the turn said belongs to it.
@@ -958,6 +967,7 @@ def delete(agent_db: Path, conversation_id: str, keep_file: bool = True) -> None
     # the conversation, so left behind they are unreachable rather than merely stale — a table
     # that grows for the life of the install and that nothing will ever look at again.
     repo.touches.forget_conversation(agent_db, conversation_id)
+    repo.evidence.forget_conversation(agent_db, conversation_id)
     if not keep_file:
         transcript_path(conversation_id).unlink(missing_ok=True)
 

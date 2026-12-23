@@ -783,6 +783,7 @@ def stream_agent(
     allow: set[str] | None = None,
     conversation_id: str = "",
     steer: Callable[[], str | dict] | None = None,
+    finish: Callable[[str], str] | None = None,
 ) -> Iterator[dict]:
     """Run the tool loop for one turn.
 
@@ -807,6 +808,7 @@ def stream_agent(
             allow=allow,
             conversation_id=conversation_id,
             steer=steer,
+            finish=finish,
         )
 
 
@@ -882,6 +884,7 @@ def _run_turn(
     allow: set[str] | None = None,
     conversation_id: str = "",
     steer: Callable[[], str | dict] | None = None,
+    finish: Callable[[str], str] | None = None,
 ) -> Iterator[dict]:
     """Run the tool loop.
 
@@ -897,6 +900,9 @@ def _run_turn(
     turn began, and is a callable rather than a queue this module reaches into for the same
     reason ``resume`` is: taking new input is the adapter's business, and a loop that imported
     the store would be the loop deciding where messages come from.
+
+    ``finish`` is handed the answer when he has given one and called nothing: what the record says is still
+    unfinished, or "" to let the turn end. A callable for the same reason ``steer`` is.
 
     Nothing arrives mid-round on purpose. A round is the only moment ``convo`` is a list a
     provider will accept — inside one there is a half-read stream and a tool call announced but
@@ -1173,6 +1179,15 @@ def _run_turn(
             # made no sense: "I haven't been researching anything this turn."
             #
             # Nothing runs unattended now, so the case it existed for cannot occur.
+            #
+            # What there is now asks a narrower question, and only of a turn whose own record says
+            # something is missing: a screen changed and never opened, a step still open. `finish`
+            # says each thing once and has its own limit; see `services/finishing`.
+            unfinished = finish(str(content or "")) if finish is not None else ""
+            if unfinished:
+                convo.append({"role": "assistant", "content": content})
+                yield {**_directive(convo, unfinished), "held": True}
+                continue
             return
 
         # Record the assistant's tool-calling turn so the model has context.

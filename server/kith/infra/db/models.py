@@ -273,6 +273,21 @@ class FileTouch(Base):
     project_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class Evidence(Base):
+    """One thing a conversation did that says whether its work was checked. See `services/evidence`.
+
+    Append-only and ordered by ``id``. ``detail`` is JSON whose shape depends on ``kind``.
+    """
+
+    __tablename__ = "evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    at: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class Worker(Base):
     """One sub-agent, as a stored transcript rather than a running thing.
 

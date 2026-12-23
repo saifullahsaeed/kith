@@ -1050,6 +1050,27 @@ def _migrations():
         if "agent_access" not in held:
             conn.execute("ALTER TABLE conversations ADD COLUMN agent_access TEXT NOT NULL DEFAULT ''")
 
+    def v56_evidence(conn):
+        """What was edited, looked at, tested and deployed, in order.
+
+        `file_touches` keeps one row a file, so a read after an edit replaces the edit and nothing
+        could say whether a screen was opened *after* it was last changed. See `services/evidence`.
+        """
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS evidence (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                conversation_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '{}',
+                at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS evidence_by_conversation ON evidence (conversation_id, kind, id)"
+        )
+
     return [
         v1_brain,
         v2_custom_tools,
@@ -1106,6 +1127,7 @@ def _migrations():
         v53_agent_sessions,
         v54_session_usage,
         v55_agent_access,
+        v56_evidence,
     ]
 
 

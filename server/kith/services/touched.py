@@ -37,6 +37,7 @@ from kith.infra import workspace
 from kith.infra.db import repositories as repo
 from kith.infra.workspace.git import project_of
 from kith.kernel import session_context
+from kith.services import evidence
 
 #: Which tools touch a file, and what to call what they did. `read` and `wrote` rather than
 #: the tool names: the manifest is read by a model deciding whether to open something again,
@@ -77,6 +78,7 @@ def record(path: Path, tool_name: str, arguments: dict, result: object = None) -
     if not action or not conversation_id:
         return
     wanted_all = _paths(tool_name, arguments or {})
+    changed: list[str] = []
     extents = _extents(result, wanted_all) if action == "read" else [""] * len(wanted_all)
     for wanted, extent in zip(wanted_all, extents, strict=True):
         try:
@@ -87,6 +89,19 @@ def record(path: Path, tool_name: str, arguments: dict, result: object = None) -
             # its result is already the answer; a database that would not take a row about it
             # is not a reason to hand the model an error for work that succeeded.
             continue
+        if action != "read":
+            changed.append(str(resolved))
+    failed = result is None or (isinstance(result, dict) and result.get("error"))
+    if changed and not failed:
+        evidence.note(conversation_id, "edit", {"paths": changed, "lines": _lines(arguments or {})})
+
+
+def _lines(arguments: dict) -> int:
+    """How many lines one write or edit put in place, so a one-word fix can be told from a screen."""
+    edits = arguments.get("edits")
+    pieces = [one for one in edits if isinstance(one, dict)] if isinstance(edits, list) else [arguments]
+    written = (str(one.get("new") or one.get("content") or one.get("old") or "") for one in pieces)
+    return sum(len(text.splitlines()) for text in written)
 
 
 def has_seen(path: Path, resolved: str) -> bool:

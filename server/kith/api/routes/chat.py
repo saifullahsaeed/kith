@@ -30,6 +30,7 @@ from kith.services import (
     agents,
     canvas_view,
     conversations,
+    finishing,
     history,
     host_costs,
     questions,
@@ -1113,7 +1114,14 @@ class _Recorder:
             # was not. Written as its own kind, which `conversations.full_messages` does not
             # reconstruct — so it is legible in the transcript and never replayed into a later
             # turn's prompt, which is the whole point of it being turn-local in the first place.
-            conversations.record_event(self.conversation_id, "directive", {"text": event.get("text", "")})
+            #
+            # Except the one marked `held`: a turn sent back to finish goes on from the answer it
+            # had already given, so that answer and this are part of what every later round sent.
+            conversations.record_event(
+                self.conversation_id,
+                "directive",
+                {"text": event.get("text", ""), **({"held": True} if event.get("held") else {})},
+            )
             return
         if kind in ("tool_call", "tool_result", "stats"):
             # Already scrubbed by `_turn` before it got here — see the note at the call site.
@@ -1670,6 +1678,8 @@ def _turn(
             # business, and a loop that imported the queue would be the loop deciding where
             # messages come from.
             steer=lambda: _deliver_steer(conversation_id),
+            # Asked when the turn is about to end: what the record says is still unfinished.
+            finish=lambda answer: finishing.before_ending(conversation_id, answer),
             # No round cap: a turn runs until it answers, is stopped, passes its spending
             # limit, or stalls — see `agent_loop._STALLED_ROUNDS_BEFORE_STOPPING`.
             #
