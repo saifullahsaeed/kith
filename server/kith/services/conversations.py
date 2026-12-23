@@ -218,8 +218,17 @@ def remember_provider_order(agent_db: Path, conversation_id: str, order: tuple[s
         repo.conversations.remember_provider_order(agent_db, conversation_id, ",".join(order), model)
 
 
-def record(agent_db: Path, conversation_id: str, role: str, content: str, extra: dict | None = None) -> None:
+def record(
+    agent_db: Path,
+    conversation_id: str,
+    role: str,
+    content: str,
+    extra: dict | None = None,
+    closing: str = "",
+) -> None:
     """Append one message to the transcript and touch the index.
+
+    ``closing`` is the part of a reply it ended on, when the reply is a whole turn's words.
 
     Written before anything else happens with it: a message recorded after a reply is a
     message lost when the reply fails.
@@ -240,7 +249,7 @@ def record(agent_db: Path, conversation_id: str, role: str, content: str, extra:
         delta=0 if role == "system" else 1,
         # `or None` so a reply that is nothing but a code block leaves the last readable
         # line standing rather than blanking the row.
-        last_said=(outcome_from(content) or None) if role == "assistant" else None,
+        last_said=(outcome_from(closing or content) or None) if role == "assistant" else None,
     )
     # First real words become the title, replacing the placeholder.
     row = repo.conversations.get(agent_db, conversation_id)

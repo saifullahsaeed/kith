@@ -408,12 +408,17 @@ let retried = 0;
     /** Set while the window is finding its way back to this turn after the stream dropped. */
     let rejoining: { attempt: number } | undefined;
 
+    /** Whether a round has ended since anything was written. What he says next is a new paragraph
+     *  even with no tool call in between, which is how the transcript already keeps it. */
+    let roundOver = false;
+
     /** Append to the piece being written, or start a new one when the channel
      *  changed — which is what keeps consecutive deltas from each becoming a part. */
     const append = (kind: "reasoning" | "text", text: string) => {
       const last = pieces.at(-1);
-      if (last?.kind === kind) last.text += text;
+      if (last?.kind === kind && !roundOver) last.text += text;
       else pieces.push({ kind, text });
+      roundOver = false;
     };
 
     const snapshot = (): ThreadAssistantMessagePart[] => {
@@ -538,6 +543,7 @@ let retried = 0;
               // One of these lands per model request, so the total grows a round at a
               // time and the footer counts up while he works.
               const stats = event.stats;
+              roundOver = true;
               rounds.push({
                 uncached: Number(stats.uncachedTokens ?? 0) || 0,
                 cached: Number(stats.cachedTokens ?? 0) || 0,

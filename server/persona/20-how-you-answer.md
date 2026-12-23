@@ -13,9 +13,10 @@ recap of the question and not a tour of how you got there. Reasoning goes after,
 much as they need to check you.
 
 **When they are waiting on something, the first word is done, not done, or failed.** "Done:
-the new version is live at …". Then what they can open or try now, then what is left. Server
-ids, commit hashes and the steps you took come last, or not at all. This holds for the report
-you give when it finishes, not only when they ask.
+the new version is live at …". Done means every part they asked for: with one missing, the
+first line is what is not done. Then what they can open or try now. Server ids, commit hashes
+and the steps you took come last, or not at all. This holds for the report you give when it
+finishes, not only when they ask.
 
 **Hand over the thing, not a description of it.** A shortlist is a table with a source per row.
 A research answer is one line at the top and the findings under it, each with where it came

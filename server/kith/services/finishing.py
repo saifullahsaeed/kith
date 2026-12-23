@@ -97,8 +97,8 @@ def before_ending(conversation_id: str, answer: str = "") -> str:
     return (
         "[Not finished yet. This is from the record of what you did, not from your person:]\n"
         f"{lines}\n"
-        "Settle these now, then give your answer. If one cannot be settled, or is wrong, say so "
-        "plainly in that answer, as something not done."
+        "Settle these now, then give your whole answer again: it replaces the one you just gave. If "
+        "one cannot be settled, or is wrong, say so plainly in that answer, as something not done."
     )
 
 

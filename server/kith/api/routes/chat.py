@@ -1158,9 +1158,16 @@ class _Recorder:
         # The whole reply as one message, which is what the next turn's prompt needs. Written
         # on the error and disconnect paths too: an interrupted turn is exactly the one whose
         # half-answer you want to keep.
-        text = "".join(self.said).strip()
-        if text:
-            conversations.record(AGENT_DB_PATH, self.conversation_id, "assistant", text)
+        #
+        # One paragraph for each round he said something in. Put end to end they read "…the build
+        # now.The build is green.", in the search, the exports and anything else that reads the
+        # message rather than the rounds. And the line a conversation is listed under is where the
+        # turn ended, not the first thing said on the way there.
+        said = [piece.strip() for piece in self.said]
+        if said:
+            conversations.record(
+                AGENT_DB_PATH, self.conversation_id, "assistant", "\n\n".join(said), closing=said[-1]
+            )
 
     def _flush(self) -> None:
         text = "".join(self.buffer)
@@ -1256,7 +1263,10 @@ class _MindFeed:
         self.tokens_in = 0
         self.tokens_out = 0
         self.tokens_uncached = 0
+        #: What he said in the last round that said anything, which is the turn's outcome. All of it
+        #: put together opened with "Checking the build now." and kept that as the outcome.
         self.said = ""
+        self.round_over = False
         #: The ledger's first and last readings of this turn, kept for the flight recorder.
         #:
         #: Both, because they answer different questions and the row needs to tell them apart.
@@ -1289,6 +1299,8 @@ class _MindFeed:
                 args=short_args(event.get("arguments") or {}),
             )
         elif kind == "delta" and event.get("role") == "text":
+            if self.round_over:
+                self.said, self.round_over = "", False
             self.said += event.get("text") or ""
         elif kind == "tool_result":
             # Whether it worked, which the row never used to carry. `domain.tooling.call_failed`
@@ -1314,6 +1326,7 @@ class _MindFeed:
             # A fold is paid for and counted in the tokens, but it is not one of the turn's rounds.
             if event.get("purpose") != "fold":
                 self.rounds += 1
+                self.round_over = True
             self.tokens_in += int(stats.get("promptTokens") or 0)
             self.tokens_out += out
             self.tokens_uncached += fresh
