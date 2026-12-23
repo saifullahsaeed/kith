@@ -85,7 +85,7 @@ def passed(command: str, code: int = 0, output: str = "") -> None:
     tested.begin(command).ended(code, output)
 
 
-def tests_of(chat: str) -> list[tuple[str, bool]]:
+def runs_of(chat: str) -> list[tuple[str, bool]]:
     return [(one["scope"], one["ok"]) for one in evidence.all_of(chat, "tests")]
 
 
@@ -115,7 +115,7 @@ class TestWhatIsWrittenDown:
 
     def test_the_shell_tool_writes_it_down(self, chat, ran):
         computer.shell(Path(), {"command": "cd server && pytest -q"})
-        assert tests_of(chat) == [("whole", True)]
+        assert runs_of(chat) == [("whole", True)]
 
     def test_one_in_the_background_is_written_down_when_it_has_ended(self, chat, shop):
         """The usual way to run a slow suite, and the exit code is only there afterwards."""
@@ -123,20 +123,20 @@ class TestWhatIsWrittenDown:
             "#!/bin/sh\n# pytest\nsleep 0.6; echo '3 passed in 0.1s'\n"
         )
         computer.shell(Path(), {"command": "sh scripts/run_tests.sh", "background": True, "name": "suite"})
-        assert tests_of(chat) == []
+        assert runs_of(chat) == []
 
         processes.wait("suite", 10)
         tested.settle(chat)
-        assert tests_of(chat) == [("whole", True)]
+        assert runs_of(chat) == [("whole", True)]
         tested.settle(chat)
-        assert len(tests_of(chat)) == 1
+        assert len(runs_of(chat)) == 1
 
     def test_one_that_was_stopped_never_finished(self, chat, shop):
         (shop / "scripts/run_tests.sh").write_text("#!/bin/sh\n# pytest\nsleep 30\n")
         computer.shell(Path(), {"command": "sh scripts/run_tests.sh", "background": True, "name": "suite"})
         computer.shell(Path(), {"name": "suite", "stop": True})
         tested.settle(chat)
-        assert tests_of(chat) == []
+        assert runs_of(chat) == []
 
     def test_the_check_tool_writes_it_down(self, chat, shop, monkeypatch):
         said = {"ran": "python -m pytest --tb=short -rf -p no:warnings", "runner": "pytest", "ok": True}
@@ -148,7 +148,7 @@ class TestWhatIsWrittenDown:
             "ok": False,
         }
         code.run_tests(Path(), {"path": str(shop / "server"), "filter": "tests/billing/test_total.py"})
-        assert tests_of(chat) == [("whole", True), ("narrow", False)]
+        assert runs_of(chat) == [("whole", True), ("narrow", False)]
         assert evidence.all_of(chat, "tests")[0]["areas"] == [str(shop / "server")]
 
     def test_a_slow_check_is_written_down_once_when_it_ends(self, chat, shop, monkeypatch):
@@ -159,12 +159,12 @@ class TestWhatIsWrittenDown:
         monkeypatch.setattr(testing, "WAIT", 0.1)
         monkeypatch.setattr(tested, "_suite_command", lambda root, ran: f"cd {root} && pytest")
         assert code.run_tests(Path(), {"path": str(shop / "server")})["status"] == "running"
-        assert tests_of(chat) == []
+        assert runs_of(chat) == []
 
         monkeypatch.setattr(testing, "WAIT", 10)
         assert code.run_tests(Path(), {"path": str(shop / "server")})["ok"] is True
         tested.settle(chat)
-        assert tests_of(chat) == [("whole", True)]
+        assert runs_of(chat) == [("whole", True)]
 
     def test_a_deploy_is_kept(self, chat, ran):
         computer.shell(Path(), {"command": "./deploy.sh api"})
@@ -422,7 +422,7 @@ def test_a_background_run_is_followed_by_its_process_and_not_by_its_name(chat, s
         processes.wait("suite", 10)
         time.sleep(0.05)
     tested.settle(chat)
-    assert tests_of(chat) == [("whole", False), ("whole", True)]
+    assert runs_of(chat) == [("whole", False), ("whole", True)]
 
 
 def test_a_slow_command_the_shell_hands_over_is_followed_too(chat, shop, monkeypatch):
@@ -436,8 +436,8 @@ def test_a_slow_command_the_shell_hands_over_is_followed_too(chat, shop, monkeyp
     handed = workspace.base.ExecResult(exit_code=0, output="", running=left)
     monkeypatch.setattr(workspace, "run_command", lambda command: handed)
     computer.shell(Path(), {"command": "cd server && pytest"})
-    assert tests_of(chat) == []
+    assert runs_of(chat) == []
 
     process.wait()
     tested.settle(chat)
-    assert tests_of(chat) == [("whole", True)]
+    assert runs_of(chat) == [("whole", True)]

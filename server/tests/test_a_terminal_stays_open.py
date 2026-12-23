@@ -162,7 +162,8 @@ class TestClosing:
         monkeypatch.setattr(service, "KEEP", 5_000)
         monkeypatch.setattr(service, "TRIM_TO", 3_000)
         one = terminals.run(CHAT, "seq 1 5000")
-        assert _until(lambda: "5000" in _screen(one)[-200:])
+        # Both of the last two lines: the command itself has "5000" in it, and is on the screen first.
+        assert _until(lambda: "4999\n5000" in _screen(one)[-200:].replace("\r", ""))
         start, data = one.since(0)
         assert start > 0 and len(data) <= 5_000
         assert one.since(one.end)[1] == b""
