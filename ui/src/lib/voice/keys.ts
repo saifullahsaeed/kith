@@ -1,5 +1,6 @@
 import { activeComposer } from "@/lib/active-composer";
 
+import { voiceCallOn } from "./mode";
 import type { Talk } from "./talk";
 
 /**
@@ -107,6 +108,9 @@ export function registerTalk(owner: object, talk: Talk): () => void {
 }
 
 function inFront(): Talk | null {
+  // In voice mode the microphone is already open and the box is not there to put words in:
+  // the talk key has nothing to do until the mode is off again.
+  if (voiceCallOn()) return null;
   const composer = activeComposer();
   return (composer && talks.get(composer)) ?? null;
 }

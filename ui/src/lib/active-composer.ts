@@ -41,6 +41,11 @@ export function useCanAttach(): boolean {
   return slot((state) => state.composer !== null);
 }
 
+/** Whether this composer is the focused chat's — the one a spoken word or a dropped file is for. */
+export function useIsActiveComposer(composer: ComposerRuntime): boolean {
+  return slot((state) => state.composer === composer);
+}
+
 export function setActiveComposer(composer: ComposerRuntime | null): void {
   slot.setState({ composer });
 }

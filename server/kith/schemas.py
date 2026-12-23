@@ -120,6 +120,15 @@ class ChatRequestSchema(Schema):
             "the question blocking it.",
         },
     )
+    spoken = Boolean(
+        required=False,
+        metadata={
+            "description": "True when the message was said aloud in the window's voice mode. "
+            "Purely informational, like `cwd`: the turn's ambient context then says the start of "
+            "the reply will be read out, so he opens with a few plain spoken sentences and "
+            "leaves code, paths and tables for the part that stays on screen.",
+        },
+    )
     projectId = Integer(
         required=False,
         allow_none=True,

@@ -4,6 +4,7 @@ import { useAuiState } from "@assistant-ui/react";
 import type { ContextLedger } from "@/lib/backend/types";
 import { foldNow, listSkills, stopTurn, type SkillSummary } from "@/lib/commands";
 import { rememberSkills, type SlashCommand } from "@/lib/slash";
+import { setVoiceMode } from "@/lib/voice/mode";
 
 /**
  * The `/` commands, and the line that says what one did.
@@ -83,6 +84,12 @@ export function useSlashCommands(conversationId?: string) {
             .then((result) => say(result.note))
             .catch(() => say("Could not reach Kith to stop."));
         },
+      },
+      {
+        name: "voice",
+        kind: "action",
+        description: "Talk instead of typing — hands-free, and he reads his replies back",
+        run: () => setVoiceMode(true),
       },
       /* Ahead of the skill list and separate from it, because it is not the same offer.
        * `/designing-a-screen` would say "read the skill"; this says read it *and* make several

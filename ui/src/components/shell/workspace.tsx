@@ -68,6 +68,7 @@ import { useMessages } from "@/hooks/use-messages";
 import { usePermissions } from "@/hooks/use-permissions";
 import { setPluginSurfaces } from "@/lib/plugin-index";
 import { keys } from "@/lib/query-keys";
+import { provideWindowAction } from "@/lib/voice/mode";
 import {
   parseLocation,
   pathForHome,
@@ -247,6 +248,8 @@ export function Workspace({
     },
     [openSurface],
   );
+  // "New chat", said aloud. See `lib/voice/mode`.
+  useEffect(() => provideWindowAction("newChat", () => newConversation()), [newConversation]);
 
   /** Which chat you are looking at, for the surfaces that are *about* a conversation without
    *  being one: Work, the context breakdown, and the header's "he is working" light.

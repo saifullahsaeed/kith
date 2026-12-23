@@ -16,6 +16,7 @@ import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import { useSlashCommands } from "@/components/assistant-ui/slash-commands";
 import { PermissionPrompt } from "@/components/assistant-ui/permission-prompt";
 import { TalkButton, TalkProvider, TalkStrip, useTalkKeyLabel } from "@/components/assistant-ui/push-to-talk";
+import { VoiceMode, VoiceModeButton, VoiceNote, VoiceSwitch } from "@/components/assistant-ui/voice-mode";
 import { TurnFooterStats, latestUsage } from "@/components/assistant-ui/turn-usage";
 import {
   FlatTurn,
@@ -610,6 +611,7 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
           that would take a file, which is the smallest and least obvious target on screen —
           and keeping it alongside the window-wide handler in `DropZone` would mean a file let
           go on the composer landed twice. One listener, one path, the whole window. */}
+      <VoiceMode conversationId={conversationId}>
       <TalkProvider conversationId={conversationId}>
       <div
         data-slot="aui_composer-shell"
@@ -623,7 +625,12 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
             : "border-input focus-within:border-foreground/25",
         )}
       >
+        {/* In voice mode the box steps aside for the call's bar: there is nothing to type into
+            while the microphone is the input. Everything above the composer — his question, the
+            permission he is asking for, what is waiting to be sent — stays where it was. */}
+        <VoiceSwitch conversationId={conversationId}>
         <div className="flex flex-col gap-2 px-2.5 pt-2.5 empty:hidden">
+          <VoiceNote />
           <TalkStrip />
           <ComposerQuoteStrip />
           <ComposerAttachmentStrip />
@@ -646,8 +653,10 @@ const Composer: FC<{ conversationId: string }> = ({ conversationId }) => {
             {empty ? <ComposerHint running={running} /> : null}
           </div>
         <ComposerAction conversationId={conversationId} afterFold={reading} />
+        </VoiceSwitch>
       </div>
       </TalkProvider>
+      </VoiceMode>
       {/* A command has no reply to appear in, so it says what it did here. Without this,
           `/fold` was indistinguishable from a keystroke that did nothing. */}
       {note ? <p className="text-muted-foreground/80 px-1 text-ui-xs">{note}</p> : null}
@@ -842,6 +851,8 @@ const ComposerAction: FC<{
           dictation adapter nothing here provides, so it never rendered: the words come from a
           speech model on OpenRouter, through the server — see `push-to-talk.tsx`. */}
       <TalkButton />
+      {/* The other way to speak: not one held key's worth, but until you say otherwise. */}
+      <VoiceModeButton />
       <ContextRing afterFold={afterFold} />
       {/* One button, and what it does depends on whether you have typed anything.
        *

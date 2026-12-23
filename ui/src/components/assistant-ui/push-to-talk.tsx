@@ -13,9 +13,11 @@ import {
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
 import { steerFromComposer } from "@/components/assistant-ui/composer-input/steer";
+import { useVoiceCommands } from "@/components/assistant-ui/voice-commands";
 import { transcribe } from "@/lib/backend/voice";
 import { useTicking } from "@/lib/use-ticking";
 import { cn } from "@/lib/utils";
+import { matchCommand } from "@/lib/voice/commands";
 import { registerTalk, subscribeTalkKey, talkKeyLabel } from "@/lib/voice/keys";
 import { openMic } from "@/lib/voice/recorder";
 import { SEND_DELAY_MS, Talk, type TalkState } from "@/lib/voice/talk";
@@ -36,6 +38,7 @@ const TalkContext = createContext<Talk | null>(null);
 export const TalkProvider: FC<{ conversationId: string; children: ReactNode }> = ({ conversationId, children }) => {
   const composer = useComposerRuntime();
   const running = useAuiState((s) => s.thread.isRunning);
+  const commands = useVoiceCommands(conversationId);
   /** Read when the words land, not when the machine was made. */
   const live = useRef({ running, conversationId });
   live.current = { running, conversationId };
@@ -52,8 +55,18 @@ export const TalkProvider: FC<{ conversationId: string; children: ReactNode }> =
           if (busy && here) void steerFromComposer(composer, here, composer.getState().text);
           else composer.send();
         },
+        // "Stop", "send it", "allow": words for the window, not for him. See `lib/voice/commands`.
+        command: (text) => {
+          const found = matchCommand(text, {
+            ...commands.situation(),
+            call: false,
+            speaking: false,
+            waiting: composer.getState().text.trim().length > 0,
+          });
+          return found ? commands.run(found) : null;
+        },
       }),
-    [composer],
+    [composer, commands],
   );
 
   useEffect(() => {
@@ -269,8 +282,9 @@ export const TalkStrip: FC = () => {
   }
 };
 
-/** Five bars that follow the level, written by a frame loop like the ring. */
-const Meter: FC<{ talk: Talk }> = ({ talk }) => {
+/** Five bars that follow the level, written by a frame loop like the ring. Voice mode's bar
+ *  draws the same ones from its own microphone. */
+export const Meter: FC<{ talk: { level(): number } }> = ({ talk }) => {
   const bars = useRef<(HTMLSpanElement | null)[]>([]);
   useEffect(() => {
     let frame = 0;

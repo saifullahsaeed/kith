@@ -52,10 +52,19 @@ class _Sent:
 
 
 class _Answer:
-    def __init__(self, status: int = 200, payload: dict | None = None, text: str = ""):
+    def __init__(
+        self,
+        status: int = 200,
+        payload: dict | None = None,
+        text: str = "",
+        content: bytes = b"",
+        headers: dict | None = None,
+    ):
         self.status_code = status
         self._payload = payload if payload is not None else {"text": "hello"}
         self.text = text or str(self._payload)
+        self.content = content
+        self.headers = headers or {}
 
     def json(self):
         return self._payload
@@ -290,3 +299,102 @@ class TestTheRoute:
         response = _app().post("/api/voice/transcribe", data=WAV, content_type="audio/wav")
         assert response.status_code == 502
         assert response.get_json()["error"]
+
+
+MP3 = b"ID3\x04\x00" + b"\x00" * 32
+
+
+class TestHisVoice:
+    """The other direction: his reply as sound, on the same key, for a voice call."""
+
+    def test_it_is_the_speech_endpoint_asked_for_mp3_in_a_voice_it_has(self, monkeypatch):
+        sent = _openrouter(monkeypatch, _Answer(content=MP3, headers={"Content-Type": "audio/mpeg"}))
+        spoken = voice.speak("Done. The build passes.", config=_config(), voice="leo")
+        assert sent.url == f"{OPENROUTER}/audio/speech"
+        assert sent.body == {
+            "model": voice.SPEECH_MODEL,
+            "input": "Done. The build passes.",
+            "voice": "leo",
+            "response_format": "mp3",
+        }
+        assert sent.headers["Authorization"] == f"Bearer {KEY}"
+        assert (spoken.audio, spoken.mime, spoken.voice) == (MP3, "audio/mpeg", "leo")
+
+    def test_a_voice_it_does_not_have_is_the_default_one(self, monkeypatch):
+        sent = _openrouter(monkeypatch, _Answer(content=MP3))
+        voice.speak("Hello.", config=_config(), voice="someone-else")
+        assert sent.body["voice"] == voice.VOICES[0]
+
+    def test_nothing_to_say_and_too_much_are_refused_without_a_call(self, monkeypatch):
+        sent = _openrouter(monkeypatch, _Answer(content=MP3))
+        with pytest.raises(voice.CannotHear) as nothing:
+            voice.speak("   ", config=_config())
+        with pytest.raises(voice.CannotHear) as too_much:
+            voice.speak("a" * (voice.MAX_SPOKEN_CHARS + 1), config=_config())
+        assert (nothing.value.status, too_much.value.status) == (400, 413)
+        assert sent.url == ""
+
+    def test_without_an_openrouter_connection_it_says_so_before_trying(self, monkeypatch):
+        sent = _openrouter(monkeypatch, _Answer(content=MP3))
+        with pytest.raises(voice.CannotHear) as refused:
+            voice.speak("Hello.", config=_config(base_url="http://localhost:11434/v1", api_key=""))
+        assert refused.value.status == 409
+        assert sent.url == ""
+
+    def test_a_refusal_never_carries_the_key_and_silence_is_a_failure(self, monkeypatch):
+        _openrouter(monkeypatch, _Answer(status=401, payload={"error": {"message": f"bad key {KEY}"}}))
+        with pytest.raises(voice.CannotHear) as refused:
+            voice.speak("Hello.", config=_config())
+        assert KEY not in str(refused.value)
+        _openrouter(monkeypatch, _Answer(content=b""))
+        with pytest.raises(voice.CannotHear) as silent:
+            voice.speak("Hello.", config=_config())
+        assert silent.value.status == 502
+
+
+class TestTheSpeakingRoutes:
+    @pytest.fixture(autouse=True)
+    def _connected(self, monkeypatch):
+        from kith.api.routes import voice as route
+
+        monkeypatch.setattr(route, "default_config", lambda: _config())
+
+    def test_text_in_audio_out(self, monkeypatch):
+        sent = _openrouter(monkeypatch, _Answer(content=MP3, headers={"Content-Type": "audio/mpeg"}))
+        response = _app().post("/api/voice/speak", json={"text": "Done.", "voice": "sal"})
+        assert response.status_code == 200
+        assert response.mimetype == "audio/mpeg"
+        assert response.data == MP3
+        assert response.headers["Cache-Control"] == "no-store"
+        assert sent.body["voice"] == "sal"
+
+    def test_a_failure_is_json_with_a_sentence_and_its_status(self, monkeypatch):
+        _openrouter(monkeypatch, requests.exceptions.ConnectionError("offline"))
+        response = _app().post("/api/voice/speak", json={"text": "Done."})
+        assert response.status_code == 502
+        assert response.get_json()["error"]
+
+    def test_the_voices_on_offer_and_whether_any_can_be_used(self, monkeypatch):
+        from kith.api.routes import voice as route
+
+        body = _app().get("/api/voice/voices").get_json()
+        assert body["available"] is True
+        assert body["voices"] == list(voice.VOICES)
+        assert body["default"] == voice.VOICES[0]
+        monkeypatch.setattr(route, "default_config", lambda: _config(base_url="http://localhost:11434/v1"))
+        assert _app().get("/api/voice/voices").get_json()["available"] is False
+
+
+class TestHeIsToldItWasSaidAloud:
+    def test_a_spoken_turn_says_so_beside_the_clock_and_a_typed_one_does_not(self, db):
+        from kith.kernel import session_context
+        from kith.services import memory_context
+
+        assert "aloud" not in memory_context.presence_block(db)
+        with session_context.spoken(True):
+            block = memory_context.presence_block(db)
+        assert "He said this aloud, in a voice call" in block
+        assert "read out" in block
+        with session_context.spoken(False):
+            assert "aloud" not in memory_context.presence_block(db)
+        assert session_context.said_aloud() is False

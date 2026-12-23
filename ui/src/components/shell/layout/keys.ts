@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 
+import { provideWindowAction } from "@/lib/voice/mode";
+
 import { useLayout, type LayoutState } from "./store";
 import { paneBeside, panes, tabKey } from "./tree";
 
@@ -205,9 +207,16 @@ export function useLayoutKeys(): void {
     // Cmd+W comes from the shell's menu. `false` back means nothing was left to close, and the
     // shell closes the window. Absent in a browser tab, where the browser owns the key.
     const stopClosing = window.kith?.onCloseTab?.(() => run({ kind: "closeTab" }, useLayout.getState()));
+    // The same commands, said aloud in voice mode — see `lib/voice/mode`.
+    const spoken = [
+      provideWindowAction("nextTab", () => void run({ kind: "walkTab", delta: 1 }, useLayout.getState())),
+      provideWindowAction("previousTab", () => void run({ kind: "walkTab", delta: -1 }, useLayout.getState())),
+      provideWindowAction("closeTab", () => void run({ kind: "closeTab" }, useLayout.getState())),
+    ];
     return () => {
       window.removeEventListener("keydown", onKey);
       stopClosing?.();
+      for (const stop of spoken) stop();
     };
   }, []);
 }

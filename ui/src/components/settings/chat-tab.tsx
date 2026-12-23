@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bell, Check, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -12,7 +12,10 @@ import {
   type NotifyState,
   type ServerConfig,
 } from "@/lib/backend";
+import { voices, type Voices } from "@/lib/backend/voice";
 import { NO_TALK_KEY, setTalkKey, subscribeTalkKey, TALK_KEYS, talkKey } from "@/lib/voice/keys";
+import { PAUSES, setVoicePrefs, subscribeVoicePrefs, SYSTEM_VOICE, voicePrefs, type Pause } from "@/lib/voice/prefs";
+import { say } from "@/lib/voice/speaker";
 import { setBrowserMuted, useBrowserMuted } from "@/lib/browser-sound";
 import { cn } from "@/lib/utils";
 
@@ -142,6 +145,20 @@ export function ChatTab({
         <TalkKey />
       </section>
 
+      <section>
+        <div className="mb-3">
+          <h2 className="text-sm font-semibold">Voice mode</h2>
+          <p className="text-muted-foreground text-xs">
+            The button beside the mic, <code>/voice</code>, or saying “voice mode”: the box steps
+            aside and you talk. A pause sends what you said, and he reads the start of his reply
+            back. Some words are for the window rather than for him — “stop”, “scratch that”,
+            “send it”, “allow”, “deny”, “option two”, “queue this …”, “say that again”, “fold”,
+            “new chat”, “next tab”, “voice mode off” — and only when they are all you said.
+          </p>
+        </div>
+        <VoiceModeChoices />
+      </section>
+
       <BrowserSound />
 
       <section>
@@ -214,6 +231,140 @@ function TalkKey() {
       <span className="text-muted-foreground text-xs">
         {chosen ? "Takes effect at once." : "Off — the mic button in the composer still works."}
       </span>
+    </div>
+  );
+}
+
+/**
+ * How voice mode listens and speaks. Kept in this window and saved as it is picked, like the
+ * talk key and for the same reason.
+ */
+function VoiceModeChoices() {
+  const prefs = useSyncExternalStore(subscribeVoicePrefs, voicePrefs, voicePrefs);
+  const [served, setServed] = useState<Voices | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void voices().then((found) => {
+      if (alive) setServed(found);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const his = served?.available ? served.voices : [];
+  const chosen = prefs.voice === SYSTEM_VOICE || his.includes(prefs.voice) ? prefs.voice : (his[0] ?? SYSTEM_VOICE);
+  const voiceOptions = [
+    ...his.map((name) => ({ value: name, label: name.charAt(0).toUpperCase() + name.slice(1) })),
+    { value: SYSTEM_VOICE, label: "This Mac’s" },
+  ];
+  /** The sample being played, so a second click replaces it rather than talking over it. */
+  const heard = useRef<AbortController | null>(null);
+  useEffect(() => () => heard.current?.abort(), []);
+  const pauseOptions = (Object.keys(PAUSES) as Pause[]).map((value) => ({ value, label: PAUSES[value].name }));
+
+  return (
+    <div className="grid gap-4">
+      <label className="flex cursor-pointer items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-0.5 size-4 accent-[var(--kith)]"
+          checked={prefs.speak}
+          onChange={(event) => setVoicePrefs({ speak: event.target.checked })}
+        />
+        <span>
+          <span className="block text-sm font-medium">Read his replies out</span>
+          <span className="text-muted-foreground block text-xs">
+            The opening of each reply, and anything he asks you. Code, tables and long lists stay
+            on screen. Off, voice mode only listens.
+          </span>
+        </span>
+      </label>
+
+      {prefs.speak ? (
+        <div className="grid gap-1.5">
+          <span className="text-muted-foreground text-xs">His voice</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Segmented label="His voice" options={voiceOptions} value={chosen} onChange={(voice) => setVoicePrefs({ voice })} />
+            <button
+              type="button"
+              className="text-muted-foreground hover:text-foreground text-xs underline-offset-2 hover:underline"
+              onClick={() => {
+                heard.current?.abort();
+                heard.current = new AbortController();
+                void say("This is how I sound when I read a reply back to you.", chosen, heard.current.signal);
+              }}
+            >
+              Hear it
+            </button>
+          </div>
+          <span className="text-muted-foreground text-xs">
+            {served && !served.available
+              ? "His own voices come through OpenRouter, which this install isn't connected to."
+              : "His own voices are made on OpenRouter, about half a cent a reply. This Mac’s is free and works offline."}
+          </span>
+        </div>
+      ) : null}
+
+      <div className="grid gap-1.5">
+        <span className="text-muted-foreground text-xs">How long a pause ends what you were saying</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented label="Pause" options={pauseOptions} value={prefs.pause} onChange={(pause) => setVoicePrefs({ pause })} />
+          <span className="text-muted-foreground text-xs">Takes effect the next time voice mode starts.</span>
+        </div>
+      </div>
+
+      {prefs.speak ? (
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 accent-[var(--kith)]"
+            checked={prefs.interrupt}
+            onChange={(event) => setVoicePrefs({ interrupt: event.target.checked })}
+          />
+          <span>
+            <span className="block text-sm font-medium">Talking over him stops him</span>
+            <span className="text-muted-foreground block text-xs">
+              For headphones. Through speakers the microphone hears him too, and he can cut himself
+              off. Off, he finishes or you press Esc.
+            </span>
+          </span>
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
+function Segmented<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="border-border/60 bg-muted flex flex-wrap gap-0.5 rounded-[10px] border p-0.5">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={option.value === value}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "h-7 rounded-lg px-3 text-ui-sm transition-colors",
+            option.value === value
+              ? "bg-background text-foreground shadow-[0_1px_2px_oklch(0_0_0/6%)]"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-"""Push to talk: a recording in, the words that were said out.
+"""Voice: a recording in, the words that were said out — and his words out loud.
 
 The window records and this process transcribes, because the OpenRouter key lives here and must
 never reach the renderer. It is one call to OpenRouter's `/audio/transcriptions` on the key the
@@ -190,6 +190,80 @@ def transcribe(
         seconds=_number(usage.get("seconds")),
         cost=_number(usage.get("cost")),
     )
+
+
+#: The voice he speaks in during a voice call, measured the same way the speech-to-text model was
+#: (2026-12-23, one 96-character sentence, one run each, through this install's own key):
+#:
+#: * `x-ai/grok-voice-tts-1.0` — first byte in 0.8 s, all of it in 1.2 s, $15 per million
+#:   characters: a four-sentence answer is about half a cent.
+#: * `elevenlabs/eleven-flash-v2.5` 1.2 s / 1.4 s at $40; `mistralai/voxtral-mini-tts-2603`
+#:   1.2 s / 1.8 s at $16; `google/gemini-3.8-flash-lite-tts` 1.0 s / 1.8 s (PCM only — it
+#:   refuses mp3); `hexgrad/kokoro-82m` 3.3 s / 3.8 s at $0.99.
+#:
+#: The wait is what a call is made of — it comes on top of the turn itself — so the fastest one
+#: is the default. A voice is the model's own name for it; a change of model is a change to
+#: :data:`VOICES`.
+SPEECH_MODEL = "x-ai/grok-voice-tts-1.0"
+
+#: The voices the window may ask for, first the one used when it asks for none.
+VOICES: tuple[str, ...] = ("rex", "leo", "sal", "eve", "ara")
+
+#: The most text one request may carry. The window sends a sentence or three at a time so the
+#: first words start while the rest are still being made; this is the ceiling, not the habit.
+MAX_SPOKEN_CHARS = 2000
+
+
+@dataclass(frozen=True)
+class Spoken:
+    audio: bytes
+    #: As OpenRouter named it — `audio/mpeg` for the mp3 asked for.
+    mime: str
+    model: str
+    voice: str
+    ms: int
+
+
+def speak(text: str, *, config, voice: str = "", model: str = SPEECH_MODEL, timeout: float = 30) -> Spoken:
+    """``text`` as speech, in one of :data:`VOICES`. Raises :class:`CannotHear` when it cannot.
+
+    The same arrangement as :func:`transcribe`, the other way round: the key stays in this
+    process, and the window gets audio it can play. mp3, because every browser decodes it and it
+    is a tenth the size of the PCM the endpoint sends by default.
+    """
+    if not available(config):
+        raise CannotHear(
+            "His voice goes through OpenRouter, and this install isn't connected to OpenRouter.", 409
+        )
+    said = text.strip()
+    if not said:
+        raise CannotHear("Nothing to say.", 400)
+    if len(said) > MAX_SPOKEN_CHARS:
+        raise CannotHear("That is too much to say in one go.", 413)
+    chosen = voice if voice in VOICES else VOICES[0]
+    headers = {
+        "Authorization": f"Bearer {config.api_key}",
+        "Content-Type": "application/json",
+        **connection.attribution(config.base_url),
+    }
+    url = f"{config.base_url.rstrip('/')}/audio/speech"
+    body = {"model": model, "input": said, "voice": chosen, "response_format": "mp3"}
+    started = time.monotonic()
+    try:
+        response = requests.post(url, json=body, headers=headers, timeout=timeout)
+    except requests.exceptions.Timeout as exc:
+        raise CannotHear("OpenRouter took too long to speak that.", 504) from exc
+    except requests.exceptions.RequestException as exc:
+        raise CannotHear("Couldn't reach OpenRouter to speak that. Check the connection.", 502) from exc
+    ms = int((time.monotonic() - started) * 1000)
+    if response.status_code != 200:
+        reason = _reason(response).replace(config.api_key, "…") if config.api_key else _reason(response)
+        raise CannotHear(f"OpenRouter couldn't speak that ({response.status_code}): {reason}", 502)
+    audio = response.content
+    if not audio:
+        raise CannotHear("OpenRouter answered with no sound.", 502)
+    mime = str(response.headers.get("Content-Type") or "audio/mpeg").split(";")[0].strip() or "audio/mpeg"
+    return Spoken(audio=audio, mime=mime, model=model, voice=chosen, ms=ms)
 
 
 def prompt_for(terms: Sequence[str]) -> str:

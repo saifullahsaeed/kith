@@ -1,8 +1,8 @@
-"""Push to talk: the composer's recording, transcribed on the key this server holds."""
+"""Voice: the composer's recording transcribed, and his reply spoken, on the key this server holds."""
 
 from __future__ import annotations
 
-from flask import jsonify, request
+from flask import Response, jsonify, request
 
 from kith.api.blueprint import api
 from kith.config import default_config
@@ -48,3 +48,49 @@ def voice_transcribe():
     except voice.CannotHear as failed:
         return jsonify({"error": str(failed)}), failed.status
     return jsonify({"text": heard.text, "model": heard.model, "ms": heard.ms, "seconds": heard.seconds})
+
+
+@api.get("/voice/voices")
+@api.doc(
+    summary="The voices he can speak in",
+    description=(
+        "Answers `{available, voices, default, model}`. `available` is false when this install "
+        "has no OpenRouter connection, and the window then reads replies in the system's voice."
+    ),
+)
+def voice_voices():
+    return jsonify(
+        {
+            "available": voice.available(default_config()),
+            "voices": list(voice.VOICES),
+            "default": voice.VOICES[0],
+            "model": voice.SPEECH_MODEL,
+        }
+    )
+
+
+@api.post("/voice/speak")
+@api.doc(
+    summary="Text as speech",
+    description=(
+        "Takes `{text, voice}` and answers with the audio itself (`audio/mpeg`). `voice` is one "
+        "of `/voice/voices`; anything else is the default. Errors are JSON with a sentence meant "
+        "for the person: 400 nothing to say, 409 no OpenRouter connection, 413 more than 2000 "
+        "characters, 502/504 OpenRouter failed."
+    ),
+)
+def voice_speak():
+    payload = request.get_json(silent=True)
+    payload = payload if isinstance(payload, dict) else {}
+    try:
+        spoken = voice.speak(
+            str(payload.get("text") or ""), config=default_config(), voice=str(payload.get("voice") or "")
+        )
+    except voice.CannotHear as failed:
+        return jsonify({"error": str(failed)}), failed.status
+    response = Response(spoken.audio, mimetype=spoken.mime)
+    response.headers["X-Kith-Voice"] = spoken.voice
+    response.headers["X-Kith-Voice-Ms"] = str(spoken.ms)
+    # A sentence of his reply: nothing to keep, and nothing a cache should hand to anyone else.
+    response.headers["Cache-Control"] = "no-store"
+    return response

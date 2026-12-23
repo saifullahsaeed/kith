@@ -10,6 +10,7 @@ import type { Usage } from "@/lib/tokens";
 import { canvasView, viewSent } from "@/lib/canvas/view";
 import { foldNow, stopTurn } from "@/lib/commands";
 import { servedBy } from "@/lib/served-by";
+import { takeSpoken } from "@/lib/voice/mode";
 import { readEvents, toWireMessages } from "./stream";
 import { streamFetch } from "./transport";
 import type { ContextLedger, JsonObject, JsonValue } from "./types";
@@ -260,6 +261,8 @@ export function createBackendAdapter(conversation?: {
         // prompt is built. Harmless afterwards: the server refuses to move a binding.
         ...(startingIn ? { projectId: startingIn } : {}),
         ...(looking ? { canvasView: looking } : {}),
+        // Said in voice mode: he opens with something that can be read out. See `lib/voice/mode`.
+        ...(takeSpoken() ? { spoken: true } : {}),
       });
       // Said once: the stickies, tweaks and pick it carried are not new on the next message.
       if (looking) viewSent(canvasHost);

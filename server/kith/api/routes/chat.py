@@ -558,6 +558,7 @@ def begin_turn(
     sent_from: str = "",
     unattended: bool = False,
     supervised: turns.Request | None = None,
+    spoken: bool = False,
 ):
     """Start a turn, supervised, and return the stream to watch. **The only way one begins.**
 
@@ -643,6 +644,7 @@ def begin_turn(
             with (
                 session_context.working_in(conversation_id),
                 session_context.arriving_from(sent_from),
+                session_context.spoken(spoken),
                 _watching(unattended),
                 # An agent works in its own worktree, and every path in the turn lands there. A
                 # no-op for a chat. See `services/agents.pinned`.
@@ -1552,6 +1554,9 @@ def chat(payload):
             # Said by the client, because only the client knows. The window is a screen with a
             # person in front of it; a CLI writing into a pipe is not. See `_watching`.
             unattended=bool(payload.get("unattended")),
+            # Said in a voice call, so the start of the reply is read out. Informational, like
+            # `cwd`: see `session_context.spoken`.
+            spoken=bool(payload.get("spoken")),
         )
     # Just the first reader, joined the same way and at the same moment `/attach` joins for one
     # arriving later — which is the point: there is no separate "resume" path to keep in step.

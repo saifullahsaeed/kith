@@ -447,3 +447,50 @@ describe("limits and leaving", () => {
     expect(t.send).not.toHaveBeenCalled();
   });
 });
+
+describe("words for the window, said into push to talk", () => {
+  function wired(command: (text: string) => string | null, draft = "") {
+    let box = draft;
+    const send = vi.fn();
+    const recording: Recording = { device: "mic", level: () => 0.3, stop: async () => speech, cancel() {} };
+    let heard!: (text: string) => void;
+    const talk = new Talk({
+      openMic: async () => recording,
+      transcribe: () => new Promise<string>((resolve) => (heard = resolve)),
+      draft: () => box,
+      put: (text) => {
+        box = text;
+      },
+      send,
+      command,
+    });
+    return { talk, send, box: () => box, hear: (text: string) => heard(text) };
+  }
+
+  async function sayInto(t: ReturnType<typeof wired>, text: string) {
+    t.talk.press("pointer");
+    await flush();
+    t.talk.release("pointer");
+    t.talk.press("pointer");
+    await flush();
+    t.hear(text);
+    await flush();
+  }
+
+  it("a command is carried out, shown, and never reaches the box", async () => {
+    const command = vi.fn((text: string) => (text === "Stop." ? "Stopping." : null));
+    const t = wired(command);
+    await sayInto(t, "Stop.");
+    expect(command).toHaveBeenCalledWith("Stop.");
+    expect(t.box()).toBe("");
+    expect(t.talk.getState()).toEqual({ phase: "idle", note: { text: "Stopping.", tone: "info" } });
+    expect(t.send).not.toHaveBeenCalled();
+  });
+
+  it("anything else is words for him, as before", async () => {
+    const t = wired(() => null);
+    await sayInto(t, "Stop using tabs in that file.");
+    expect(t.box()).toBe("Stop using tabs in that file.");
+    expect(t.talk.getState().phase).toBe("sending");
+  });
+});

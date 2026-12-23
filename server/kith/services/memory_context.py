@@ -235,6 +235,16 @@ def presence_block(path: Path) -> str:
             line += f" Your commands still start in `{here}`, so give paths in that folder in full."
         lines.append(line)
 
+    # Said rather than typed, in a voice call, where the window reads the start of the reply out.
+    # See `session_context.spoken`.
+    if session_context.said_aloud():
+        lines.append(
+            "He said this aloud, in a voice call: it was transcribed from speech, and the start of "
+            "your reply is read out to him. Open with what he needs to hear, in two or three plain "
+            "spoken sentences with no markdown, code, paths or lists in them. Anything longer goes "
+            "after that opening: it stays on screen and is not read out."
+        )
+
     last = repo.activity.last_activity_at(path)
     since = clock.humanize_since(last)
     if since:

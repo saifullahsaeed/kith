@@ -246,6 +246,35 @@ def isolated_mirror() -> tuple[tuple[str, ...], str]:
     return sources, copy
 
 
+#: Whether the message was spoken, in a voice call. Informational only, like `_sent_from`.
+_said_aloud: ContextVar[bool] = ContextVar("kith_said_aloud", default=False)
+
+
+def said_aloud() -> bool:
+    """Whether this turn's message was said in a voice call, where the reply is read out."""
+    return _said_aloud.get()
+
+
+@contextmanager
+def spoken(aloud: bool) -> Iterator[None]:
+    """Record that a message was said aloud, for the turn to mention. **Grants nothing.**
+
+    The same lifetime and the same reasoning as :func:`arriving_from`: it is true of this turn
+    and no other, so it is a line beside the clock, never words added to what he said. He needs
+    it because a reply that is read out is a different piece of writing from one that is read —
+    a table, a path or forty lines of code are noise in a voice — and nothing in the message
+    itself says which of the two he is writing.
+    """
+    if not aloud:
+        yield
+        return
+    token = _said_aloud.set(True)
+    try:
+        yield
+    finally:
+        _said_aloud.reset(token)
+
+
 #: Where the request came from, when it came from a terminal. Informational only.
 _sent_from: ContextVar[str] = ContextVar("kith_sent_from", default="")
 

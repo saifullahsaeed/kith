@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { usePermissions } from "@/hooks/use-permissions";
 import { type PermissionRequest } from "@/lib/backend";
 
-const VERB: Record<PermissionRequest["kind"], string> = {
+export const VERB: Record<PermissionRequest["kind"], string> = {
   read: "read",
   write: "write to",
   delete: "delete",
@@ -20,7 +20,7 @@ const VERB: Record<PermissionRequest["kind"], string> = {
  * path and flatly wrong of a program, where the whole question is whether a process that is
  * not Kith may act on your behalf. A prompt that misdescribes what it is asking about is a
  * prompt people answer wrongly. */
-const SUBJECT: Record<PermissionRequest["kind"], string> = {
+export const SUBJECT: Record<PermissionRequest["kind"], string> = {
   read: "something outside his folder",
   write: "something outside his folder",
   delete: "something outside his folder",

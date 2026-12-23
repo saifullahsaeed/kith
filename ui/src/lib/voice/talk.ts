@@ -65,6 +65,10 @@ export interface TalkDeps {
   put(text: string): void;
   /** Send what is in the box, the way the send button would — steering a running turn. */
   send(): void;
+  /** Whether the words were an instruction to the window rather than a message — "stop",
+   *  "send it", "allow" (see `commands.ts`) — and, if so, carried out. Returns the line to show
+   *  for it ("" for none), or null when they are words for him. */
+  command?(text: string): string | null;
   now?(): number;
   /** A timer; returns its cancel. */
   later?(run: () => void, ms: number): () => void;
@@ -95,6 +99,7 @@ export class Talk {
         const id = setTimeout(run, ms);
         return () => clearTimeout(id);
       },
+      command: () => null,
       ...deps,
     };
   }
@@ -295,6 +300,11 @@ export class Talk {
   private landed(text: string): void {
     if (!text) {
       this.idle({ text: "Didn't catch any words. Try again a little closer to the mic.", tone: "info" });
+      return;
+    }
+    const done = this.deps.command(text);
+    if (done !== null) {
+      this.idle(done ? { text: done, tone: "info" } : null);
       return;
     }
     const draft = this.deps.draft();
