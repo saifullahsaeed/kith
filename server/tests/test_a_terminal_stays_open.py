@@ -243,7 +243,7 @@ class TestHisTerminals:
 
         seen = []
         monkeypatch.setattr(
-            permissions, "require_command", lambda command, root, purpose="": seen.append(command)
+            permissions, "require_command", lambda command, _root, **_where: seen.append(command)
         )
         self._shell(name="t", input="echo x")
         assert seen == ["echo x"]

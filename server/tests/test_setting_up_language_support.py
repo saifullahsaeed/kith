@@ -224,8 +224,9 @@ class TestThePromptHeAsksWith:
         sentence than the one on their screen is how the two describe different things."""
         from kith.infra import permissions
 
+        # One file: a whole folder outside his own is a wipe, and that writes its own sentence.
         decision = permissions.check_command(
-            f"rm -rf {self.ELSEWHERE}", project, purpose="he wants to tidy up"
+            f"rm -f {self.ELSEWHERE}/stale.lock", project, purpose="he wants to tidy up"
         )
         assert not decision.allowed
         assert "he wants to tidy up" in decision.reason
@@ -235,7 +236,7 @@ class TestThePromptHeAsksWith:
         """Every other caller passes nothing, and must go on reading as it always did."""
         from kith.infra import permissions
 
-        decision = permissions.check_command(f"rm -rf {self.ELSEWHERE}", project)
+        decision = permissions.check_command(f"rm -f {self.ELSEWHERE}/stale.lock", project)
         assert not decision.allowed
         assert decision.request.why
         assert "recursive or forced delete" in decision.request.why

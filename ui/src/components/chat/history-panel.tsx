@@ -905,7 +905,13 @@ const PERMISSION_VERB: Record<PermissionRequest["kind"], string> = {
 
 /** "Wants to run ffmpeg -i …" — the reason line for a permission, wherever it is shown. */
 function permissionLine(request: PermissionRequest): string {
+  if (request.items?.length) return `Wants to delete for good: ${toDelete(request)}`;
   return `${PERMISSION_VERB[request.kind] ?? "Wants"} ${request.what}`;
+}
+
+/** What a deletion would take, on one line. "" for any other request. */
+function toDelete(request: PermissionRequest): string {
+  return (request.items ?? []).join("; ").replace(/`/g, "");
 }
 
 /** A permission request, which does not itself say which conversation raised it.
@@ -929,7 +935,8 @@ function PermissionCard({
   menu?: MenuProps;
 }) {
   const at = request.at * 1000;
-  const tooltip = `${request.what}\n${request.why}\nAnswer it above the composer.`;
+  const deleting = toDelete(request);
+  const tooltip = `${deleting || request.what}\n${request.why}\nAnswer it above the composer.`;
   if (chat) {
     return (
       <NeedCard
@@ -948,9 +955,9 @@ function PermissionCard({
   return (
     <NeedCard
       glyph="!"
-      title={request.what}
-      mono
-      why={PERMISSION_WHAT[request.kind] ?? "Wants your yes"}
+      title={deleting || request.what}
+      mono={!deleting}
+      why={deleting ? "Wants to delete this for good" : (PERMISSION_WHAT[request.kind] ?? "Wants your yes")}
       when={ago(at)}
       whenTitle={new Date(at).toLocaleString()}
       tooltip={tooltip}

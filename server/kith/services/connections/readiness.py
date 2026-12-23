@@ -78,7 +78,7 @@ def _computer() -> Check:
     described = {
         "ask": "He asks before touching anything outside it.",
         "auto": "He works outside it without asking; dangerous things still ask.",
-        "bypass": "Nothing is checked — he can do anything you can.",
+        "bypass": "He asks only before deleting something for good — anything else you can do, he can.",
     }.get(mode, "")
     return Check(
         "computer",
@@ -86,7 +86,7 @@ def _computer() -> Check:
         Health.OK if mode != "bypass" else Health.DEGRADED,
         f"He works in {root}. {described}",
         (
-            "Bypass means no gate at all. Switch to Ask or Auto in the title bar unless you meant it."
+            "Bypass means almost no gate. Switch to Ask or Auto in the title bar unless you meant it."
             if mode == "bypass"
             else ""
         ),

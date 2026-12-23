@@ -98,9 +98,10 @@ export function PermissionsTab() {
           <div className="border-destructive/26 bg-destructive/8 mt-2.5 flex gap-2.5 rounded-xl border p-3 text-ui-sm leading-[1.5]">
             <ShieldAlert className="text-destructive mt-px size-4 shrink-0" />
             <p>
-              <b className="font-semibold">Bypass checks nothing.</b> It was safe when Kith ran
-              inside a container, and that container is gone. On this machine he has your files
-              and your shell.
+              <b className="font-semibold">Bypass checks one thing.</b> He asks before deleting
+              something for good, and about nothing else. It was safe when Kith ran inside a
+              container, and that container is gone. On this machine he has your files and your
+              shell.
             </p>
           </div>
         ) : null}

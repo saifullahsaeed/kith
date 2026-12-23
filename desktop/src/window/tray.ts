@@ -32,7 +32,7 @@
  * to poll on click and be wrong in between.
  */
 
-import { Menu, Tray, app, nativeImage, shell } from "electron";
+import { Menu, Tray, app, nativeImage, shell, type MenuItemConstructorOptions } from "electron";
 
 import { BACKEND_ORIGIN, TRAY_GUID, TRAY_ICON, TRAY_WAITING, TRAY_WORKING } from "../config";
 import { apiHeaders } from "../server/api-token";
@@ -67,6 +67,41 @@ export interface Waiting {
   requestId?: string;
   /** What he wants to do, for the submenu's own heading. */
   detail?: string;
+  /** What a yes would delete for good, one row each. Set for no other request. */
+  deletes?: string[];
+}
+
+/** One permission he is waiting on, as a row. */
+export function waitingOn(one: Record<string, unknown>): Waiting {
+  const items = (Array.isArray(one.items) ? one.items : []).map((item) => String(item).replace(/`/g, ""));
+  return {
+    label: short(items.length ? `Delete for good: ${items[0]}` : String(one.what ?? "something"), 52),
+    requestId: String(one.id ?? ""),
+    detail: String(one.why ?? ""),
+    ...(items.length ? { deletes: [...items, ...(one.note ? [String(one.note)] : [])] } : {}),
+  };
+}
+
+type Verdict = "session" | "always" | "deny";
+
+/** What the submenu of a request says, and the answers under it. No verdict: only text.
+ *
+ * Three answers, in the order you actually want them: the safe one first, the permanent one
+ * second, and refusing last so it is not the thing under the pointer. A deletion has two, and
+ * everything it would take is above them. */
+export function choices(one: Waiting): { label: string; verdict?: Verdict }[] {
+  if (one.deletes)
+    return [
+      ...one.deletes.map((label) => ({ label })),
+      { label: "Delete", verdict: "session" },
+      { label: "Don't", verdict: "deny" },
+    ];
+  return [
+    { label: one.detail || "He is asking to do this" },
+    { label: "Allow once", verdict: "session" },
+    { label: "Always allow this", verdict: "always" },
+    { label: "Refuse", verdict: "deny" },
+  ];
 }
 
 /** A turn he has already finished, for the "what happened while I was away" list. */
@@ -144,13 +179,7 @@ async function readState(): Promise<State> {
     const waiting: Waiting[] = [];
     // Each one on its own row, with its id, because a row that says "3 waiting" can only take
     // you to the window. Named individually you can answer them from here.
-    for (const one of pending) {
-      waiting.push({
-        label: short(String(one.what ?? "something"), 52),
-        requestId: String(one.id ?? ""),
-        detail: String(one.why ?? ""),
-      });
-    }
+    for (const one of pending) waiting.push(waitingOn(one));
     // A question he asked is the same class of thing as a permission — he has stopped and cannot
     // start again — and it was invisible here. `waiting` is set on the row by the server; see
     // `services/conversations.recent`.
@@ -329,7 +358,7 @@ export function summary(current: State): string {
 }
 
 /** Allow it, always allow it, or refuse — the three answers, without opening the window. */
-async function answer(requestId: string, verdict: "session" | "always" | "deny"): Promise<void> {
+async function answer(requestId: string, verdict: Verdict): Promise<void> {
   const path =
     verdict === "deny"
       ? `/api/permissions/${requestId}/deny`
@@ -344,6 +373,20 @@ async function answer(requestId: string, verdict: "session" | "always" | "deny")
     // He stays blocked and the row stays in the menu, which is the honest outcome — better than
     // a menu that reports success and a turn that never moves.
   }
+}
+
+function submenu(one: Waiting, requestId: string): MenuItemConstructorOptions[] {
+  const rows: MenuItemConstructorOptions[] = [];
+  for (const { label, verdict } of choices(one)) {
+    // A line above the first answer, and above the refusal.
+    if (verdict && verdict !== "always") rows.push({ type: "separator" });
+    rows.push(
+      verdict
+        ? { label, click: () => void answer(requestId, verdict).then(() => refresh()) }
+        : { label, enabled: false },
+    );
+  }
+  return [...rows, { type: "separator" }, { label: "Open Kith to decide", click: () => showMainWindow() }];
 }
 
 function render(): void {
@@ -386,28 +429,8 @@ function render(): void {
               one.requestId
                 ? {
                     label: one.label,
-                    // A submenu rather than a click that opens the window. Three answers, in the
-                    // order you actually want them: the safe one first, the permanent one second,
-                    // and refusing last so it is not the thing under the pointer.
-                    submenu: [
-                      { label: one.detail || "He is asking to do this", enabled: false },
-                      { type: "separator" as const },
-                      {
-                        label: "Allow once",
-                        click: () => void answer(one.requestId!, "session").then(() => refresh()),
-                      },
-                      {
-                        label: "Always allow this",
-                        click: () => void answer(one.requestId!, "always").then(() => refresh()),
-                      },
-                      { type: "separator" as const },
-                      {
-                        label: "Refuse",
-                        click: () => void answer(one.requestId!, "deny").then(() => refresh()),
-                      },
-                      { type: "separator" as const },
-                      { label: "Open Kith to decide", click: () => showMainWindow() },
-                    ],
+                    // A submenu rather than a click that opens the window. See `choices`.
+                    submenu: submenu(one, one.requestId),
                   }
                 : { label: one.label, click: () => showMainWindow() },
             ),

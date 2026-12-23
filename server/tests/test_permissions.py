@@ -133,17 +133,21 @@ class TestModes:
 
     def test_auto_still_guards_the_dangerous_set(self, tmp_path):
         permissions.set_mode("auto")
-        assert not permissions.check_command("sudo rm -rf /", tmp_path).allowed
+        assert not permissions.check_command("sudo launchctl list", tmp_path).allowed
 
     def test_auto_still_guards_the_sensitive_directories(self, tmp_path):
         """A write to .ssh is not "outside the workspace" in the boring sense."""
         permissions.set_mode("auto")
         assert not permissions.check_path("write", Path.home() / ".ssh" / "authorized_keys", tmp_path).allowed
 
-    def test_bypass_allows_everything(self, tmp_path):
+    def test_bypass_allows_everything_but_a_wipe(self, tmp_path):
+        """It used to allow `sudo rm -rf /` too, and this test said so. Since 2026-12-23 deleting
+        for good is asked about in every mode: see `test_a_wipe_always_asks`."""
         permissions.set_mode("bypass")
-        assert permissions.check_command("sudo rm -rf /", tmp_path).allowed
+        assert permissions.check_command("sudo launchctl list", tmp_path).allowed
+        assert permissions.check_command("git push --force", tmp_path).allowed
         assert permissions.check_path("delete", Path("/etc/hosts"), tmp_path).allowed
+        assert not permissions.check_command("sudo rm -rf /", tmp_path).allowed
 
     def test_an_unknown_stored_mode_falls_back_to_asking(self):
         _Store.values["permission_mode"] = "whatever"

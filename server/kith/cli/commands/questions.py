@@ -57,8 +57,35 @@ def _blocked(client: Client) -> list[dict]:
     return [row for row in rows if row.get("waiting")]
 
 
+def _wanted(client: Client) -> list[dict]:
+    """What he is waiting to be allowed to do.
+
+    Listed here and answered in the app. This command is on the path of the shell he uses, and a
+    `kith allow` beside it would be him giving himself permission.
+    """
+    return list((client.get("/permissions") or {}).get("pending") or [])
+
+
+def _print_wanted(request: dict) -> None:
+    items = request.get("items") or []
+    if items:
+        print("he wants to delete this for good:")
+        for item in items:
+            print(f"  {item}")
+        if request.get("note"):
+            print(f"  {request['note']}")
+        print("  the command:")
+    else:
+        print(f"he wants your yes: {request.get('why')}")
+    for line in str(request.get("what") or "").splitlines():
+        print(f"    {line}")
+    print("  answer it in Kith, in the window or from the menu bar")
+    print()
+
+
 def _list(client: Client, args) -> int:
     blocked = _blocked(client)
+    wanted = _wanted(client)
     if args.json:
         # The question itself, not just which conversation — a caller deciding whether it can
         # answer needs to read the options, and a second round trip per row to find that out is
@@ -67,12 +94,15 @@ def _list(client: Client, args) -> int:
         for row in blocked:
             asked = client.get(f"/chat/{row.get('id')}/question") or {}
             detail.append({"conversation": row, "question": asked})
-        render.emit_json(detail)
+        render.emit_json([*detail, *({"permission": one} for one in wanted)])
         return 0
 
-    if not blocked:
+    if not blocked and not wanted:
         print("nothing is waiting on you")
         return 0
+
+    for request in wanted:
+        _print_wanted(request)
 
     for row in blocked:
         conversation = str(row.get("id") or "")

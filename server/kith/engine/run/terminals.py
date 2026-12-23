@@ -398,8 +398,10 @@ class Terminals:
             keys = "\x7f" if char == "?" else chr(ord(char) & 0x1F)
         else:
             # The same gate as `shell`. He always sends whole lines, so there is never half of one
-            # waiting that this did not see.
-            permissions.require_command(text, sandbox.root())
+            # waiting that this did not see. The folder is the one it opened in: a `cd` typed on an
+            # earlier line is not followed.
+            here = Path(one.cwd) if one is not None else sandbox.base_dir()
+            permissions.require_command(text, sandbox.root(), folder=here)
             keys = text.replace("\r\n", "\n").replace("\n", "\r") + "\r"
         _checkpoint_before_change("shell")
         if one is None:

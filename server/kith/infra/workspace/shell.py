@@ -112,7 +112,7 @@ def _capture(command: str, timeout: int) -> tuple[int, str]:
     web page is HTML that gets converted to prose first, and clipping the HTML instead is what
     broke `fetch_url` for every real page — see there.
     """
-    permissions.require_command(command, root())
+    permissions.require_command(command, root(), folder=base_dir())
     argv, here, env = _prepare(command)
     try:
         proc = subprocess.run(
@@ -160,7 +160,7 @@ def _run_to_a_file(command: str, wait: int) -> ExecResult:
     stdout and stderr share the file, interleaved as they were written — what a terminal shows,
     rather than all of stdout and then all of stderr.
     """
-    permissions.require_command(command, root())
+    permissions.require_command(command, root(), folder=base_dir())
     argv, here, env = _prepare(command)
     log = _new_log()
     started = time.time()
