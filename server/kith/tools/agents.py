@@ -79,7 +79,8 @@ _START_PARAMS = {
                 "step": {
                     "type": "string",
                     "description": "The id on your task list it is doing ('1.2') — linked there, "
-                    "so its state shows beside that step.",
+                    "so its state shows beside that step. On your `check`, its task is given how to "
+                    "check and what your list promised.",
                 },
             },
             "required": ["name", "task"],

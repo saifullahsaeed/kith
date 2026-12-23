@@ -8,6 +8,17 @@ from kith.services import task_list
 from kith.tools.params import LIST_STR, STR
 from kith.tools.registry import tool
 
+#: `done` declares the shape with a place for the proof, and still takes the bare ids it took before:
+#: the shape a call has is what gets proof written, and asking for it in words is not.
+_TICK = {
+    "type": "object",
+    "properties": {
+        "id": {**STR, "description": "The step or task: '2.3', '2'."},
+        "proof": {**STR, "description": "What shows it, short: the run, the look, the file."},
+    },
+    "required": ["id"],
+}
+
 _STEP = {
     "type": "object",
     "properties": {
@@ -29,7 +40,9 @@ _STEP = {
         "is the second task, '2.3' its third step, and `done` on a task finishes all its steps. A "
         "task or step handed to an agent names it (`agent` on the step, or `assign` to link one "
         "later) and shows that agent's live state. Mark a step done when it is done and checked, "
-        "not when it is started. `check` ends the list with a look by a fresh agent — set it with the "
+        "not when it is started. One that will not be done ends as `not_done`, and one that waits on "
+        "your person as `needs_you`; never tick either. "
+        "`check` ends the list with a look by a fresh agent — set it with the "
         "list for anything your person will open, play, use or rely on. Skip the list for a question "
         "or a one-step job."
     ),
@@ -58,7 +71,18 @@ _STEP = {
             ),
         },
         "start": {**LIST_STR, "description": "Ids you are starting now."},
-        "done": {**LIST_STR, "description": "Ids that are finished."},
+        "done": {"type": "array", "items": _TICK, "description": "What is finished and checked."},
+        "not_done": {
+            "type": "object",
+            "description": 'Ids that will not be done, each with why, e.g. {"2.3": "the API has no such field"}.',
+            "additionalProperties": STR,
+        },
+        "needs_you": {
+            "type": "object",
+            "description": "Ids that wait on your person, each with the question, e.g. "
+            '{"3": "Which account may delete?"}. `start` one again when they answer.',
+            "additionalProperties": STR,
+        },
         "assign": {
             "type": "object",
             "description": 'Link ids to agents by name, e.g. {"1.2": "api"}; "" unlinks.',
@@ -68,7 +92,4 @@ _STEP = {
     required=(),
 )
 def tasks(path: Path, args: dict):
-    here = task_list.in_this_turn()
-    listed = task_list.apply(here, args)
-    note = task_list.left_to_check(here, listed, args)
-    return {"tasks": listed, "note": note} if note else {"tasks": listed}
+    return task_list.call(task_list.in_this_turn(), args)
