@@ -1,6 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ago, mark, moodOf, singleFlight, soonest, summary, took, turns, until, type State } from "./tray";
+import {
+  ago,
+  choices,
+  mark,
+  moodOf,
+  singleFlight,
+  soonest,
+  summary,
+  took,
+  turns,
+  until,
+  waitingOn,
+  type State,
+} from "./tray";
 
 const idle: State = {
   working: 0,
@@ -150,6 +163,43 @@ describe("the last few turns", () => {
   it("counts the tools rather than listing them", () => {
     expect(turns([tick()])[0]?.tools).toBe(2);
     expect(turns([tick({ tools: undefined })])[0]?.tools).toBe(0);
+  });
+});
+
+/**
+ * Answering from the menu bar is answering without having read the conversation, so what a yes
+ * does has to be in the menu. The command was cut at 52 characters there, which for a deletion is
+ * the program's name and not what goes.
+ */
+describe("a request to delete for good", () => {
+  const wipe = {
+    id: "p1",
+    what: "for b in one two; do aws s3 rb s3://$b --force; done",
+    why: "this deletes things for good",
+    items: ["Delete 2 buckets: one, two, with everything in them", "Delete database `shop`"],
+    note: "There may be more than is listed.",
+  };
+
+  it("says everything that will go before it offers to do it", () => {
+    const labels = choices(waitingOn(wipe)).map((one) => one.label);
+    expect(labels).toEqual([
+      "Delete 2 buckets: one, two, with everything in them",
+      "Delete database shop",
+      "There may be more than is listed.",
+      "Delete",
+      "Don't",
+    ]);
+  });
+
+  it("has no answer that lasts", () => {
+    expect(choices(waitingOn(wipe)).some((one) => one.verdict === "always")).toBe(false);
+  });
+
+  it("leaves every other request as it was", () => {
+    const labels = choices(waitingOn({ id: "p2", what: "git push", why: "pushing", items: [] })).map(
+      (one) => one.label,
+    );
+    expect(labels).toEqual(["pushing", "Allow once", "Always allow this", "Refuse"]);
   });
 });
 

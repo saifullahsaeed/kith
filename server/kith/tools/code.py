@@ -18,6 +18,7 @@ from kith.engine.code import repomap as repomap_service
 from kith.engine.code import search as search_service
 from kith.engine.run import processes as process_service
 from kith.engine.run import testing as testing_service
+from kith.services import tested
 from kith.tools import actions
 from kith.tools.browser import instead_of, preview_server
 from kith.tools.params import INT, LIST_STR, STR
@@ -260,16 +261,23 @@ def run_tests(path: Path, args: dict):
     target = Path(sandbox.resolve(args.get("path") or "."))
     permissions.require_path("read", target, sandbox.root())
     try:
-        return testing_service.run(str(args.get("path") or "."), str(args.get("filter") or ""))
+        return tested.check(
+            target if target.is_dir() else target.parent,
+            lambda: testing_service.run(str(args.get("path") or "."), str(args.get("filter") or "")),
+        )
     except testing_service.TestingError as exc:
         return {"error": str(exc)}
 
 
 def start_process(path: Path, args: dict):
+    begun = tested.begin(str(args["command"]))
+    if begun.stop:
+        return {"error": begun.stop}
     try:
         started = process_service.processes.start(str(args["command"]), str(args["name"]))
     except process_service.ProcessError as exc:
         return {"error": str(exc)}
+    begun.left_running(str(started.get("name") or args["name"]))
     # A dev server goes in front of him: opened in the Browser tab, so the app he is editing is
     # the app his edits report on. See `browser.preview_server`.
     try:

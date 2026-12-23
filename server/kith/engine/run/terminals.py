@@ -78,6 +78,10 @@ _OURS = frozenset(
 _HIS = {"PAGER": "cat", "GIT_PAGER": "cat", "NO_COLOR": "1", "BASH_SILENCE_DEPRECATION_WARNING": "1"}
 
 
+#: What `look` says of one where nothing is running any more.
+AT_THE_PROMPT = "back at the prompt"
+
+
 class TerminalError(Exception):
     """A terminal could not be opened, found, or typed into."""
 
@@ -398,8 +402,10 @@ class Terminals:
             keys = "\x7f" if char == "?" else chr(ord(char) & 0x1F)
         else:
             # The same gate as `shell`. He always sends whole lines, so there is never half of one
-            # waiting that this did not see.
-            permissions.require_command(text, sandbox.root())
+            # waiting that this did not see. The folder is the one it opened in: a `cd` typed on an
+            # earlier line is not followed.
+            here = Path(one.cwd) if one is not None else sandbox.base_dir()
+            permissions.require_command(text, sandbox.root(), folder=here)
             keys = text.replace("\r\n", "\n").replace("\n", "\r") + "\r"
         _checkpoint_before_change("shell")
         if one is None:
@@ -428,7 +434,7 @@ class Terminals:
             result["exitCode"] = one.process.poll()
             result["note"] = "the shell has ended, and this terminal with it"
         elif _at_prompt(one):
-            result["note"] = "back at the prompt"
+            result["note"] = AT_THE_PROMPT
         else:
             result["note"] = "still running, or waiting to be answered"
         return result

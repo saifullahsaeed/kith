@@ -14,8 +14,14 @@ Three modes, and the shape of them is deliberate:
 * **auto** — the same boundary, minus the prompt for ordinary work outside the workspace.
   The genuinely dangerous set still asks, because "auto" should mean "stop interrupting
   me", not "stop protecting me".
-* **bypass** — no gate at all. Named honestly: it is what the container used to make safe
-  and nothing makes safe now.
+* **bypass** — no gate, with one exception. Named honestly: it is what the container used to make
+  safe and nothing makes safe now.
+
+The exception is a wipe: deleting a cloud account's servers, a database, a bucket, somebody's
+folder, with no way back. It is asked about before the mode is looked at, and one yes covers one
+command. On 2026-12-22 Bypass let three of those through in a few minutes, after he had said he
+would show the list first, and there is no undo to make up for a question that was not asked. What
+counts as one is `domain/wipes`.
 
 Approval blocks. A gated action records a pending request and waits on your answer: allow it
 and the call proceeds, refuse it and the call fails as it always did.
@@ -45,6 +51,7 @@ from pathlib import Path
 from typing import Literal
 
 from kith import settings
+from kith.domain import wipes
 from kith.kernel import changes, live_turns, session_context, turns
 
 #: How each request was answered, by id. Separate from `Request` because that is frozen —
@@ -264,6 +271,12 @@ class Request:
     #: command approved through a caller that supplies one was stored under the purpose text
     #: and never matched the check's signature again, so "always allow" silently did nothing.
     signature: str = ""
+    #: What a wipe will delete, one line for each kind of thing. Empty for every other request, so
+    #: this is also how everything downstream knows one: it is asked every time, there is nothing
+    #: to remember, and what a person decides on is this list rather than `what`.
+    items: tuple[str, ...] = ()
+    #: Said with the list when it may not be all of it.
+    note: str = ""
     #: The conversation whose turn is waiting on this, so stopping one turn releases only its own.
     conversation: str = ""
     at: float = field(default_factory=time.time)
@@ -273,7 +286,15 @@ class Request:
     settled: threading.Event = field(default_factory=threading.Event)
 
     def public(self) -> dict:
-        return {"id": self.id, "kind": self.kind, "what": self.what, "why": self.why, "at": self.at}
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "what": self.what,
+            "why": self.why,
+            "items": list(self.items),
+            "note": self.note,
+            "at": self.at,
+        }
 
 
 @dataclass(frozen=True)
@@ -638,8 +659,132 @@ def _skill_named(target: Path, skills_dir: str) -> str:
     return f"the `{first}` skill" if first else "his skills folder"
 
 
-def check_command(command: str, root: Path, purpose: str = "") -> Decision:
-    """Is he allowed to run this?"""
+def check_command(command: str, root: Path, purpose: str = "", folder: Path | None = None) -> Decision:
+    """Is he allowed to run this? ``folder`` is where it will run, when that is not ``root``."""
+    wipe = _wipe_in(command, root, folder)
+    if wipe is not None:
+        return _refuse_wipe(command, wipe)
+    return _check_ordinary(command, root, purpose)
+
+
+# --------------------------------------------------------------------------- #
+# Deleting for good
+# --------------------------------------------------------------------------- #
+
+#: Where nothing is worth a question: what is here is meant to be thrown away.
+_TEMPORARY = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders")
+
+#: The longest script read for what it deletes. Past this it is data, or somebody's whole program.
+_MAX_SCRIPT_BYTES = 400_000
+
+#: For a command `domain/wipes` failed on, which should be none. Crude on purpose: the choice there
+#: is between a question that was not needed and a deletion nobody was asked about.
+_LOOKS_LIKE_A_WIPE = re.compile(
+    r"\bterminate-|\bdelete-[a-z]|\bs3 rb\b|\bs3 rm\b.*--recursive|\b(terraform|tofu|pulumi|cdk) destroy\b"
+    r"|\b(drop|truncate)\s+(database|schema|table)\b|\bdropdb\b|\bvolume (rm|prune)\b|\bmkfs|\berase(disk|volume)\b",
+    re.I | re.S,
+)
+
+
+def _wipe_in(command: str, root: Path, folder: Path | None = None) -> wipes.Wipe | None:
+    """What this command would delete for good, or None."""
+    try:
+        return wipes.read(
+            command,
+            folder=str(folder or root),
+            home=str(Path.home()),
+            files=script_text,
+            ours=lambda path: _his_to_clear(path, root),
+        )
+    except Exception:
+        # It reads any text a model can write, in front of every command, so it must neither stop
+        # the shell nor wave a deletion through on its own mistake.
+        return wipes.Wipe((command.strip(),), unsure=True) if _LOOKS_LIKE_A_WIPE.search(command) else None
+
+
+def script_text(path: str) -> str | None:
+    """A script a command runs, for whoever reads the command (`domain/shell_reading`). None when
+    there is none, or it is too big to be one."""
+    try:
+        script = Path(path)
+        if not script.is_file() or script.stat().st_size > _MAX_SCRIPT_BYTES:
+            return None
+        return script.read_text(errors="replace")
+    except OSError:
+        return None
+
+
+def _his_to_clear(path: str, root: Path) -> bool:
+    """May he empty this folder without asking: a temp folder, or somewhere inside his own?
+
+    Inside, and not the thing itself. Deleting `~/Kith/shop/old` is tidying. Deleting `~/Kith`, or
+    the folder a project was linked to, is deleting somebody's project.
+    """
+    target = _resolve(Path(path))
+    if _under(target, _TEMPORARY):
+        return True
+    if any(_inside(one, target) for one in (_resolve(root), *linked_project_roots())):
+        return False
+    return in_his_folders(target, root) or _is_a_worktree_of_his(target, root)
+
+
+def _is_a_worktree_of_his(target: Path, root: Path) -> bool:
+    """Whether this is another checkout of a repository of his, put beside it. The commits are in
+    the repository it came from, and git leaves a file here that says which one that is."""
+    try:
+        marker = target / ".git"
+        said = marker.read_text(errors="replace") if marker.is_file() else ""
+    except OSError:
+        return False
+    home = said.partition("gitdir:")[2].strip()
+    return bool(home) and in_his_folders(Path(home), root)
+
+
+def _refuse_wipe(command: str, wipe: wipes.Wipe) -> Decision:
+    listed = "; ".join(wipe.items)
+    if session_context.reads_only():
+        # As in `check_path`: not a question of trust, so not a question at all.
+        return Decision(
+            False,
+            reason=(
+                f"Not run: you were started to read, and this deletes things for good: {listed}. Put "
+                "what should go in your report — the one who started you decides."
+            ),
+        )
+    return _refuse(
+        "command",
+        command.strip(),
+        "this deletes things for good",
+        "",  # Nothing to grant. `approve` remembers nothing for a request with a list.
+        items=wipe.items,
+        note=wipes.UNSURE if wipe.unsure else "",
+        reason=(
+            f"Not run: this deletes things for good, and only your person can say yes to that: {listed}. "
+            "Show them that list and ask. Don't try another way."
+        ),
+    )
+
+
+def _refused_wipe(decision: Decision, how: str) -> Denied:
+    """A wipe that did not get its yes, in words for how that came about.
+
+    Every one of them ends the same way, because the thing to prevent is the same: the deletion
+    done from Python instead, or one name at a time, or from a script written to do it."""
+    listed = "; ".join(decision.request.items) if decision.request else ""
+    return Denied(
+        replace(
+            decision,
+            reason=(
+                f"Not run: this deletes things for good ({listed}), and {how}. That is a no to deleting "
+                "them, so don't do it another way: not in parts, not from a script, not with another tool. "
+                "Carry on with what does not need it, and tell your person plainly what was left in place."
+            ),
+        )
+    )
+
+
+def _check_ordinary(command: str, root: Path, purpose: str = "") -> Decision:
+    """Everything about a command except whether it deletes for good."""
     if mode() is Mode.BYPASS:
         return Decision(True)
 
@@ -690,7 +835,9 @@ def second_look(command: str) -> str:
     for pattern, description in _DANGEROUS:
         if pattern.search(command):
             return description
-    return "deleting files" if command_intent(command) == "delete" else ""
+    if command_intent(command) == "delete":
+        return "deleting files"
+    return "deleting things for good" if _wipe_in(command, Path.home()) is not None else ""
 
 
 def spawn_signature(owner: str, command: str, args, env_keys, *, seal: str = "open", reach: str = "") -> str:
@@ -817,7 +964,17 @@ def grant_now(signature: str, *, standing: bool = True) -> None:
             _remember_always(signature)
 
 
-def _refuse(kind: Kind, what: str, why: str, signature: str, purpose: str = "") -> Decision:
+def _refuse(
+    kind: Kind,
+    what: str,
+    why: str,
+    signature: str,
+    purpose: str = "",
+    *,
+    items: tuple[str, ...] = (),
+    note: str = "",
+    reason: str = "",
+) -> Decision:
     """Park a refusal and describe it.
 
     `purpose` replaces the derived `why` when a caller knows something the check cannot
@@ -840,6 +997,8 @@ def _refuse(kind: Kind, what: str, why: str, signature: str, purpose: str = "") 
             what=what,
             why=purpose or why,
             signature=signature,
+            items=items,
+            note=note,
             conversation=session_context.current(),
         )
         _pending[request.id] = request
@@ -854,7 +1013,8 @@ def _refuse(kind: Kind, what: str, why: str, signature: str, purpose: str = "") 
     changes.publish("permission")
     return Decision(
         False,
-        reason=(
+        reason=reason
+        or (
             # The same words the dialog shows. He is asked to tell his person what he wants and
             # why, so handing him a different sentence than the one on their screen is how the
             # two of them end up describing different things to each other.
@@ -932,6 +1092,8 @@ def _wait_for(decision: Decision) -> None:
         # which way you went and why". A refusal is the same situation and now gets the same
         # sentence, so the two gates stop disagreeing about what an absent person means.
         _tell_them(decision.request, unattended=True)
+        if request.items:
+            raise _refused_wipe(decision, "nobody was there to say yes")
         raise Denied(
             replace(
                 decision,
@@ -965,12 +1127,16 @@ def _wait_for(decision: Decision) -> None:
     with turns.parked():
         settled = request.settled.wait(timeout=_DEADLINE_SECONDS)
     if not settled:
+        if request.items:
+            raise _refused_wipe(decision, "nobody answered when you asked")
         raise Denied(decision)
     with _state:
         # Read and dropped together: this is the only reader of its own verdict, and leaving it
         # behind is what made `_answered` grow for the life of the process.
         answered = _answered.pop(request.id, None)
     if not answered:
+        if request.items:
+            raise _refused_wipe(decision, "your person did not allow it")
         raise Denied(decision)
 
 
@@ -998,12 +1164,22 @@ def _tell_them(request: Request | None, unattended: bool = False) -> None:
         conversation_id = session_context.current()
         if not conversation_id or request is None:
             return
-        said = (
-            f"While you were away I wanted to {request.kind} {request.what}, and couldn't. "
-            f"I carried on without it."
-            if unattended
-            else f"I need your say-so before I can {request.kind} {request.what}."
-        )
+        if request.items:
+            # The list rather than the command. A notification is short, and "aws rds delete-db-…"
+            # cut off in one is the thing this was written to stop.
+            listed = " ".join([*request.items, request.note]).strip()
+            said = (
+                f"While you were away I wanted to delete things for good, and didn't: {listed}"
+                if unattended
+                else f"I need your yes before I delete anything: {listed}"
+            )
+        elif unattended:
+            said = (
+                f"While you were away I wanted to {request.kind} {request.what}, and couldn't. "
+                f"I carried on without it."
+            )
+        else:
+            said = f"I need your say-so before I can {request.kind} {request.what}."
         repo.messages.add_message(
             AGENT_DB_PATH,
             said,
@@ -1023,8 +1199,17 @@ def require_path(kind: Kind, target: Path, root: Path) -> None:
         _wait_for(decision)
 
 
-def require_command(command: str, root: Path, purpose: str = "") -> None:
-    decision = check_command(command, root, purpose)
+def require_command(command: str, root: Path, purpose: str = "", folder: Path | None = None) -> None:
+    """Return when it may run, or raise `Denied`. ``folder`` is where it will run."""
+    agreed: wipes.Wipe | None = None
+    # Read again after a yes. The list may have come from a script, the question can wait fifteen
+    # minutes, and the yes was to the list that was on screen.
+    while (wipe := _wipe_in(command, root, folder)) is not None and wipe != agreed:
+        _wait_for(_refuse_wipe(command, wipe))
+        agreed = wipe
+    if agreed is not None:
+        return  # They were shown the whole command, so nothing in it is left to ask about.
+    decision = _check_ordinary(command, root, purpose)
     if not decision.allowed:
         _wait_for(decision)
 
@@ -1065,6 +1250,9 @@ def pending() -> list[dict]:
 def approve(request_id: str, scope: str = "session") -> dict:
     """Allow a pending request. ``once``/``session`` last until restart; ``always`` persists.
 
+    A wipe is allowed the once, whatever ``scope`` says: a tray menu or a script written before
+    there were any can still send ``always``.
+
     Taking the request out of `_pending` and recording the verdict happen together, so two
     approvals of the same id cannot both succeed — the second finds nothing and raises, which
     is what the interface already expects.
@@ -1073,10 +1261,11 @@ def approve(request_id: str, scope: str = "session") -> dict:
         request = _pending.pop(request_id, None)
         if request is None:
             raise KeyError(request_id)
-        signature = _signature(request)
-        if scope == "always":
-            _remember_always(signature)
-        _session_grants.add(signature)
+        if not request.items:
+            signature = _signature(request)
+            if scope == "always":
+                _remember_always(signature)
+            _session_grants.add(signature)
         _remember_verdict(request.id, True)
     # Outside: waking the waiter hands it a thread that wants this lock immediately.
     request.settled.set()

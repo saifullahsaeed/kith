@@ -29,6 +29,38 @@ export const SUBJECT: Record<PermissionRequest["kind"], string> = {
   site: "a website in the Browser tab, where you may be signed in",
 };
 
+/** What will be deleted, in words, and the command behind it for whoever wants to read that too.
+ *
+ * The list scrolls rather than stopping at a few lines with "and 6 more": the one not shown is the
+ * one that mattered. */
+function WhatWillGo({ request }: { request: PermissionRequest }) {
+  return (
+    <>
+      <ul className="mt-1.5 max-h-60 space-y-1 overflow-y-auto text-ui">
+        {request.items?.map((item) => (
+          <li key={item} className="break-words">
+            {/* Names are written between backticks, so every second piece is one. */}
+            {item.split("`").map((piece, index) =>
+              index % 2 ? (
+                <code key={index} className="font-mono text-ui-sm break-all">
+                  {piece}
+                </code>
+              ) : (
+                piece
+              ),
+            )}
+          </li>
+        ))}
+      </ul>
+      {request.note ? <p className="text-muted-foreground mt-1.5 text-ui-xs">{request.note}</p> : null}
+      <details className="text-muted-foreground mt-1.5 text-ui-xs">
+        <summary className="hover:text-foreground w-fit cursor-pointer select-none">The command</summary>
+        <pre className="mt-1 max-h-60 overflow-auto font-mono break-all whitespace-pre-wrap">{request.what}</pre>
+      </details>
+    </>
+  );
+}
+
 /**
  * He is asking for something, directly above where you would reply to him.
  *
@@ -50,6 +82,7 @@ export function PermissionPrompt() {
 
   if (pending.length === 0) return null;
   const request = pending[0] as PermissionRequest;
+  const deleting = Boolean(request.items?.length);
 
   const answer = (allow: boolean) => {
     decide(request.id, allow, remember ? "always" : "session");
@@ -63,11 +96,21 @@ export function PermissionPrompt() {
           <ShieldAlert className="text-roam mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-sm">
-              He wants to {VERB[request.kind]} {SUBJECT[request.kind]}.
+              {deleting ? (
+                "He wants to delete this for good."
+              ) : (
+                <>
+                  He wants to {VERB[request.kind]} {SUBJECT[request.kind]}.
+                </>
+              )}
             </p>
-            <code className="text-muted-foreground mt-0.5 block font-mono text-ui-xs break-all">
-              {request.what}
-            </code>
+            {deleting ? (
+              <WhatWillGo request={request} />
+            ) : (
+              <code className="text-muted-foreground mt-0.5 block font-mono text-ui-xs break-all">
+                {request.what}
+              </code>
+            )}
             {pending.length > 1 ? (
               <p className="text-muted-foreground/70 mt-1 text-ui-xs">
                 {pending.length - 1} more after this one.
@@ -77,21 +120,25 @@ export function PermissionPrompt() {
         </div>
 
         <div className="mt-2.5 flex items-center gap-3">
-          <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-ui-xs select-none">
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(event) => setRemember(event.target.checked)}
-              className="accent-kith size-3.5"
-            />
-            Don&apos;t ask again for this
-          </label>
+          {/* No "next time" for a deletion: a yes is to the list above it, and the next one is a
+              different list. */}
+          {deleting ? null : (
+            <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-ui-xs select-none">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(event) => setRemember(event.target.checked)}
+                className="accent-kith size-3.5"
+              />
+              Don&apos;t ask again for this
+            </label>
+          )}
           <div className="flex-1" />
           <Button variant="ghost" size="sm" onClick={() => answer(false)}>
-            Don&apos;t allow
+            {deleting ? "Don't" : "Don't allow"}
           </Button>
-          <Button size="sm" onClick={() => answer(true)}>
-            Allow
+          <Button variant={deleting ? "destructive" : "default"} size="sm" onClick={() => answer(true)}>
+            {deleting ? "Delete" : "Allow"}
           </Button>
         </div>
       </div>

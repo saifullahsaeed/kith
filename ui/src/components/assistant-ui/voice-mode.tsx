@@ -218,8 +218,14 @@ export const VoiceSwitch: FC<{ conversationId: string; children: ReactNode }> = 
 };
 
 /** What he is asking for, said so it can be answered without looking: the kind of thing, then
- *  the thing itself — a command as written, a path by its last two parts — cut short if long. */
+ *  the thing itself — a command as written, a path by its last two parts — cut short if long.
+ *
+ *  What he would delete for good is never cut short: "and more" there is the part to say no to. */
 export function permissionAloud(request: PermissionRequest): string {
+  if (request.items?.length) {
+    const list = request.items.join(". ").replace(/`/g, "");
+    return `He wants to delete this for good. ${list}. ${request.note ? `${request.note} ` : ""}Say allow, or deny.`;
+  }
   const raw = request.what.trim();
   const what =
     request.kind === "command" || request.kind === "site" || request.kind === "plugin"

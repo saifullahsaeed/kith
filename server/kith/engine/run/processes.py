@@ -261,9 +261,9 @@ class Processes:
         # Same gate as `shell`: this runs the same kinds of thing, and running it in the
         # background is not a reason for it to be less supervised. If anything the reverse —
         # nobody sees the output at the moment it happens.
-        permissions.require_command(command, sandbox.root())
-
         here = Path(str(cwd)) if cwd else sandbox.base_dir()
+        permissions.require_command(command, sandbox.root(), folder=here)
+
         argv = ["bash", "-lc", command]
         if session_context.reads_only():
             # The same boundary `shell` puts round an agent started to read: running it in the

@@ -11,6 +11,11 @@ export interface PermissionRequest {
   /** The path or the command itself. */
   what: string;
   why: string;
+  /** What a command would delete for good, one line for each kind of thing. Only a request like
+   *  that has any: it is asked every time, in every mode, and a yes to it is never remembered. */
+  items?: string[];
+  /** Said with the list when it may not be all of it. */
+  note?: string;
   at: number;
 }
 
@@ -41,7 +46,7 @@ export const MODE_LABELS: Record<PermissionMode, { label: string; hint: string }
   },
   bypass: {
     label: "Bypass",
-    hint: "No prompts at all. Nothing is checked — this is what the container used to make safe.",
+    hint: "No prompts, except before deleting something for good. Nothing else is checked.",
   },
 };
 
