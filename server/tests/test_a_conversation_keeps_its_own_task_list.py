@@ -33,6 +33,12 @@ def _call(db: Path, conversation_id: str, **args) -> dict:
     return answer
 
 
+def _asks_for_a_check(answer: dict) -> bool:
+    """Whether a result still asks for somebody else to look at the work."""
+    note = answer.get("note", "")
+    return "`check`" in note or "fresh agent" in note or "`assign`" in note
+
+
 PLAN = [
     {
         "title": "Seed script loads fixtures",
@@ -222,7 +228,7 @@ class TestTheFreshCheck:
 
         agent["now"] = "reported"
         ticked = _call(db, chat, done=["3"])["result"]
-        assert ticked["tasks"][-1]["status"] == "done" and "note" not in ticked
+        assert ticked["tasks"][-1]["status"] == "done" and not _asks_for_a_check(ticked)
 
     def test_a_checker_started_without_its_step_is_linked_not_started_again(self, db, agent):
         chat = self._planned(db)
@@ -231,7 +237,7 @@ class TestTheFreshCheck:
         assert "eyes" in note and "`assign`" in note and "Start one fresh agent" not in note
 
         ticked = _call(db, chat, assign={"3": "eyes"}, done=["3"])["result"]
-        assert ticked["tasks"][-1]["status"] == "done" and "note" not in ticked
+        assert ticked["tasks"][-1]["status"] == "done" and not _asks_for_a_check(ticked)
 
     def test_replanning_keeps_it_last_until_it_is_dropped_on_purpose(self, db):
         chat = self._planned(db)
@@ -260,13 +266,13 @@ class TestTheFreshCheck:
     def test_a_look_he_planned_as_a_step_of_his_own_counts(self, db, agent):
         """The first real build under this wrote "Fresh-agent playtest" as a task, not a `check`."""
         agent["now"] = "reported"
-        assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"])["result"]
+        assert not _asks_for_a_check(_call(db, _chat(), tasks=PLAN, done=["1", "2"])["result"])
 
     def test_saying_there_is_nothing_to_check_is_the_end_of_it(self, db):
-        assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"], check="")["result"]
+        assert not _asks_for_a_check(_call(db, _chat(), tasks=PLAN, done=["1", "2"], check="")["result"])
 
     def test_an_agent_is_not_asked_to_have_its_own_part_checked(self, db, monkeypatch):
         from kith.services import agents
 
         monkeypatch.setattr(agents, "row", lambda _id: {"parent_id": "chat"})
-        assert "note" not in _call(db, _chat(), tasks=PLAN, done=["1", "2"])["result"]
+        assert not _asks_for_a_check(_call(db, _chat(), tasks=PLAN, done=["1", "2"])["result"])

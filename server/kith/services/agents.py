@@ -345,6 +345,12 @@ def _where(handler_id: str, asked: str) -> tuple[Path | str, bool]:
 def _start_one(
     handler_id: str, handler: dict, folder: Path, project_id: int | None, name: str, task: str, spec: dict
 ) -> dict:
+    from kith.services import task_list
+
+    # After the handler's own words, which name the conversation and head the `[Your agents]` line.
+    # Here rather than on the spec, which is kept and sent again when a start had no folder.
+    if added := task_list.check_brief(handler_id, spec.get("step")):
+        task = f"{task}\n\n{added}"
     made = conversations.start(AGENT_DB_PATH, task)
     agent_id = str(made["id"])
     repo.conversations.rename(AGENT_DB_PATH, agent_id, name)

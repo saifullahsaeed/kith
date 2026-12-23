@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, ListChecks } from "lucide-react";
+import { Check, ChevronDown, ListChecks, Minus } from "lucide-react";
 
 import { useState } from "react";
 
@@ -18,7 +18,9 @@ const INLINE_ROWS = 6;
  *  this is the fallback for a stream that dropped one. */
 const POLL_WHILE_LIVE = 4_000;
 
-export type TaskStatus = "todo" | "doing" | "done";
+/** `not_done` and `needs_you` are the two ways a step ends without being done: it will not be, or it
+ *  waits on you. Neither is ever drawn or counted as done. */
+export type TaskStatus = "todo" | "doing" | "done" | "not_done" | "needs_you";
 
 /** Where a linked agent is, as `GET /api/chat/<id>/working-on` says it. `not_started` is a name
  *  with no agent behind it yet. */
@@ -43,6 +45,8 @@ export interface TaskStep {
   id: string;
   text: string;
   status: TaskStatus;
+  /** Why it was not done, or the question it waits on. */
+  why?: string;
   agent?: LinkedAgent;
 }
 
@@ -50,13 +54,23 @@ export interface ConversationTask {
   id: string;
   title: string;
   status: TaskStatus;
+  why?: string;
   agent?: LinkedAgent;
   steps: TaskStep[];
 }
 
-const STATUSES: readonly TaskStatus[] = ["todo", "doing", "done"];
+const STATUSES: readonly TaskStatus[] = ["todo", "doing", "done", "not_done", "needs_you"];
 const status = (value: unknown): TaskStatus =>
   STATUSES.includes(value as TaskStatus) ? (value as TaskStatus) : "todo";
+
+/** The words an ending came with, under whichever name the server keeps them. */
+const whyOf = (raw: Record<string, unknown>): string | undefined => {
+  const words = raw.status === "not_done" ? raw.reason : raw.status === "needs_you" ? raw.question : undefined;
+  return typeof words === "string" && words ? words : undefined;
+};
+
+/** Still to be worked on, as opposed to ended one way or another. */
+const isOpen = (one: { status: TaskStatus }) => one.status === "todo" || one.status === "doing";
 
 function agentOf(value: unknown): LinkedAgent | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -86,6 +100,7 @@ export async function fetchTaskList(conversationId: string): Promise<Conversatio
       id: String(task.id ?? ""),
       title: String(task.title ?? ""),
       status: status(task.status),
+      why: whyOf(task),
       agent: agentOf(task.agent),
       steps: (Array.isArray(task.steps) ? task.steps : [])
         .filter((one): one is Record<string, unknown> => Boolean(one) && typeof one === "object")
@@ -93,6 +108,7 @@ export async function fetchTaskList(conversationId: string): Promise<Conversatio
           id: String(step.id ?? ""),
           text: String(step.text ?? ""),
           status: status(step.status),
+          why: whyOf(step),
           agent: agentOf(step.agent),
         })),
     }));
@@ -142,16 +158,30 @@ export function TaskList({ conversationId }: { conversationId: string }) {
   /* A finished list folds to its one line. Open, it was three struck-through rows holding a
    * fifth of the window over the reply they produced — a record nobody is reading, in the place
    * the answer should be. "3 of 3 done" says the same thing, and one click opens it. */
-  const open = asked ?? (done < tasks.length && rows <= INLINE_ROWS);
+  const open = asked ?? (tasks.some(isOpen) && rows <= INLINE_ROWS);
 
   /* What he is on: the first step in progress, else the first task in progress, else the first
-   * thing not done. One line, and the only line that answers the glance. */
+   * thing still open. One line, and the only line that answers the glance. */
   const doing =
     tasks.flatMap((task) => task.steps).find((step) => step.status === "doing")?.text ??
     tasks.find((task) => task.status === "doing")?.title;
   const next =
     doing ??
-    tasks.flatMap((task) => (task.status === "done" ? [] : [task.steps.find((step) => step.status !== "done")?.text ?? task.title]))[0];
+    tasks.flatMap((task) => (isOpen(task) ? [task.steps.find(isOpen)?.text ?? task.title] : []))[0];
+
+  /* What waits on you, and what was not done: the items that say so themselves, not the task a step
+   * passed it up to. While there is work left, a count of the first; once there is none, the line
+   * is theirs. */
+  const items = tasks.flatMap((task) => (task.why || !task.steps.length ? [task, ...task.steps.filter((one) => one.why)] : task.steps));
+  const waiting = items.filter((one) => one.status === "needs_you");
+  const undone = items.find((one) => one.status === "not_done");
+  const glance = next
+    ? `${waiting.length ? `${waiting.length} waiting on you · ` : ""}${doing ? "now" : "next"} · ${next}`
+    : waiting[0]
+      ? `waiting on you · ${waiting[0].why ?? nameOf(waiting[0])}`
+      : undone
+        ? `not done · ${nameOf(undone)}`
+        : "";
 
   return (
     <section aria-label="Tasks" className="border-border bg-card flex min-w-0 flex-col rounded-xl border px-3 py-2 text-xs">
@@ -167,10 +197,8 @@ export function TaskList({ conversationId }: { conversationId: string }) {
         <span className="text-muted-foreground shrink-0 tabular-nums">
           {done} of {tasks.length} done
         </span>
-        {!open && next ? (
-          <span className="text-muted-foreground min-w-0 flex-1 truncate">
-            · {doing ? "now" : "next"} · {next}
-          </span>
+        {!open && glance ? (
+          <span className="text-muted-foreground min-w-0 flex-1 truncate">· {glance}</span>
         ) : (
           <span className="flex-1" />
         )}
@@ -186,12 +214,12 @@ export function TaskList({ conversationId }: { conversationId: string }) {
         <ol className="mt-2 flex max-h-56 flex-col gap-1.5 overflow-y-auto">
           {tasks.map((task) => (
             <li key={task.id} className="flex min-w-0 flex-col gap-1">
-              <Row status={task.status} text={task.title} agent={task.agent} strong />
+              <Row status={task.status} text={task.title} why={task.why} agent={task.agent} strong />
               {task.steps.length && task.status !== "done" ? (
                 <ol className="ms-5 flex flex-col gap-1">
                   {task.steps.map((step) => (
                     <li key={step.id}>
-                      <Row status={step.status} text={step.text} agent={step.agent} />
+                      <Row status={step.status} text={step.text} why={step.why} agent={step.agent} />
                     </li>
                   ))}
                 </ol>
@@ -204,38 +232,57 @@ export function TaskList({ conversationId }: { conversationId: string }) {
   );
 }
 
+const nameOf = (one: ConversationTask | TaskStep) => ("title" in one ? one.title : one.text);
+
 function Row({
   status,
   text,
+  why,
   agent,
   strong,
 }: {
   status: TaskStatus;
   text: string;
+  why?: string;
   agent?: LinkedAgent;
   strong?: boolean;
 }) {
   return (
     <div className="flex min-w-0 items-start gap-2 leading-[1.45]">
       <Mark status={status} />
-      <span
-        className={cn(
-          "min-w-0 flex-1",
-          status === "done" ? "text-muted-foreground/70 line-through" : strong ? "text-foreground" : "text-foreground/80",
-        )}
-      >
-        {text}
-      </span>
+      <div className="min-w-0 flex-1">
+        <span
+          className={
+            status === "done" ? "text-muted-foreground/70 line-through" : strong ? "text-foreground" : "text-foreground/80"
+          }
+        >
+          {text}
+        </span>
+        {why ? (
+          <p className="text-muted-foreground">
+            {status === "needs_you" ? "Waiting on you" : "Not done"}: {why}
+          </p>
+        ) : null}
+      </div>
       {agent ? <AgentChip agent={agent} /> : null}
     </div>
   );
 }
 
-/** Todo is an empty ring, doing a ring with a breathing dot, done a tick. */
+const MARK_WORD: Record<TaskStatus, string> = {
+  todo: "to do",
+  doing: "in progress",
+  done: "done",
+  not_done: "not done",
+  needs_you: "waiting on you",
+};
+
+/** Todo is an empty ring, doing a ring with a breathing dot, done a tick. Not done is a ring with a
+ *  bar through it, and waiting on you a still dot in the amber everything that waits on you has. */
 function Mark({ status }: { status: TaskStatus }) {
   return (
     <span
-      aria-label={status === "done" ? "done" : status === "doing" ? "in progress" : "to do"}
+      aria-label={MARK_WORD[status]}
       role="img"
       className={cn(
         "mt-[2px] flex size-3.5 shrink-0 items-center justify-center rounded-full border transition-colors",
@@ -243,10 +290,14 @@ function Mark({ status }: { status: TaskStatus }) {
           ? "border-roam/40 bg-roam/15 text-roam"
           : status === "doing"
             ? "border-roam"
-            : "border-foreground/25",
+            : status === "needs_you"
+              ? "border-amber-500/70"
+              : "border-foreground/25",
       )}
     >
       {status === "done" ? <Check className="size-2.5" strokeWidth={3} /> : null}
+      {status === "not_done" ? <Minus className="text-muted-foreground size-2.5" strokeWidth={3} /> : null}
+      {status === "needs_you" ? <span className="size-1.5 rounded-full bg-amber-500" /> : null}
       {status === "doing" ? <span className="bg-roam size-1.5 rounded-full animate-[kith-breathe_2.4s_ease-in-out_infinite]" /> : null}
     </span>
   );

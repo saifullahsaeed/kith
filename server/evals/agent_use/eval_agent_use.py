@@ -253,9 +253,10 @@ def with_list(
 
     def call(number: int, args: dict) -> list[dict]:
         with mock.patch("kith.kernel.changes.publish"):
-            listed = task_list.apply("replay", args)
-        note = task_list.left_to_check("replay", listed, args) if noted else ""
-        body = {"ok": True, "result": {"tasks": listed, **({"note": note} if note else {})}}
+            result = task_list.call("replay", args)
+        if not noted:
+            result.pop("note", None)
+        body = {"ok": True, "result": result}
         made = {"name": "tasks", "arguments": json.dumps(args)}
         return [
             {

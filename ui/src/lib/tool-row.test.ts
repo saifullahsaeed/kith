@@ -142,6 +142,8 @@ describe("the one fact on each row", () => {
     const list = { tasks: [{ id: "1", status: "done" }, { id: "2", status: "doing" }, { id: "3", status: "todo" }] };
     expect(digestOf("tasks", { done: ["1"] }, ok(list))).toBe("3 tasks, 1 done");
     expect(digestOf("tasks", { tasks: [] }, ok({ tasks: [] }))).toBe("list cleared");
+    const settled = { tasks: [{ status: "done" }, { status: "not_done" }, { status: "needs_you" }] };
+    expect(digestOf("tasks", {}, ok(settled))).toBe("3 tasks, 1 done, 1 not done, 1 waiting on you");
   });
 
   it("reads a glob that found nothing", () => {

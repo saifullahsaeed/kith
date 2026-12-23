@@ -14,6 +14,11 @@ front of it so a turn does not re-read its file on every call.
 
 **Ids are positions.** `"2"` is the second task, `"2.3"` its third step. Replacing the list
 renumbers it, which is what a person reading it expects.
+
+**A step ends in one of three ways.** Done, not done with the reason, or waiting on the person with
+the question. There was only the first until 2026-12-23, and a list was reported as done with a part
+missing: the part had no other way to end, so it was ticked with the rest. All three settle a step,
+so a list can finish, and only the first is ever shown as done.
 """
 
 from __future__ import annotations
@@ -25,6 +30,13 @@ from typing import Any
 from kith.kernel import changes, session_context
 
 TODO, DOING, DONE = "todo", "doing", "done"
+#: The other two ways a step ends: it will not be done, or it waits on the person.
+NOT_DONE, NEEDS_YOU = "not_done", "needs_you"
+#: Nothing more for him to do about it on this list.
+SETTLED = (DONE, NOT_DONE, NEEDS_YOU)
+#: What an ending is given with, and the key it is kept under. Proof is asked for and may be left
+#: out; an ending that is not done says why, or it is the silence it was made to end.
+_WORDS = {DONE: "proof", NOT_DONE: "reason", NEEDS_YOU: "question"}
 
 #: The tool's name, which is also how its results are found in a transcript.
 TOOL = "tasks"
@@ -105,8 +117,32 @@ def apply(conversation_id: str, args: dict) -> list[dict]:
     """Apply one `tasks` call and return the whole list after it.
 
     All or nothing: an unknown id, or an empty title, raises before anything changes, so a call
-    that half-applied can never be what the next call builds on.
+    that half-applied can never be what the next call builds on. The one part that can be left out
+    is the tick that would finish the list while something is unsettled; see :func:`_hold_back`.
     """
+    return _applied(conversation_id, args)[0]
+
+
+def call(conversation_id: str, args: dict) -> dict:
+    """One `tasks` call as the tool answers it: the list after it, and what to say about it.
+
+    What is said rides in this result because this is where it is read: the same request in the
+    prompt moved 1 replay in 15, and in the result of the call that finishes the list 15 of 15.
+    """
+    tasks, held, moved = _applied(conversation_id, args)
+    if held:
+        note = held
+    else:
+        said = [left_to_check(conversation_id, tasks, args)]
+        if moved and _finished(tasks):
+            said.append(how_to_report(tasks))
+        note = "\n".join(part for part in said if part)
+    return {"tasks": tasks, "note": note} if note else {"tasks": tasks}
+
+
+def _applied(conversation_id: str, args: dict) -> tuple[list[dict], str, bool]:
+    """The list after one call, what held its last tick ("" for nothing), and whether any step or
+    task changed where it stands."""
     if not conversation_id:
         raise ValueError("there is no conversation to keep a task list for")
     tasks = current(conversation_id)
@@ -114,9 +150,10 @@ def apply(conversation_id: str, args: dict) -> list[dict]:
     if args.get("tasks") is not None:
         tasks = _fresh(args["tasks"])
         # A re-plan keeps an unfinished check: losing it by not repeating it would make leaving it
-        # out the easy way past it. One already ticked belonged to the work before.
-        if check is not None and check["status"] != DONE:
+        # out the easy way past it. One already ended belonged to the work before.
+        if check is not None and check["status"] not in SETTLED:
             tasks.append({**check, "id": str(len(tasks) + 1)})
+    before = _copy(tasks)
     if args.get("check") is not None:
         tasks = _with_check(tasks, str(args["check"] or "").strip())
     # `assign`, so the argument cannot be read as the `agents` tool; `agents` was its first name.
@@ -125,18 +162,173 @@ def apply(conversation_id: str, args: dict) -> list[dict]:
         raise ValueError('`assign` maps an id to an agent\'s name, e.g. {"1.2": "api"}')
     for key, name in links.items():
         _find(tasks, str(key))["agent"] = str(name or "").strip()[:40] or None
-    for wanted, status in ((args.get("start"), DOING), (args.get("done"), DONE)):
-        for key in _ids(wanted):
-            found = _find(tasks, key)
-            if status == DONE and found.get("check") and _looker(conversation_id, found) not in _LOOKED:
-                continue  # left open, and `left_to_check` says why
-            _set_status(tasks, key, status)
+    for key in _ids(args.get("start")):
+        _start(tasks, key)
+    for key, proof in _noted(args.get("done"), _WORDS[DONE]):
+        found = _find(tasks, key)
+        if found.get("check") and _looker(conversation_id, found) not in _LOOKED:
+            continue  # left open, and `left_to_check` says why
+        _end(tasks, key, DONE, proof)
+    # After the ticks, so an item named in both ends as the more honest of the two.
+    for status in (NOT_DONE, NEEDS_YOU):
+        for key, words in _noted(args.get(status), _WORDS[status]):
+            if not words:
+                raise ValueError(f'`{status}` needs the {_WORDS[status]}: {{"{key}": "…"}}')
+            _end(tasks, key, status, words)
     tasks = _settle(tasks)
+    held = _hold_back(conversation_id, tasks, before)
     with _lock:
         _cache[conversation_id] = _copy(tasks)
     # The card under the chat listens for this rather than waiting for its next poll.
     changes.publish("task", conversation_id)
-    return tasks
+    return tasks, held, _stands(tasks) != _stands(before)
+
+
+def _hold_back(conversation_id: str, tasks: list[dict], before: list[dict]) -> str:
+    """Leave the last tick out when it would finish the work and the record says it is not finished.
+
+    The rest of the call stands. What to say about it, or "" when nothing holds it. Asked only of a
+    tick: ending the item as `not_done` never comes here, which is what makes it the way out for
+    work that cannot be settled — no way to run the app, a model that cannot see a picture.
+    """
+    from kith.services import finishing
+
+    was = {one["id"]: one for one in _leaves(before)}
+    ticked = [
+        one
+        for one in _leaves(tasks)
+        if one["status"] == DONE and was.get(one["id"], {}).get("status", TODO) != DONE
+    ]
+    if not ticked or not _work_settled(tasks):
+        return ""
+    holds = finishing.blocking(conversation_id)
+    if not holds:
+        return ""
+    last = ticked[-1]
+    for key in ("status", *_WORDS.values()):
+        last.pop(key, None)
+    old = was.get(last["id"], {})
+    last.update({key: old[key] for key in _WORDS.values() if key in old}, status=old.get("status", TODO))
+    _settle(tasks)
+    facts = "\n".join(f"- {one.said}" for one in holds)
+    return (
+        f'"{last["id"]}" stays open: the record of what you did says the work is not finished.\n{facts}\n'
+        f'Settle this, then tick "{last["id"]}" again. If it cannot be settled, end "{last["id"]}" as '
+        "`not_done` with the reason."
+    )
+
+
+def _leaves(tasks: list[dict]) -> list[dict]:
+    """What is ticked on a list: every step, and every task that has none."""
+    return [one for task in tasks for one in (task.get("steps") or [task])]
+
+
+def _stands(tasks: list[dict]) -> dict[str, str]:
+    return {one["id"]: one["status"] for one in _leaves(tasks)}
+
+
+def _work_settled(tasks: list[dict]) -> bool:
+    """Whether everything on the list but the check has ended, one way or another."""
+    return bool(tasks) and all(one["status"] in SETTLED for one in tasks if not one.get("check"))
+
+
+def _anything_done(tasks: list[dict]) -> bool:
+    return any(one["status"] == DONE for one in _leaves(tasks) if not one.get("check"))
+
+
+def _finished(tasks: list[dict]) -> bool:
+    """Whether nothing on the list is left for him. A check with nothing done to look at is not."""
+    check = next((one for one in tasks if one.get("check")), None)
+    return _work_settled(tasks) and (check is None or check["status"] in SETTLED or not _anything_done(tasks))
+
+
+def still_open(conversation_id: str) -> list[dict]:
+    """The steps nobody has ended yet, as `{id, text}`, for `services/open_steps`.
+
+    The check is one of them once there is something done for it to look at.
+    """
+    tasks = current(conversation_id)
+    return [
+        {"id": one["id"], "text": str(one.get("text") or one.get("title") or "")}
+        for one in _leaves(tasks)
+        if one["status"] not in SETTLED and (not one.get("check") or _anything_done(tasks))
+    ]
+
+
+def how_to_report(tasks: list[dict]) -> str:
+    """How to tell the person, said in the result of the call that finishes the list.
+
+    2026-12-22: a report opened with server ids and hashes, and further down called a part "left"
+    that needed nothing from anyone. He was about to write it when this call came back.
+    """
+    undone, waiting = _named(tasks, NOT_DONE), _named(tasks, NEEDS_YOU)
+    # Not for a check that was left out: the work is done, and the report says nobody else looked.
+    short = _named([one for one in tasks if not one.get("check")], NOT_DONE)
+    said = [
+        "Report in this order: first word done or not done"
+        f"{' (this list says not done)' if short else ''}; what is not done and why; what waits on them; "
+        "what they can open or try; ids, hashes and server names last or not at all."
+    ]
+    if undone:
+        said.append(f"Not done: {', '.join(undone)}.")
+    if waiting:
+        said.append(f"Waiting on them: {', '.join(waiting)}.")
+    said.append("Anything you would call left or next that needs nothing from them, do now instead.")
+    bare = [
+        task["id"]
+        for task in tasks
+        if task["status"] == DONE
+        and not task.get("check")
+        and not any(one.get("proof") for one in (task, *task["steps"]))
+    ]
+    if bare:
+        said.append(
+            f"No proof on the list for {', '.join(bare)}: say what you ran or opened, or that you did not."
+        )
+    return " ".join(said)
+
+
+def _named(tasks: list[dict], status: str) -> list[str]:
+    """The ids that ended as `status`: the task when all of it did, else its steps."""
+    out: list[str] = []
+    for task in tasks:
+        ended = [one["id"] for one in _leaves([task]) if one["status"] == status]
+        out += [task["id"]] if ended and len(ended) == len(_leaves([task])) else ended
+    return out
+
+
+#: How the check's title opens; what follows is what to try, in the person's own words.
+_CHECKS = "A fresh agent checks: "
+
+#: What every checker is told, whatever the one who started it wrote. See :func:`check_brief`.
+_CHECKER = """---
+[Added by Kith: you are the check on this work. The one who built it does not write this part.]
+
+- Open every screen that changed, wide and narrow, and say what looks wrong on each, not only what is broken.
+- Press every new or changed control and confirm the effect where it should land: the record, the server, \
+the file, the other screen. A message on the screen that says it worked is not the effect.
+- A control with nothing behind it is a critical finding.
+- Do not press what would delete, send, pay, publish or change real data on a live system, or on one you \
+cannot tell is not live. Follow that control through the code to what it calls, and report it as traced, not pressed.
+- Go through what was promised, below, one verdict for each. The proof beside a line is the builder's claim: \
+confirm it yourself. Say whether what is marked not done is all that is missing.
+- End with what you did not check, and why."""
+
+
+def check_brief(conversation_id: str, step: Any) -> str:
+    """What to add to the task of the agent started on the check, or "" for any other step.
+
+    2026-12-22: screens went live with controls that had nothing behind them. A checker's task is
+    written by the one who built the work, and leaves out what the work left out. So this part is
+    added here, with the list it is held against, which the agent cannot otherwise see.
+    """
+    tasks = current(conversation_id)
+    check = next((one for one in tasks if one.get("check")), None)
+    if check is None or _normal(step) != check["id"]:
+        return ""
+    work = [one for one in tasks if one is not check]
+    promised = [f"Good means: {check['title'].removeprefix(_CHECKS)}", *_lines(work, proof=True)]
+    return "\n".join([_CHECKER, "", "What was promised:", *promised])
 
 
 def _with_check(tasks: list[dict], what: str) -> list[dict]:
@@ -146,7 +338,7 @@ def _with_check(tasks: list[dict], what: str) -> list[dict]:
         tasks.append(
             {
                 "id": str(len(tasks) + 1),
-                "title": f"A fresh agent checks: {what}"[:_TEXT],
+                "title": f"{_CHECKS}{what}"[:_TEXT],
                 "status": TODO,
                 "agent": None,
                 "steps": [],
@@ -207,7 +399,9 @@ def left_to_check(conversation_id: str, tasks: list[dict], args: dict) -> str:
     if not tasks:
         return ""
     check = next((one for one in tasks if one.get("check")), None)
-    finished = all(one["status"] == DONE for one in tasks if one is not check)
+    finished = _work_settled(tasks)
+    if finished and not _anything_done(tasks):
+        return ""  # all of it waits or was dropped, so there is nothing to look at
     if check is None:
         if not finished or args.get("check") is not None or _is_agent(conversation_id):
             return ""
@@ -218,7 +412,7 @@ def left_to_check(conversation_id: str, tasks: list[dict], args: dict) -> str:
             "open, play, use or rely on it, set `check` now and have a fresh agent try it before you "
             "report. If there is nothing for them to open, go on."
         )
-    if check["status"] == DONE or not (finished or check["id"] in _ids(args.get("done"))):
+    if check["status"] in SETTLED or not (finished or check["id"] in _ids(args.get("done"))):
         return ""
     state = _looker(conversation_id, check)
     if state in _LOOKED:
@@ -282,14 +476,29 @@ def _fresh(given: Any) -> list[dict]:
     return out
 
 
-def _ids(wanted: Any) -> list[str]:
+def _noted(wanted: Any, word: str) -> list[tuple[str, str]]:
+    """Ids with what was said about each: `["1.2"]`, `[{"id": "1.2", word: "…"}]` or `{"1.2": "…"}`.
+
+    Every shape for every argument, because a model that has used one of them uses it for the next:
+    the list of ids is what `done` was until 2026-12-23, and the map is what `assign` is.
+    """
     if wanted is None:
         return []
-    if isinstance(wanted, (str, int, float)):
+    if isinstance(wanted, dict):
+        wanted = [wanted] if "id" in wanted else [{"id": key, word: said} for key, said in wanted.items()]
+    elif isinstance(wanted, (str, int, float)):
         wanted = [wanted]
     if not isinstance(wanted, list):
         raise ValueError('ids are a list, e.g. ["1.2", "2"]')
-    return [_normal(key) for key in wanted]
+    out = []
+    for one in wanted:
+        one = one if isinstance(one, dict) else {"id": one}
+        out.append((_normal(one.get("id")), str(one.get(word) or "").strip()[:_TEXT]))
+    return out
+
+
+def _ids(wanted: Any) -> list[str]:
+    return [key for key, _ in _noted(wanted, "")]
 
 
 def _normal(key: Any) -> str:
@@ -313,34 +522,68 @@ def _find(tasks: list[dict], key: str) -> dict:
     raise ValueError(f"no task or step {key!r}. The ids are: {', '.join(known)}")
 
 
-def _set_status(tasks: list[dict], key: str, status: str) -> None:
+def _start(tasks: list[dict], key: str) -> None:
     found = _find(tasks, key)
-    if found.get("steps"):
-        if status == DONE:
-            for step in found["steps"]:
-                step["status"] = DONE
-        else:
-            # Starting a task with steps starts its first unfinished one: the task's own status
-            # is read off its steps, so setting it alone would be undone a line later.
-            first = next((s for s in found["steps"] if s["status"] != DONE), None)
-            if first is not None:
-                first["status"] = DOING
-    else:
+    if not found.get("steps"):
+        found["status"] = DOING
+        return
+    # Starting a task with steps starts its first open one: the task's own status is read off its
+    # steps, so setting it alone would be undone a line later.
+    first = next((one for one in found["steps"] if one["status"] not in SETTLED), None)
+    if first is not None:
+        first["status"] = DOING
+        return
+    ended = [one["id"] for one in found["steps"] if one["status"] != DONE]
+    if ended:
+        raise ValueError(
+            f'nothing in "{key}" is open; to take a step up again, start it by id: {", ".join(ended)}'
+        )
+
+
+def _end(tasks: list[dict], key: str, status: str, words: str) -> None:
+    """End one item. On a task with steps it ends the steps still open, and leaves the others as
+    they ended: ticking a task must not turn the step he could not do into one he did."""
+    found = _find(tasks, key)
+    steps = found.get("steps")
+    if not steps:
         found["status"] = status
+        still = [found]
+    else:
+        still = [one for one in steps if one["status"] not in SETTLED]
+        if status != DONE and not still:
+            raise ValueError(
+                f'every step of "{key}" has ended already; name the one you mean: '
+                f"{', '.join(one['id'] for one in steps)}"
+            )
+        for one in still:
+            one["status"] = status
+        if _from_steps(steps) == status:
+            still = [found]  # said once, on the item he named, rather than on every step under it
+    if words:
+        for one in still:
+            one[_WORDS[status]] = words
+
+
+def _from_steps(steps: list[dict]) -> str:
+    """Where a task stands, read off its steps. Done only when every one of them is."""
+    states = {one["status"] for one in steps}
+    if states == {DONE}:
+        return DONE
+    if states <= set(SETTLED):
+        return NEEDS_YOU if NEEDS_YOU in states else NOT_DONE
+    return DOING if states & {DOING, DONE} else TODO
 
 
 def _settle(tasks: list[dict]) -> list[dict]:
-    """A task with steps takes its status from them."""
+    """A task with steps takes its status from them, and an item keeps only the words that belong to
+    how it stands: a step started again is no longer waiting on the answer it was given."""
     for task in tasks:
-        steps = task["steps"]
-        if not steps:
-            continue
-        if all(s["status"] == DONE for s in steps):
-            task["status"] = DONE
-        elif any(s["status"] in (DOING, DONE) for s in steps):
-            task["status"] = DOING
-        else:
-            task["status"] = TODO
+        if task["steps"]:
+            task["status"] = _from_steps(task["steps"])
+        for one in (task, *task["steps"]):
+            for status, word in _WORDS.items():
+                if one["status"] != status:
+                    one.pop(word, None)
     return tasks
 
 
@@ -352,7 +595,7 @@ def _copy(tasks: list[dict]) -> list[dict]:
 # Showing it
 # --------------------------------------------------------------------------- #
 
-_MARK = {TODO: "[ ]", DOING: "[~]", DONE: "[x]"}
+_MARK = {TODO: "[ ]", DOING: "[~]", DONE: "[x]", NOT_DONE: "[-]", NEEDS_YOU: "[?]"}
 
 
 def block(conversation_id: str) -> str:
@@ -364,18 +607,33 @@ def block(conversation_id: str) -> str:
     tasks = current(conversation_id)
     if not tasks:
         return ""
-    lines = ["[Your tasks — `tasks` to tick or change them]"]
+    return "\n".join(["[Your tasks — `tasks` to tick or change them]", *_lines(tasks)])
+
+
+def _lines(tasks: list[dict], *, proof: bool = False) -> list[str]:
+    lines = []
     for task in tasks:
-        lines.append(f"{_MARK.get(task['status'], '[ ]')} {task['id']}. {task['title']}{_who(task)}")
-        lines += [
-            f"    {_MARK.get(step['status'], '[ ]')} {step['id']} {step['text']}{_who(step)}"
-            for step in task["steps"]
-        ]
-    return "\n".join(lines)
+        for one, start in ((task, f"{task['id']}. {task['title']}"), *_steps_of(task)):
+            indent = "" if one is task else "    "
+            shown = f" — shown by: {one['proof']}" if proof and one.get("proof") else ""
+            lines.append(f"{indent}{_MARK.get(one['status'], '[ ]')} {start}{_who(one)}{_why(one)}{shown}")
+    return lines
+
+
+def _steps_of(task: dict) -> list[tuple[dict, str]]:
+    return [(step, f"{step['id']} {step['text']}") for step in task["steps"]]
 
 
 def _who(item: dict) -> str:
     return f" — agent {item['agent']}" if item.get("agent") else ""
+
+
+def _why(item: dict) -> str:
+    """What an ending that is not done was given with. Proof is left out: this block is paid for on
+    every round, and the call that finishes the list hands back the whole of it."""
+    if item.get("reason"):
+        return f" — not done: {item['reason']}"
+    return f" — waiting on your person: {item['question']}" if item.get("question") else ""
 
 
 def for_screen(conversation_id: str) -> dict:
