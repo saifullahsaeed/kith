@@ -242,6 +242,19 @@ def _finished(tasks: list[dict]) -> bool:
     return _work_settled(tasks) and (check is None or check["status"] in SETTLED or not _anything_done(tasks))
 
 
+def still_open(conversation_id: str) -> list[dict]:
+    """The steps nobody has ended yet, as `{id, text}`, for `services/open_steps`.
+
+    The check is one of them once there is something done for it to look at.
+    """
+    tasks = current(conversation_id)
+    return [
+        {"id": one["id"], "text": str(one.get("text") or one.get("title") or "")}
+        for one in _leaves(tasks)
+        if one["status"] not in SETTLED and (not one.get("check") or _anything_done(tasks))
+    ]
+
+
 def how_to_report(tasks: list[dict]) -> str:
     """How to tell the person, said in the result of the call that finishes the list.
 
