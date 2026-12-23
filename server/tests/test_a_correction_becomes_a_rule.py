@@ -156,8 +156,13 @@ class TestAPickedElement:
         assert _heard(chat) == ["make this bigger"]
 
     def test_the_canvas_being_open_is_not_a_complaint(self, db, chat):
-        _say(chat, "what is the plan for this one", {"canvas": canvas_view.parse(VIEW)})
+        for words in ("what is the plan for this one", "the timeout is too small"):
+            _say(chat, words, {"canvas": canvas_view.parse(VIEW)})
         assert _heard(chat) == []
+
+    def test_but_it_means_the_drawing_while_the_canvas_is_in_front(self, db, chat):
+        _say(chat, "it looks bad", {"canvas": canvas_view.parse(VIEW)})
+        assert _heard(chat) == ["it looks bad"]
 
     def test_a_sticky_that_complains_is_heard(self, db, chat):
         view = canvas_view.parse({**VIEW, "notes": ["too tight", "ask legal about this"]})
@@ -217,6 +222,36 @@ class TestAskingForTheRule:
         _say(chat, "There is no padding inside this card")
         assert corrections.hold(chat) is None
         _edited(chat, "/p/server/models.py")
+        assert corrections.hold(chat) is None
+
+    def test_rounds_on_a_drawing_are_asked_about_once_when_the_screen_is_built(self, db, chat):
+        """Correcting a drawing is what a canvas is for. Asked after every round, it would be a nag
+        he learns to talk past; asked at the build, it is the list of what they settled."""
+        for round_ in ("make this bigger", "too tight", "make this darker", "no padding"):
+            _say(chat, f"{DRAWN} {round_}")
+            _edited(chat, "/w/canvases/sign-in/a.dc.html")
+            assert corrections.hold(chat) is None, f"asked after {round_!r}"
+
+        _edited(chat, "/p/src/SignIn.tsx")
+
+        one = corrections.hold(chat)
+        assert one is not None
+        assert "make this darker" in one.said and "and 1 more" in one.said
+
+    @pytest.mark.parametrize("above", ["testing", "tests", "build", "rules"])
+    def test_the_folder_a_project_is_kept_in_says_nothing_about_its_files(
+        self, db, chat, tmp_path, monkeypatch, above
+    ):
+        """Paths in the record are absolute. Under `testing/`, every screen read as a test, so the
+        fix itself was taken for the rule and the question was never asked."""
+        monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path / "work"))
+        app = tmp_path / above / "app"
+        (app / ".git").mkdir(parents=True)
+        (app / "src").mkdir()
+        _say(chat, "There is no padding inside this card")
+        _edited(chat, str(app / "src" / "notes.md"), str(app / "src" / "Page.tsx"))
+        assert corrections.hold(chat) is not None
+        _edited(chat, str(app / "src" / "Page.test.tsx"))
         assert corrections.hold(chat) is None
 
     def test_a_long_complaint_is_shortened(self, db, chat):

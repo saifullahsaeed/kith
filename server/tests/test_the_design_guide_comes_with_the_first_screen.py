@@ -90,6 +90,15 @@ class TestWhatBringsIt:
         with turn, chat:
             assert "GUIDE:" not in _read(db, app / "src" / "words.ts")
 
+    def test_a_project_kept_in_a_folder_called_build_has_screens_too(self, db, app):
+        """What is above the project says nothing about the files in it."""
+        there = app.parent / "build" / "site"
+        (there / ".git").mkdir(parents=True)
+        (there / "Home.vue").write_text("<b/>\n")
+        turn, chat = _turn()
+        with turn, chat:
+            assert "GUIDE:" in _read(db, there / "Home.vue")
+
     def test_an_artboard_does_not(self, db, app):
         """A drawing has the mock-up skill, which sends him to this text before the plan."""
         board = app / "canvases" / "sign-in" / "sign-in.dc.html"

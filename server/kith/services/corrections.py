@@ -16,23 +16,23 @@ invent, because a check that fires on "make sure nothing overlaps" is one that g
 
 * words that can only be about a layout (`no padding`, `crammed`, `misaligned`) are enough alone;
 * words that can be about anything (`too small`, `inconsistent`, `looks bad`) need something on a
-  screen named in the same sentence, or an element picked, or "it" when the last file changed here
-  was a screen;
+  screen named in the same sentence, or an element picked, or "it" when a canvas is in front of them
+  or the last file changed here was a screen;
 * asking for a change (`make this bigger`) counts only about a picked element;
 * an instruction, a condition or a yes-or-no question is not a complaint.
 
 It reads English, and it is patterns: a complaint put another way is not heard, and nothing is lost
 by that but the reminder.
 
-**Asking.** :func:`hold` never blocks. It asks when screens were changed after a correction and no
-rule was written after it, once for each batch of corrections. Writing the rule settles them, and
+**Asking.** :func:`hold` never blocks. It asks when screens of a running app were changed after a
+correction and no rule was written after it, once for each batch of corrections. Writing the rule settles them, and
 the record then says where (``kept``).
 """
 
 from __future__ import annotations
 
 import re
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from kith.domain import screen_files
 from kith.domain.finishing import Hold
@@ -74,9 +74,9 @@ def heard(conversation_id: str, text: str, extra: dict | None = None) -> None:
 
 
 def _screen_changed_last(conversation_id: str) -> bool:
-    """Whether "it" can be a screen: the last thing changed here was one."""
-    changed = evidence.last(conversation_id, "edit")
-    return bool(changed) and any(screen_files.is_screen(one) for one in changed.get("paths") or [])
+    """Whether "it" can be a screen: the last thing changed here was one, in an app or drawn."""
+    changed = evidence.last(conversation_id, "edit") or {}
+    return any(screen_files.is_screen(design_guide.in_project(one)) for one in changed.get("paths") or [])
 
 
 def _span(name: str) -> str:
@@ -200,19 +200,21 @@ def complaint(text: str, view: dict | None = None, screen_is_it=lambda: False) -
     """The sentences of ``text`` that say something looks wrong, as they were written, or "".
 
     ``view`` is what was in front of them on the canvas (`canvas_view`): an element picked there is
-    a picked element, and the stickies they wrote are their words about a drawing. ``screen_is_it``
-    answers whether "it" can be a screen, and is only asked when that is what decides.
+    a picked element, the stickies they wrote are their words about a drawing, and "it" is the
+    drawing. With no canvas in front, ``screen_is_it`` answers whether "it" can be a screen, and is
+    only asked when that is what decides.
     """
     view = view if isinstance(view, dict) else {}
+    is_it = (lambda: True) if view else screen_is_it
     own, captions = _CAPTION.subn(" ", str(text or ""))
     for one in _NOT_THEIRS:
         own = one.sub(" ", own)
     picked = bool(captions or view.get("picked"))
     if len(own) > _LONGEST and not picked:
         own = ""
-    wrong = [one for one in _sentences(own) if _says_wrong(one, picked, bool(view) or picked, screen_is_it)]
+    wrong = [one for one in _sentences(own) if _says_wrong(one, picked, is_it)]
     for note in view.get("notes") or []:
-        wrong += [one for one in _sentences(str(note)) if _says_wrong(one, False, True, screen_is_it)]
+        wrong += [one for one in _sentences(str(note)) if _says_wrong(one, False, is_it)]
     return " ".join(wrong)
 
 
@@ -220,8 +222,8 @@ def _sentences(text: str) -> list[str]:
     return [" ".join(one.split()) for one in _SENTENCE.findall(text) if one.strip()]
 
 
-def _says_wrong(sentence: str, picked: bool, looking: bool, screen_is_it) -> bool:
-    """Whether one sentence says a look is wrong. ``looking``: it is plain what they have in view."""
+def _says_wrong(sentence: str, picked: bool, screen_is_it) -> bool:
+    """Whether one sentence says a look is wrong. ``picked``: they pointed at what it is about."""
     if sentence.endswith("?") and _ASKS.match(sentence):
         return False
     if any(_meant(sentence, one.start()) for one in _LAYOUT.finditer(sentence)):
@@ -229,7 +231,7 @@ def _says_wrong(sentence: str, picked: bool, looking: bool, screen_is_it) -> boo
     for one in _ANYTHING.finditer(sentence):
         if not _meant(sentence, one.start()):
             continue
-        if looking or (_ON_SCREEN.search(sentence) and not _BEHIND.search(sentence)):
+        if picked or (_ON_SCREEN.search(sentence) and not _BEHIND.search(sentence)):
             return True
         if _IT.search(sentence[: one.start()]) and screen_is_it():
             return True
@@ -247,7 +249,12 @@ def _meant(sentence: str, at: int) -> bool:
 
 
 def hold(conversation_id: str) -> Hold | None:
-    """What they corrected, when screens were changed after it and no rule was written since."""
+    """What they corrected, when screens were changed after it and no rule was written since.
+
+    Screens of a running app. Correcting a drawing is what a canvas is for, and a question after
+    every round of it would be one he learns to talk past, so those wait for the screen to be built:
+    then they are asked about together, as what the drawing settled.
+    """
     waiting = _unkept(conversation_id)
     if not waiting:
         return None
@@ -260,7 +267,7 @@ def hold(conversation_id: str) -> Hold | None:
         if rule:
             kept = {"words": one["words"], "kept": rule, "of": one["id"]}
             evidence.note(conversation_id, "correction", kept)
-        elif changed := [path for path in since if screen_files.is_screen(path)]:
+        elif changed := [path for path in since if design_guide.is_real_screen(path)]:
             due.append(one)
             screens = changed
     if not due:
@@ -268,11 +275,13 @@ def hold(conversation_id: str) -> Hold | None:
 
     newest = due[-1]["id"]
     asked = _asked_before(conversation_id, newest)
-    quoted = [f"“{_short(one['words'], _QUOTED_CHARS)}”" for one in due if one["id"] > asked]
+    fresh = [one for one in due if one["id"] > asked]
+    quoted = ", ".join(f"“{_short(one['words'], _QUOTED_CHARS)}”" for one in fresh[-_QUOTED:])
+    more = f", and {len(fresh) - _QUOTED} more before" if len(fresh) > _QUOTED else ""
     return Hold(
         key="corrections",
         said=(
-            f"Your person corrected how this looks ({', '.join(quoted[-_QUOTED:])}), you changed "
+            f"Your person corrected how this looks ({quoted}{more}), you changed "
             "screens after that, and no rule was written, so the next screen can go wrong the same "
             f"way. Add one line for it to the project's design conventions: {_the_call(screens)}. "
             "Where a test can catch it, add the test too. If it is about this screen only, say that "
@@ -299,13 +308,14 @@ def _the_call(screens: list[str]) -> str:
 def _conventions(screens: list[str]) -> Path:
     """Where the design conventions of the project these screens are in are, or would go.
 
-    The newest screen decides. An artboard is in no project's folder, so it is the one this
-    conversation works in. The workspace is a repository of its own, so what is found by walking up
-    may be its conventions, which every product there reads: only one inside the project counts.
+    The newest screen decides, and the folder this conversation works in when none is in a project
+    that is still there (an agent's copy, once it is merged). The workspace is a repository of its
+    own, so what is found by walking up may be its conventions, which every product there reads:
+    only one inside the project counts.
     """
     places = [base_dir() / one for one in design_guide.CONVENTIONS]
     for one in reversed(screens):
-        project = None if screen_files.is_artboard(one) else project_of(one)
+        project = project_of(one)
         if project is not None and Path(one).parent.is_dir():
             written = design_guide.conventions(Path(one))
             if written is not None and written.resolve().is_relative_to(project):
@@ -336,7 +346,7 @@ def _asked_before(conversation_id: str, newest: int) -> int:
 def _is_rule(path: str) -> bool:
     """Whether writing this file is writing something down for next time: a test, or a file of
     rules. Not `.kith/memory.md`, which is written for every kind of reason."""
-    here = PurePath(path)
+    here = design_guide.in_project(path)
     if is_test(here.as_posix()) or here.name in (*instructions.NAMES, ".cursorrules"):
         return True
     if here.suffix.lower() not in (".md", ".mdc"):
