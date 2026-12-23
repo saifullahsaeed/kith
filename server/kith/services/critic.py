@@ -360,7 +360,7 @@ def critique(
         out["not_shown"] = left
         out["not_shown_why"] = (
             f"One critique takes {MOST_PICTURES} pictures, {MOST_AGAINST} to compare with, and "
-            f"{MOST_BYTES / 1_000_000:g} MB in all. Nobody has judged these."
+            f"{MOST_BYTES / 1_000_000:g} MB in all. The critic did not see these."
         )
     return out
 
