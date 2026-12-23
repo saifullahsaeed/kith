@@ -448,6 +448,30 @@ describe("the .dc.html runtime", () => {
     expect((doc.querySelector("#p") as HTMLElement).style.color).toBe("blue");
   });
 
+  it("opens in the state its address asks for: declared props only, as the kind each one is", async () => {
+    const declared = `{"status": {"editor": "enum", "options": ["open", "rejected"], "default": "open"},
+      "step": {"editor": "int", "default": 1}, "late": false, "level": {"editor": "enum", "options": [1, 2]}, "note": ""}`;
+    const page = `<x-dc><p id="p">{{said}}</p></x-dc>
+      ${logic("class Component extends DCLogic { renderVals() { return { said: JSON.stringify(this.props) }; } }", declared)}`;
+    const said = () => JSON.parse(text("#p")!);
+
+    load(page, "/canvas/Detail.dc.html?v=12%3A9&status=rejected&step=3&late&level=2&note=a+b%26c&other=x#top");
+    const dc = boot();
+    await settle();
+    expect(said()).toEqual({ status: "rejected", step: 3, late: true, level: 2, note: "a b&c" });
+
+    // The canvas's saved tweaks come after, and the link's state still wins: it is why it was opened.
+    dc.setProps({ status: "open", colour: "red" });
+    await settle();
+    expect(said()).toMatchObject({ status: "rejected", colour: "red" });
+
+    // What a prop cannot be is left out rather than handed over as text.
+    load(page, "/canvas/Detail.dc.html?status=nonsense&step=soon&late=false&level=9");
+    boot();
+    await settle();
+    expect(said()).toEqual({ late: false });
+  });
+
   it("leaves what he types in a field written with a literal value, across a redraw", async () => {
     load(`
       <x-dc>

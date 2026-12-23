@@ -1,9 +1,16 @@
 /**
- * One artboard at 1:1, live: Play, and focus.
+ * One artboard, live: Play, and focus.
  *
  * **Play** runs the prototype. A click on a link inside the frame moves to the artboard it names,
- * when that artboard is on this canvas, and the one before goes on a back stack. **Focus** (a
- * double-click on the board) is the same view without moving: he is looking at that one screen.
+ * when that artboard is on this canvas, in the state the link asks for (`?status=rejected`, which
+ * the page reads as its props). Where he has been is a trail, as in a browser: Back, Forward, and
+ * Start again. **Focus** (a double-click on the board) is the same view without following links:
+ * he is looking at that one screen. In both, the arrows step through the page's screens in the
+ * order they read on the board.
+ *
+ * **How it fits** is his choice and is remembered (`lib/canvas/play.ts`): all of it, its width,
+ * its height, 100%, or the page laid out again at another width. A page laid out at a size it was
+ * not designed at reports nothing: what overflows a phone is not news about a desktop screen.
  *
  * **Links come through the store.** The frame never navigates (its bridge prevents every link but
  * `#id`); it reports the click, the frame's own listener checks it (`protocol.accept`) and puts it
@@ -14,24 +21,30 @@
  * `noopener`, which the desktop shell hands to it). A frame's own script can report a link as
  * often as it likes; it cannot press that button.
  *
- * **Escape** goes back to the canvas, which comes back where he left it: this view never moves
- * the board's camera, its page or its selection. A key pressed inside the frame stays in the
- * frame, so the strip has its own way back.
+ * **Between two screens** the last one stays up until the next has drawn, so a flow does not
+ * blink white at every step. It is the same iframe, still loaded, and only a picture by then.
  *
- * The frame is the board's `CanvasFrame` at zoom 1: the same sealed iframe, the same sizing, the
- * same report path (`useReports`).
+ * **Keys.** Escape goes back to the canvas, which comes back where he left it, with the screen he
+ * ended on selected. A click inside the page gives the page the keyboard, so its bridge hands
+ * back the keys Play uses and the page did not (`key`).
  */
-import { ArrowLeft, ExternalLink, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, ExternalLink, RotateCcw, SquareDashedMousePointer, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { useReports } from "@/components/canvas/canvas-board";
-import { CanvasFrame } from "@/components/canvas/canvas-frame";
+import { CanvasFrame, type ReportWhy } from "@/components/canvas/canvas-frame";
 import { Button } from "@/components/ui/button";
+import { Dropdown } from "@/components/ui/dropdown";
 import { IconButton } from "@/components/ui/icon-button";
-import type { CanvasIndex } from "@/lib/canvas/api";
+import { pageOfItem, type CanvasIndex, type FrameReport } from "@/lib/canvas/api";
 import type { Found } from "@/lib/canvas/found";
+import { FIT_LABELS, FITS, follow, PLAY_PADDING, shownAt, step, type Fit, type Stop, type Trail } from "@/lib/canvas/play";
+import type { PlayKey } from "@/lib/canvas/protocol";
+import { nameOf, readingOrder } from "@/lib/canvas/rows";
 import { useCanvas, useCanvasView, type FrameLink, type Picked } from "@/lib/canvas/store";
+import { useSize } from "@/lib/canvas/use-size";
 import { lookingAt } from "@/lib/canvas/view";
+import { cn } from "@/lib/utils";
 
 export interface PlayViewProps {
   host: string;
@@ -45,22 +58,37 @@ export interface PlayViewProps {
 
 const ORIGIN = { x: 0, y: 0 };
 const nothing = () => {};
+/** The last screen stands in for the next one no longer than this. */
+const STAND_IN = 700;
+const FIT_OPTIONS = FITS.map((fit) => ({ value: fit, label: FIT_LABELS[fit] }));
 
-function stem(file: string): string {
-  const name = file.split("/").pop() ?? file;
-  return name.replace(/\.dc\.html$/i, "").replace(/\.html?$/i, "");
+/** Back to the board, with the screen he ended on selected when it is on the page he left. */
+function leavePlay(host: string, index: CanvasIndex) {
+  const store = useCanvas.getState();
+  const view = store.byHost[host];
+  const board = view?.file ? index.boards[view.file] : undefined;
+  store.setMode(host, "canvas");
+  if (!view?.file || !board) return;
+  const camera = store.cameras[host];
+  if (!camera || camera.page === pageOfItem(index, board)) store.select(host, [view.file]);
 }
 
 /** Play and focus are a step in from the canvas; Escape takes that step back, and nothing else. */
-function useEscapeLeaves(host: string) {
+function useEscapeLeaves(host: string, leave: () => void) {
+  const latest = useRef(leave);
+  latest.current = leave;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const view = useCanvas.getState().byHost[host];
       if (!view || view.mode === "canvas") return;
+      // An open menu takes this one, and so does a search with something in it.
+      if (document.querySelector("[data-play] [role=listbox]")) return;
+      const typing = (event.target as Element | null)?.closest?.<HTMLInputElement>("[data-screens] input");
+      if (typing?.value) return;
       // Before the column's own Escape, which would take full width away as well.
       event.preventDefault();
-      useCanvas.getState().setMode(host, "canvas");
+      latest.current();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -70,12 +98,22 @@ function useEscapeLeaves(host: string) {
 export function PlayView({ host, slug, index, files, base, onFound }: PlayViewProps) {
   const view = useCanvasView(host);
   const file = view.file ?? "";
+  const at = view.at ?? "";
   const playing = view.mode === "play";
-  const [back, setBack] = useState<string[]>([]);
+  const fit = useCanvas((state) => state.fit);
+  const hints = useCanvas((state) => state.hints);
+  const [trail, setTrail] = useState<Trail>(() => ({ stops: [{ file, at }], here: 0 }));
   const [outside, setOutside] = useState<FrameLink | null>(null);
   const [notHere, setNotHere] = useState<string | null>(null);
+  const root = useRef<HTMLDivElement | null>(null);
+  const stage = useRef<HTMLDivElement | null>(null);
+  const room = useSize(stage);
   const onReport = useReports(host, slug);
-  useEscapeLeaves(host);
+
+  const board = index.boards[file];
+  const version = files ? files[file] : "";
+  const leave = () => leavePlay(host, index);
+  useEscapeLeaves(host, leave);
 
   // A link clicked on the board before Play opened is not one to follow now.
   useEffect(() => {
@@ -87,9 +125,34 @@ export function PlayView({ host, slug, index, files, base, onFound }: PlayViewPr
     lookingAt(host, file ? [file] : []);
   }, [host, file]);
 
+  // However he got here (a link, the arrows, the list of screens), it is where he has been.
+  useEffect(() => {
+    setTrail((was) => follow(was, { file, at }));
+    setOutside(null);
+    setNotHere(null);
+    // The page he was in took the keyboard with it when it went. Never from what he is writing.
+    const active = document.activeElement;
+    if (!active || active === document.body || root.current?.contains(active)) root.current?.focus({ preventScroll: true });
+  }, [file, at]);
+
+  const go = (to: Stop) => useCanvas.getState().setMode(host, useCanvas.getState().byHost[host]?.mode ?? "play", to.file, to.at);
+  const along = (by: number) => {
+    const next = step(trail, by);
+    if (!next) return;
+    setTrail(next);
+    go(next.stops[next.here]);
+  };
+
+  const order = useMemo(() => (board ? readingOrder(index, pageOfItem(index, board)) : []), [index, board]);
+  const place = order.indexOf(file);
+  const beside = (by: number) => {
+    const next = order[place + by];
+    if (place >= 0 && next) go({ file: next, at: "" });
+  };
+
   const link = view.link;
-  const latest = useRef({ file, playing, index });
-  latest.current = { file, playing, index };
+  const latest = useRef({ file, at, playing, index });
+  latest.current = { file, at, playing, index };
   useEffect(() => {
     // Gone already: taken, or one from before Play that the mount cleared.
     if (!link || useCanvas.getState().byHost[host]?.link !== link) return;
@@ -104,26 +167,15 @@ export function PlayView({ host, slug, index, files, base, onFound }: PlayViewPr
       setOutside((asked) => asked ?? link);
       return;
     }
-    if (!now.playing || link.href === now.file) return;
+    const state = link.at ?? "";
+    if (!now.playing || (link.href === now.file && state === now.at)) return;
     if (!now.index.boards[link.href]) {
       setNotHere(link.href || "the canvas's folder");
       return;
     }
-    setOutside(null);
-    setNotHere(null);
-    setBack((stack) => [...stack, now.file]);
-    useCanvas.getState().setMode(host, "play", link.href);
+    useCanvas.getState().setMode(host, "play", link.href, state);
   }, [link, host]);
 
-  const goBack = () => {
-    const to = back[back.length - 1];
-    if (to === undefined) return;
-    setBack((stack) => stack.slice(0, -1));
-    setOutside(null);
-    setNotHere(null);
-    useCanvas.getState().setMode(host, "play", to);
-  };
-  const leave = () => useCanvas.getState().setMode(host, "canvas");
   const open = () => {
     if (!outside) return;
     window.open(outside.href, "_blank", "noopener");
@@ -132,28 +184,91 @@ export function PlayView({ host, slug, index, files, base, onFound }: PlayViewPr
 
   const onLink = useCallback((one: FrameLink) => useCanvas.getState().setLink(host, one), [host]);
   const onPick = useCallback((pick: Picked) => useCanvas.getState().setPicked(host, pick), [host]);
-  const onWiden = useCallback((file: string, w: number) => onFound?.(file, { w }), [onFound]);
+  const onWiden = useCallback((which: string, w: number) => onFound?.(which, { w }), [onFound]);
 
-  const board = index.boards[file];
-  const version = files ? files[file] : "";
-  const title = board?.title || stem(file);
+  const keys = (key: PlayKey) => {
+    if (key === "Escape") leave();
+    else beside(key === "ArrowLeft" ? -1 : 1);
+  };
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if ((event.target as HTMLElement).closest("input,textarea,select,[contenteditable],[role=listbox]")) return;
+    event.preventDefault();
+    keys(event.key);
+  };
 
+  const shown = board ? shownAt(fit, board, room) : null;
+  const current = board && shown ? { key: `${file}${at}@${version ?? "missing"}`, file, at, board, version, shown } : null;
+  const { drawn, last } = useStandIn(current);
+
+  const own = useRef(true);
+  // A report says how the file draws: not at another size, and not in a state a link asked for.
+  own.current = (shown?.own ?? true) && !at.startsWith("?");
+  const report = useCallback(
+    (which: string, build: () => FrameReport, why: ReportWhy) => {
+      if (why !== "again") drawn();
+      if (own.current) onReport(which, build, why);
+    },
+    [drawn, onReport],
+  );
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div ref={root} data-play tabIndex={-1} onKeyDown={onKeyDown} className="@container flex h-full min-h-0 flex-col outline-none">
       <div className="border-border bg-background flex h-9 shrink-0 items-center gap-1 border-b px-2">
         {playing ? (
-          <IconButton label="Back" size="xs" disabled={!back.length} onClick={goBack}>
-            <ArrowLeft />
-          </IconButton>
-        ) : null}
-        <span className="text-muted-foreground text-ui-xs shrink-0">{playing ? "Play" : "Focus"}</span>
-        <span className="text-foreground text-ui-sm min-w-0 truncate">{title}</span>
+          <>
+            <IconButton label="Back" size="xs" disabled={trail.here === 0} onClick={() => along(-1)}>
+              <ArrowLeft />
+            </IconButton>
+            <IconButton label="Forward" size="xs" disabled={trail.here >= trail.stops.length - 1} onClick={() => along(1)}>
+              <ArrowRight />
+            </IconButton>
+            <IconButton label="Start again" size="xs" disabled={trail.here === 0} onClick={() => along(-trail.here)}>
+              <RotateCcw />
+            </IconButton>
+          </>
+        ) : (
+          <span className="text-muted-foreground text-ui-xs shrink-0">Focus</span>
+        )}
+        <span className="text-foreground text-ui-sm min-w-0 truncate" title={at ? `${file} ${at}` : file}>
+          {nameOf(index, file)}
+        </span>
         {notHere ? (
           <span className="text-muted-foreground text-ui-xs min-w-0 truncate">· {notHere} isn't on this canvas</span>
         ) : null}
-        <IconButton label="Back to the canvas" size="xs" className="ms-auto" onClick={leave}>
-          <X />
-        </IconButton>
+        <div className="ms-auto flex shrink-0 items-center gap-0.5">
+          {order.length > 1 && place >= 0 ? (
+            <>
+              <IconButton label="Previous screen" size="xs" disabled={place === 0} onClick={() => beside(-1)}>
+                <ChevronLeft />
+              </IconButton>
+              <span className="text-muted-foreground text-ui-xs tabular-nums @max-[26rem]:hidden">
+                {place + 1} / {order.length}
+              </span>
+              <IconButton label="Next screen" size="xs" disabled={place === order.length - 1} onClick={() => beside(1)}>
+                <ChevronRight />
+              </IconButton>
+            </>
+          ) : null}
+          {playing ? (
+            <IconButton label="Show the links" size="xs" pressed={hints} onClick={() => useCanvas.getState().setHints(!hints)}>
+              <SquareDashedMousePointer />
+            </IconButton>
+          ) : null}
+          <Dropdown
+            variant="bare"
+            align="end"
+            ariaLabel="How it fits"
+            triggerClassName="h-6 tabular-nums whitespace-nowrap"
+            value={fit}
+            trigger={shown ? `${Math.round(shown.zoom * 100)}%` : FIT_LABELS[fit]}
+            options={FIT_OPTIONS}
+            onChange={(next) => useCanvas.getState().setFit(next as Fit)}
+          />
+          <IconButton label="Back to the canvas" size="xs" onClick={leave}>
+            <X />
+          </IconButton>
+        </div>
       </div>
       {outside ? (
         <div
@@ -173,32 +288,52 @@ export function PlayView({ host, slug, index, files, base, onFound }: PlayViewPr
           </IconButton>
         </div>
       ) : null}
-      <div className="bg-muted min-h-0 flex-1 overflow-auto">
-        {board ? (
-          // The frame's name strip sits above it; the gap leaves it room.
-          <div className="relative mx-auto mt-10 mb-6" style={{ width: board.w }}>
-            <CanvasFrame
-              key={`${file}@${version ?? "missing"}`}
-              file={file}
-              board={board}
-              zoom={1}
-              at={ORIGIN}
-              version={version}
-              base={base}
-              live
-              visible
-              selected={false}
-              // The page is his to use: no shield over it.
-              through
-              pickOn={view.pickOn}
-              epoch={0}
-              onReport={onReport}
-              onRest={nothing}
-              onWiden={onWiden}
-              onLink={onLink}
-              onPick={onPick}
-              onPointerDown={nothing}
-            />
+      <div ref={stage} className="bg-muted min-h-0 flex-1 overflow-auto">
+        {current ? (
+          <div className="flex min-h-full" style={{ padding: fit === "window" ? 0 : PLAY_PADDING }}>
+            <div
+              // Centred by its margins, which give way when it is bigger than the window, so its
+              // left edge can always be scrolled to.
+              className={cn("relative shrink-0", current.board.expand === "fill" ? "mx-auto" : "m-auto")}
+              style={{ width: current.shown.w * current.shown.zoom, height: current.shown.h * current.shown.zoom }}
+            >
+              {[current, ...(last ? [last] : [])].map((one) => {
+                const front = one === current;
+                return (
+                  <div key={one.key} className={cn("absolute top-0 left-0", !front && "pointer-events-none z-10")} aria-hidden={!front}>
+                    <CanvasFrame
+                      file={one.file}
+                      board={
+                        one.shown.w === one.board.w && one.shown.h === one.board.h
+                          ? one.board
+                          : { ...one.board, w: one.shown.w, h: one.shown.h, widens: false }
+                      }
+                      zoom={one.shown.zoom}
+                      at={ORIGIN}
+                      version={one.version}
+                      state={one.at}
+                      base={base}
+                      live
+                      visible
+                      selected={false}
+                      bare
+                      // The page is his to use: no shield over it.
+                      through={front}
+                      pickOn={front && view.pickOn}
+                      play={{ hints: front && playing && hints }}
+                      epoch={0}
+                      onReport={front ? report : undefined}
+                      onRest={nothing}
+                      onWiden={front ? onWiden : undefined}
+                      onLink={front ? onLink : nothing}
+                      onKey={front ? keys : undefined}
+                      onPick={front ? onPick : nothing}
+                      onPointerDown={nothing}
+                    />
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : (
           <div className="text-muted-foreground text-ui grid h-full place-items-center px-6 text-center">
@@ -208,4 +343,24 @@ export function PlayView({ host, slug, index, files, base, onFound }: PlayViewPr
       </div>
     </div>
   );
+}
+
+/**
+ * The screen before, kept up until the one now asked for has drawn (`drawn`), or `STAND_IN` has
+ * passed. Only one that had drawn itself: a screen he skipped past was never on show.
+ */
+function useStandIn<T extends { key: string }>(current: T | null): { drawn: () => void; last: T | null } {
+  const [ready, setReady] = useState<string | null>(null);
+  const held = useRef<T | null>(null);
+  const key = current?.key ?? null;
+  const keyNow = useRef(key);
+  keyNow.current = key;
+  if (current && ready === current.key) held.current = current;
+  const drawn = useCallback(() => setReady(keyNow.current), []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setReady(key), STAND_IN);
+    return () => window.clearTimeout(timer);
+  }, [key]);
+  const last = held.current && ready !== key && held.current.key !== key ? held.current : null;
+  return { drawn, last };
 }

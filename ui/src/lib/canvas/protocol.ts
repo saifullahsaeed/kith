@@ -7,12 +7,15 @@
  * (the frame's own window, nothing else), the shape, and the values, and hands back a fresh object
  * holding only the fields it knows, with text cut short. The caller renders those fields as text.
  *
- * Frame to parent: `{dc: 1, type: "size" | "bound" | "error" | "link" | "pick", ...}`, from `bridge.ts`.
- * Parent to frame: `{dc: 1, type: "props", props}`, `{dc: 1, type: "pick", on}` and
- * `{dc: 1, type: "mode", follow}`, through `send` (`sendMode` for the last).
+ * Frame to parent: `{dc: 1, type: "size" | "bound" | "error" | "link" | "key" | "pick", ...}`, from `bridge.ts`.
+ * Parent to frame: `{dc: 1, type: "props", props}`, `{dc: 1, type: "pick", on}`,
+ * `{dc: 1, type: "play", on, hints}` and `{dc: 1, type: "mode", follow}`, through `send`
+ * (`sendMode` for the last).
  *
  * Pure: no React, no DOM beyond the event and the frame it is handed.
  */
+
+import { stateOf } from "./play";
 
 /** The tallest a frame may report, in px: a page frame grows to its content up to this. */
 export const MAX_HEIGHT = 6000;
@@ -40,14 +43,22 @@ export type BridgeMessage =
   | { type: "bound" }
   | { type: "error"; kind: string; message: string }
   /** A link to a path inside the canvas (`href` from its root, `""` for the root), or an `https:` one (`external`, with the URL's normalised `href` and `host`). */
-  | { type: "link"; href: string; external?: true; host?: string }
+  /** `at` is the `?state#anchor` a canvas link opens its screen in. */
+  | { type: "link"; href: string; at?: string; external?: true; host?: string }
+  /** A key the played page did not use. */
+  | { type: "key"; key: PlayKey }
   | { type: "pick"; selector: string; text: string; tag: string; rect: Rect };
+
+const PLAY_KEYS = ["Escape", "ArrowLeft", "ArrowRight"] as const;
+export type PlayKey = (typeof PLAY_KEYS)[number];
 
 export type ParentMessage =
   | { dc: 1; type: "props"; props: Record<string, unknown> }
   | { dc: 1; type: "pick"; on: boolean }
   /** Whether the canvas sizes this frame to its `size` reports (a page frame). Off until sent. */
-  | { dc: 1; type: "mode"; follow: boolean };
+  | { dc: 1; type: "mode"; follow: boolean }
+  /** The frame is being played: send the keys it does not use, and show its links if `hints`. */
+  | { dc: 1; type: "play"; on: boolean; hints: boolean };
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -105,7 +116,9 @@ function link(href: unknown): BridgeMessage | null {
   // `//host/x` is another site, however it is spelled.
   if (/^[\\/]{2}/.test(href)) return null;
   const path = normalise(href);
-  return path === null ? null : { type: "link", href: path };
+  if (path === null) return null;
+  const at = stateOf(/[?#].*$/s.exec(href)?.[0] ?? "");
+  return { type: "link", href: path, ...(at ? { at } : {}) };
 }
 
 /**
@@ -138,6 +151,10 @@ export function accept(event: MessageEvent, frame: HTMLIFrameElement, pickOn: bo
     }
     case "link":
       return link(data.href);
+    case "key": {
+      const key = PLAY_KEYS.find((one) => one === data.key);
+      return key ? { type: "key", key } : null;
+    }
     case "pick": {
       if (!pickOn) return null;
       const selector = text(data.selector);

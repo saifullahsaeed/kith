@@ -22,7 +22,9 @@
  * - `link {href}`: a click on an `<a>` to an `https:` address or a relative `.html` page. Its
  *   default is prevented, as it is for every link but `#id`: the frame must never navigate.
  *   `href` is the path from the canvas root when the frame's address says where that is, else as
- *   written; the parent decides what it may reach.
+ *   written, with any `?state#anchor`; the parent decides what it may reach.
+ * - `key {key}`: while the frame is played, Escape or an arrow the page did not use. A click in
+ *   the page gives the frame the keyboard, so without this Play's keys die at the first click.
  * - `pick {selector, text, tag, rect}`: a click, only while the parent has pick mode on.
  *
  * Parent to frame: `{dc: 1, type: "props", props}` (to `__dc.setProps`, kept until `__dc` exists),
@@ -41,6 +43,14 @@ const PROPS_POLL_MS = 50;
 /** The deepest a pick's selector goes. */
 const MAX_SEGMENTS = 6;
 const OUTLINE = "2px solid #3b82f6";
+/** What Play does with the keyboard, handed over by the frame that has it. */
+const PLAY_KEYS = new Set(["Escape", "ArrowLeft", "ArrowRight"]);
+/** Where the arrows move a caret, a choice or a slider. */
+const EDITS = "input,textarea,select,[contenteditable],[role=slider],[role=tablist],[role=listbox],[role=menu],audio,video";
+/** What a click is meant for, whether or not it leads anywhere. */
+const CLICKS = "a,area,button,input,select,textarea,label,summary,video,audio,canvas,[role],[onclick],[tabindex],[contenteditable]";
+/** How long a click on nothing shows the links. */
+const FLASH_MS = 700;
 
 type Frame = Window & typeof globalThis & { __dc?: { setProps?: (props: Record<string, unknown>) => void; errors?: unknown } };
 type Message = Record<string, unknown> & { type: string };
@@ -96,7 +106,8 @@ function selectorOf(element: Element, doc: Document): string {
 
 /**
  * Where a relative link goes, as a path from the canvas root: the frame lives at
- * `…/canvas/frame/<ticket>/<file>`, and the link is resolved against that. Anything that lands
+ * `…/canvas/frame/<ticket>/<file>`, and the link is resolved against that, with the `?state#anchor`
+ * it opens that page in. Anything that lands
  * outside the ticket's folder, or a frame that isn't at such an address, gives the link as
  * written, for the parent to read from the root or refuse.
  */
@@ -105,7 +116,7 @@ function fromRoot(win: Frame, href: string): string {
     const here = new URL(win.location.href);
     const base = /^(.*\/canvas\/frame\/[^/]+\/)/.exec(here.pathname)?.[1];
     const url = new URL(href, here);
-    if (base && url.origin === here.origin && url.pathname.startsWith(base)) return url.pathname.slice(base.length);
+    if (base && url.origin === here.origin && url.pathname.startsWith(base)) return url.pathname.slice(base.length) + url.search + url.hash;
   } catch {
     // An address nobody can parse is passed on as it was.
   }
@@ -539,6 +550,51 @@ export function start(window_: Window, post?: Post): () => void {
     true,
   );
 
+  // ---- while it is played
+  /** Play is showing this frame: it wants the keys, and a click on nothing answered. */
+  let played = false;
+  let hints: HTMLStyleElement | null = null;
+  let flash: ReturnType<typeof setTimeout> | undefined;
+  /** Outlines every link that leads to another screen or a site, not one to the screen it is on
+   *  (a tab bar's own tab): following that does nothing. An outline moves nothing. */
+  const showLinks = (on: boolean) => {
+    if (flash !== undefined) clearTimeout(flash);
+    flash = undefined;
+    if (!on) {
+      hints?.remove();
+      hints = null;
+      return;
+    }
+    if (hints) return;
+    hints = doc.createElement("style");
+    hints.setAttribute("data-dc-hints", "");
+    const own = JSON.stringify(decodeURIComponent(win.location.pathname.split("/").pop() ?? ""));
+    hints.textContent = `a[href]:not([href^="#"]):not([href=""]):not([href=${own}]){outline:${OUTLINE}!important;outline-offset:-2px!important}`;
+    (doc.head ?? doc.documentElement).appendChild(hints);
+  };
+  let hinting = false;
+  const setPlayed = (on: boolean, links: boolean) => {
+    played = on;
+    hinting = on && links;
+    showLinks(hinting);
+  };
+  undo.push(() => showLinks(false));
+  // Bubbling, on the window: the page's own handlers have run, and may have used the key.
+  listen(win, "keydown", (event: KeyboardEvent) => {
+    if (!played || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (!PLAY_KEYS.has(event.key)) return;
+    const element = elementOf(event.target);
+    if (event.key !== "Escape" && element?.closest(EDITS)) return;
+    out({ type: "key", key: event.key });
+  });
+  // A click on something that isn't there to be clicked: show what is.
+  listen(win, "click", (event: MouseEvent) => {
+    if (!played || hinting || picking || event.defaultPrevented) return;
+    if (elementOf(event.target)?.closest(CLICKS)) return;
+    showLinks(true);
+    flash = setTimeout(() => showLinks(false), FLASH_MS);
+  });
+
   // ---- from the parent
   let queued: Record<string, unknown> | null = null;
   let poll: ReturnType<typeof setInterval> | undefined;
@@ -584,6 +640,7 @@ export function start(window_: Window, post?: Post): () => void {
     if (data.type === "props" && isObject(data.props)) give(data.props);
     else if (data.type === "pick" && typeof data.on === "boolean") setPicking(data.on);
     else if (data.type === "mode" && typeof data.follow === "boolean") setFollow(data.follow);
+    else if (data.type === "play" && typeof data.on === "boolean") setPlayed(data.on, data.hints === true);
   });
 
   // ---- when
@@ -593,8 +650,20 @@ export function start(window_: Window, post?: Post): () => void {
     flush();
     reportSize();
   };
+  /** `#history` in the frame's address: the browser looked for it before the component drew. */
+  const toAnchor = () => {
+    let id = "";
+    try {
+      id = decodeURIComponent(win.location.hash.slice(1));
+    } catch {
+      return;
+    }
+    const drawn = (win.__dc as { ready?: Promise<void> } | undefined)?.ready;
+    if (id) void Promise.resolve(drawn).then(() => !stopped && doc.getElementById(id)?.scrollIntoView?.());
+  };
   if (doc.readyState === "loading") listen(doc, "DOMContentLoaded", settle);
   listen(win, "load", settle);
+  listen(win, "load", toAnchor);
   sweep();
   if (doc.readyState !== "loading") reportSize();
 

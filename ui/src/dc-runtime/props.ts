@@ -110,3 +110,45 @@ export function defaultsOf(declared: DataProps): Record<string, unknown> {
   for (const [key, spec] of Object.entries(declared.props)) if ("default" in spec) out[key] = spec.default;
   return out;
 }
+
+/** One value from an address, as the kind its prop is; `undefined` when it cannot be that. */
+function valueFor(text: string, spec: PropSpec): unknown {
+  const { options, editor, default: preset } = spec;
+  if (Array.isArray(options) && editor !== "color") {
+    // An option is a value, or `{value, label}`.
+    const values = options.map((one) => (isRecord(one) && "value" in one ? one.value : one));
+    return values.find((one) => String(one) === text);
+  }
+  if (editor === "boolean" || typeof preset === "boolean") {
+    if (text === "" || text === "true" || text === "1") return true;
+    return text === "false" || text === "0" ? false : undefined;
+  }
+  if (editor === "int" || editor === "float" || editor === "range" || typeof preset === "number") {
+    const number = Number(text);
+    return text.trim() && Number.isFinite(number) ? number : undefined;
+  }
+  return text;
+}
+
+/**
+ * The state a link opened this page in: `Detail.dc.html?status=rejected` gives the declared prop
+ * `status` that value, as the kind it was declared. Only declared props: the address also carries
+ * the file's version (`v`), and a typo in a link should show as the page's own default.
+ */
+export function propsFromAddress(search: string, declared: Record<string, PropSpec>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  let asked: URLSearchParams;
+  try {
+    asked = new URLSearchParams(search);
+  } catch {
+    return out;
+  }
+  for (const [key, spec] of Object.entries(declared)) {
+    const given = asked.getAll(key);
+    // The canvas's own `v` comes first, so a page with a prop of that name still gets a link's.
+    if (!given.length || (key === "v" && given.length < 2)) continue;
+    const value = valueFor(given[given.length - 1], spec);
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}

@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PlayView } from "@/components/canvas/play-view";
-import type { CanvasIndex } from "@/lib/canvas/api";
+import { reportFrame, type CanvasIndex } from "@/lib/canvas/api";
 import { useCanvas } from "@/lib/canvas/store";
 import { act, fireEvent, render, screen } from "@/test/render";
 
@@ -46,11 +46,13 @@ function play() {
 }
 
 beforeEach(() => {
-  useCanvas.setState({ byHost: {}, cameras: {} });
+  useCanvas.setState({ byHost: {}, cameras: {}, fit: "fit", hints: false });
+  localStorage.clear();
   useCanvas.getState().setMode(HOST, "play", "a.dc.html");
 });
 
 afterEach(() => {
+  vi.mocked(reportFrame).mockClear();
   vi.restoreAllMocks();
 });
 
@@ -61,8 +63,8 @@ describe("play", () => {
     const { container } = play();
     expect(shown(container)).toBe("a.dc.html");
     expect(iframe(container).getAttribute("src")).toBe(`${BASE}a.dc.html?v=1`);
-    // At 1:1: the frame is its own width on screen, not scaled.
-    expect(iframe(container).style.transform).toBe("scale(1)");
+    // It was designed 390 wide and is drawn 390 wide, whatever it is scaled to.
+    expect(iframe(container).style.width).toBe("390px");
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
 
     post(iframe(container), { dc: 1, type: "link", href: "b.dc.html" });
@@ -129,5 +131,136 @@ describe("play", () => {
     fireEvent.click(screen.getByRole("button", { name: "Don't open it" }));
     expect(screen.queryByRole("status")).toBeNull();
     expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens_a_screen_in_the_state_its_link_asks_for", () => {
+    const { container } = play();
+    post(iframe(container), { dc: 1, type: "link", href: "b.dc.html?status=rejected#history" });
+    expect(shown(container)).toBe("b.dc.html");
+    expect(iframe(container).getAttribute("src")).toBe(`${BASE}b.dc.html?v=1&status=rejected#history`);
+
+    // The same screen in another state is a move of its own, and Back undoes one at a time.
+    post(iframe(container), { dc: 1, type: "link", href: "b.dc.html?status=approved" });
+    expect(iframe(container).getAttribute("src")).toBe(`${BASE}b.dc.html?v=1&status=approved`);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(iframe(container).getAttribute("src")).toBe(`${BASE}b.dc.html?v=1&status=rejected#history`);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(iframe(container).getAttribute("src")).toBe(`${BASE}a.dc.html?v=1`);
+  });
+
+  it("goes_forward_again_and_back_to_the_start", () => {
+    const { container } = play();
+    expect(screen.getByRole("button", { name: "Forward" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Start again" })).toBeDisabled();
+    post(iframe(container), { dc: 1, type: "link", href: "b.dc.html" });
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forward" }));
+    expect(shown(container)).toBe("b.dc.html");
+    fireEvent.click(screen.getByRole("button", { name: "Start again" }));
+    expect(shown(container)).toBe("a.dc.html");
+    expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+  });
+
+  it("steps_through_the_page_with_buttons_and_arrows_from_the_window_or_the_page", () => {
+    const { container } = play();
+    expect(screen.getByText("1 / 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Previous screen" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Next screen" }));
+    expect(shown(container)).toBe("b.dc.html");
+    expect(screen.getByRole("button", { name: "Next screen" })).toBeDisabled();
+    fireEvent.keyDown(container.querySelector("[data-play]")!, { key: "ArrowLeft" });
+    expect(shown(container)).toBe("a.dc.html");
+    // A click in the page gave it the keyboard: it hands the key over.
+    post(iframe(container), { dc: 1, type: "key", key: "ArrowRight" });
+    expect(shown(container)).toBe("b.dc.html");
+    post(iframe(container), { dc: 1, type: "key", key: "Escape" });
+    expect(useCanvas.getState().byHost[HOST]).toMatchObject({ mode: "canvas", selected: ["b.dc.html"] });
+  });
+
+  it("fits_the_window_the_way_he_chooses_and_remembers_it", () => {
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 832, height: 632, left: 0, top: 0 } as DOMRect);
+    const { container, unmount } = play();
+    const scale = () => Number(/scale\((.+)\)/.exec(iframe(container).style.transform)![1]);
+    expect(scale()).toBeCloseTo(600 / 844);
+
+    const choose = (name: string) => {
+      fireEvent.click(screen.getByRole("button", { name: "How it fits" }));
+      fireEvent.click(screen.getByRole("option", { name }));
+    };
+    choose("Fit width");
+    expect(scale()).toBeCloseTo(800 / 390);
+    choose("100%");
+    expect(scale()).toBe(1);
+    choose("Lay out to the window");
+    expect(iframe(container).style.width).toBe("832px");
+    expect(scale()).toBe(1);
+    choose("Lay out as a tablet");
+    expect(iframe(container).style.width).toBe("834px");
+
+    unmount();
+    expect(localStorage.getItem("kith.canvas.fit")).toBe("tablet");
+  });
+
+  it("a_page_laid_out_at_another_size_does_not_say_what_the_design_did", () => {
+    const { container } = play();
+    act(() => useCanvas.getState().setFit("phone"));
+    post(iframe(container), { dc: 1, type: "size", height: 2000 });
+    expect(reportFrame).not.toHaveBeenCalled();
+    act(() => useCanvas.getState().setFit("fit"));
+    act(() => useCanvas.getState().setMode(HOST, "play", "b.dc.html"));
+    post(iframe(container), { dc: 1, type: "size", height: 844 });
+    expect(reportFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("a_state_a_link_asked_for_is_not_reported_as_how_the_file_draws", () => {
+    const { container } = play();
+    act(() => useCanvas.getState().setMode(HOST, "play", "b.dc.html", "?status=rejected"));
+    post(iframe(container), { dc: 1, type: "size", height: 2000 });
+    expect(reportFrame).not.toHaveBeenCalled();
+    act(() => useCanvas.getState().setMode(HOST, "play", "b.dc.html", "#history"));
+    post(iframe(container), { dc: 1, type: "size", height: 844 });
+    expect(reportFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps_the_last_screen_up_until_the_next_has_drawn", () => {
+    vi.useFakeTimers();
+    const { container } = play();
+    post(iframe(container), { dc: 1, type: "size", height: 844 });
+    const first = iframe(container);
+    post(first, { dc: 1, type: "link", href: "b.dc.html" });
+    // The same element, still loaded, over the one being drawn: no white in between.
+    expect(first.isConnected).toBe(true);
+    expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    expect(shown(container)).toBe("b.dc.html");
+    // It is a picture now: what it says moves nothing.
+    post(first, { dc: 1, type: "link", href: "a.dc.html" });
+    expect(shown(container)).toBe("b.dc.html");
+    post(iframe(container), { dc: 1, type: "size", height: 844 });
+    expect(first.isConnected).toBe(false);
+
+    // A page that never draws does not leave the old one standing in for it.
+    post(iframe(container), { dc: 1, type: "link", href: "a.dc.html" });
+    expect(container.querySelectorAll("iframe")).toHaveLength(2);
+    act(() => void vi.advanceTimersByTime(1000));
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  it("shows_where_the_links_are_when_asked", () => {
+    const { container } = play();
+    const sent = vi.spyOn(iframe(container).contentWindow!, "postMessage");
+    fireEvent.load(iframe(container));
+    expect(sent).toHaveBeenCalledWith({ dc: 1, type: "play", on: true, hints: false }, "*");
+    fireEvent.click(screen.getByRole("button", { name: "Show the links" }));
+    expect(sent).toHaveBeenCalledWith({ dc: 1, type: "play", on: true, hints: true }, "*");
+  });
+
+  it("does_not_take_the_keyboard_from_what_he_is_writing", () => {
+    const box = document.createElement("textarea");
+    document.body.append(box);
+    box.focus();
+    play();
+    expect(document.activeElement).toBe(box);
+    box.remove();
   });
 });

@@ -95,10 +95,17 @@ describe("accept", () => {
 
   it("keeps a relative link inside the canvas, as a path from its root", () => {
     expect(post({ dc: 1, type: "link", href: "Home.dc.html" })).toEqual({ type: "link", href: "Home.dc.html" });
-    expect(post({ dc: 1, type: "link", href: "./screens/Login.html#top" })).toEqual({ type: "link", href: "screens/Login.html" });
-    expect(post({ dc: 1, type: "link", href: "/screens/../Home.dc.html?x=1" })).toEqual({ type: "link", href: "Home.dc.html" });
+    expect(post({ dc: 1, type: "link", href: "./screens/Login.html#top" })).toEqual({ type: "link", href: "screens/Login.html", at: "#top" });
+    expect(post({ dc: 1, type: "link", href: "/screens/../Home.dc.html?x=1" })).toEqual({ type: "link", href: "Home.dc.html", at: "?x=1" });
+    // A state that is not one is left out, and the link still goes where it says.
+    expect(post({ dc: 1, type: "link", href: 'Home.dc.html?a="><b' })).toEqual({ type: "link", href: "Home.dc.html" });
     expect(post({ dc: 1, type: "link", href: "/" })).toEqual({ type: "link", href: "" });
     expect(post({ dc: 1, type: "link", href: "My Screens/Sign in.html" })).toEqual({ type: "link", href: "My Screens/Sign in.html" });
+  });
+
+  it("takes the keys Play uses, and no other", () => {
+    for (const key of ["Escape", "ArrowLeft", "ArrowRight"]) expect(post({ dc: 1, type: "key", key, more: 1 })).toEqual({ type: "key", key });
+    for (const key of ["Enter", "", 7, null]) expect(post({ dc: 1, type: "key", key })).toBeNull();
   });
 
   it("marks an https link external, and never anything else", () => {

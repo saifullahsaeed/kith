@@ -22,6 +22,7 @@ import ast
 import collections
 import pathlib
 import re
+from html.parser import HTMLParser
 
 import pytest
 
@@ -38,7 +39,8 @@ class TestNothingIsDefinedAndForgotten:
     Decorated ones are excluded: a Flask route or an event hook is called by its framework
     and looks unreferenced to a grep. Anything with a leading underscore *and* no reference
     is the dangerous case, because it is private by intent — if nothing in the package uses
-    it, nothing can.
+    it, nothing can. A parser's own hooks (`handle_data` on an `HTMLParser`) are excluded for the
+    same reason: the parser calls them.
     """
 
     @staticmethod
@@ -46,7 +48,17 @@ class TestNothingIsDefinedAndForgotten:
         defined: list[tuple[str, str, int]] = []
         for path in PACKAGE.rglob("*.py"):
             tree = ast.parse(path.read_text(encoding="utf-8"))
+            hooks = {
+                method
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ClassDef)
+                and any(isinstance(base, ast.Name) and base.id == "HTMLParser" for base in node.bases)
+                for method in node.body
+                if isinstance(method, ast.FunctionDef) and hasattr(HTMLParser, method.name)
+            }
             for node in ast.walk(tree):
+                if node in hooks:
+                    continue
                 if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and not node.decorator_list:
                     defined.append((node.name, str(path.relative_to(SERVER)), node.lineno))
 

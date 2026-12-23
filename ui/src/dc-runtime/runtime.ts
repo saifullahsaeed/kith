@@ -17,7 +17,7 @@
  */
 import { h, render } from "preact";
 import { DCLogic, Registry, ScriptError, describe, type Factory, type LogicClass, type Props } from "./component";
-import { PropsError, parseDataProps } from "./props";
+import { PropsError, parseDataProps, propsFromAddress, type PropSpec } from "./props";
 import { DCHost, identity, type Ctx, type Def, type ErrorKind, type Runtime } from "./render";
 import { dataPropsOf, findComponent, hoistHelmets, parseTemplate, type ComponentParts } from "./template";
 
@@ -123,13 +123,13 @@ function logicOf(frame: Frame, name: string, parts: ComponentParts): LogicClass 
 }
 
 /** The props a component declares, reporting `data-props` that don't parse. */
-function declaredProps(frame: Frame, name: string, parts: ComponentParts, root: boolean): string[] {
+function declaredProps(frame: Frame, name: string, parts: ComponentParts, root: boolean): Record<string, PropSpec> {
   try {
-    return Object.keys(parseDataProps(dataPropsOf(parts)).props);
+    return parseDataProps(dataPropsOf(parts)).props;
   } catch (error) {
     const message = error instanceof PropsError ? error.message : describe(error);
     report(frame, "props", root ? message : `${name}.dc.html: ${message}`);
-    return [];
+    return {};
   }
 }
 
@@ -172,7 +172,7 @@ async function fetchDef(frame: Frame, url: string, name: string): Promise<Def> {
   const parts = findComponent(doc);
   if (!parts) throw new Error(`${shown}: ${file} has no <x-dc> template`);
   hoistHelmets(parts.root, win.document.head);
-  const declared = declaredProps(frame, name, parts, false);
+  const declared = Object.keys(declaredProps(frame, name, parts, false));
   return { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts), declared };
 }
 
@@ -228,8 +228,11 @@ export function start(window: Window): DCApi {
     const name = stem(url);
 
     hoistHelmets(parts.root, doc.head);
-    const declared = declaredProps(frame, name, parts, true);
+    const specs = declaredProps(frame, name, parts, true);
+    const declared = Object.keys(specs);
     const def: Def = { name, url, nodes: parseTemplate(parts.root), Logic: logicOf(frame, name, parts), declared };
+    // Over anything the canvas saved for it: the link that opened this page asked for this state.
+    const asked = propsFromAddress(win.location.search, specs);
 
     const mount = doc.createElement("div");
     mount.setAttribute("data-dc-root", "");
@@ -243,7 +246,7 @@ export function start(window: Window): DCApi {
     };
     frame.redraw = () => {
       try {
-        render(h(DCHost, { def, props: frame.rootProps, ctx }), mount);
+        render(h(DCHost, { def, props: { ...frame.rootProps, ...asked }, ctx }), mount);
       } catch (error) {
         report(frame, "script", `${name}: ${describe(error)}`);
       }

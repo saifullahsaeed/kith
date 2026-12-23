@@ -13,6 +13,7 @@
 import { create } from "zustand";
 
 import type { View } from "@/lib/canvas/geometry";
+import { FITS, type Fit } from "@/lib/canvas/play";
 import type { Rect } from "@/lib/canvas/protocol";
 
 export type CanvasMode = "canvas" | "focus" | "play";
@@ -30,6 +31,8 @@ export interface Picked {
 export interface FrameLink {
   file: string;
   href: string;
+  /** The `?state#anchor` it opens that screen in. */
+  at?: string;
   external?: true;
   host?: string;
 }
@@ -42,6 +45,8 @@ export interface CanvasView {
   mode: CanvasMode;
   /** The artboard focus or Play is on. */
   file?: string;
+  /** The `?state#anchor` a link opened it in. */
+  at?: string;
   pickOn: boolean;
   link?: FrameLink;
 }
@@ -56,7 +61,28 @@ export interface Camera {
   touched: boolean;
 }
 
+/** Where the chosen fit is kept: how he likes to look at screens, whichever canvas they are on. */
+const FIT_KEY = "kith.canvas.fit";
+
+function keptFit(): Fit {
+  try {
+    const kept = localStorage.getItem(FIT_KEY);
+    return FITS.find((one) => one === kept) ?? "fit";
+  } catch {
+    return "fit";
+  }
+}
+
 type CanvasState = {
+  /** How Play and focus fit a screen to the window. */
+  fit: Fit;
+  setFit: (fit: Fit) => void;
+  /** Play outlines the links. */
+  hints: boolean;
+  setHints: (on: boolean) => void;
+  /** The list of screens is open. */
+  list: boolean;
+  setList: (open: boolean) => void;
   byHost: Record<string, CanvasView>;
   /** Apart from `byHost`, so a pan does not redraw everything that reads the view. Read once,
    *  when a board mounts: picking another tab takes the board away, and coming back to it should
@@ -69,7 +95,7 @@ type CanvasState = {
   /** Shift-click: add an artboard to the selection, or take it out. */
   toggle: (host: string, file: string) => void;
   setPicked: (host: string, picked: Picked | undefined) => void;
-  setMode: (host: string, mode: CanvasMode, file?: string) => void;
+  setMode: (host: string, mode: CanvasMode, file?: string, at?: string) => void;
   setPickOn: (host: string, on: boolean) => void;
   setLink: (host: string, link: FrameLink | undefined) => void;
   /** Another canvas in this column: nothing of the last one's view applies to it. */
@@ -83,6 +109,19 @@ export const useCanvas = create<CanvasState>((set) => {
       return { byHost: { ...state.byHost, [host]: { ...view, ...update(view) } } };
     });
   return {
+    fit: keptFit(),
+    setFit: (fit) => {
+      try {
+        localStorage.setItem(FIT_KEY, fit);
+      } catch {
+        /* no storage: it lasts as long as the window */
+      }
+      set({ fit });
+    },
+    hints: false,
+    setHints: (hints) => set({ hints }),
+    list: false,
+    setList: (list) => set({ list }),
     byHost: {},
     cameras: {},
     keepCamera: (host, camera) => set((state) => ({ cameras: { ...state.cameras, [host]: camera } })),
@@ -94,7 +133,8 @@ export const useCanvas = create<CanvasState>((set) => {
         selected: view.selected.includes(file) ? view.selected.filter((one) => one !== file) : [...view.selected, file],
       })),
     setPicked: (host, picked) => change(host, () => ({ picked })),
-    setMode: (host, mode, file) => change(host, () => ({ mode, file: mode === "canvas" ? undefined : file })),
+    setMode: (host, mode, file, at) =>
+      change(host, () => (mode === "canvas" ? { mode, file: undefined, at: undefined } : { mode, file, at: at || undefined })),
     setPickOn: (host, pickOn) => change(host, () => ({ pickOn })),
     setLink: (host, link) => change(host, () => ({ link })),
     reset: (host) =>

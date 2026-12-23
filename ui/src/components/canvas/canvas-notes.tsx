@@ -4,7 +4,8 @@
  * A `title1` note names a row ("1 · Getting in") as one bold 72px line. A sticky is a coloured
  * card, Kith's reasons at the end of a row or his own (double-click empty canvas, marked as his).
  * Both are board content, sized in board px and scaled with the board like the artboards, so a
- * title is as big beside a frame at any zoom.
+ * title is as big beside a frame at any zoom, until a whole round is in view: then a title is held
+ * at a size he can read, standing on the line it stood on, because it is what he finds a row by.
  *
  * The sizes a note takes up are the server's (`canvas_layout.STICKY_SIZE`, `TITLE_SIZE`): what a
  * frame is placed to clear, and what fitting the page has to show.
@@ -17,6 +18,10 @@ import { cn } from "@/lib/utils";
 
 export const STICKY = { w: 240, h: 200 } as const;
 export const TITLE = { w: 600, h: 120 } as const;
+
+/** A title's type in board px, and the smallest it is drawn on screen. */
+const TITLE_TYPE = 72;
+const TITLE_LEAST = 12;
 
 /** Paper colours: a sticky is the same card in either theme. */
 const FILLS: Record<StickyFill, string> = {
@@ -58,13 +63,15 @@ export function CanvasNotes({ notes, zoom, at, editing, draft, onPointerDown, on
       {notes.map(([id, note]) => {
         const where = at[id] ?? note;
         if (note.kind === "title1") {
+          const scale = Math.max(zoom, TITLE_LEAST / TITLE_TYPE);
+          const top = (where.y + TITLE_TYPE) * zoom - TITLE_TYPE * scale;
           return (
             <div
               key={id}
               data-note={id}
               onPointerDown={(event) => onPointerDown(event, id)}
               className="text-foreground absolute origin-top-left text-7xl leading-none font-bold whitespace-nowrap"
-              style={{ left: where.x * zoom, top: where.y * zoom, transform: `scale(${zoom})` }}
+              style={{ left: where.x * zoom, top, transform: `scale(${scale})` }}
             >
               {note.text}
             </div>

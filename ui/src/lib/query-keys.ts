@@ -25,6 +25,10 @@ export const keys = {
   showing: () => ["showing"] as const,
   /** One canvas's index and file versions. Stale on `canvas`, by prefix. */
   canvas: (slug: string) => ["canvas", slug] as const,
+  /** What leads where on a canvas. Under `["canvas"]`: a changed file can change its links. */
+  canvasLinks: (slug: string) => ["canvas", slug, "links"] as const,
+  /** The screens that say something. */
+  canvasSaid: (slug: string, query: string) => ["canvas", slug, "said", query] as const,
   /** Every canvas, as the list answers. */
   canvases: () => ["canvases"] as const,
   /** Where a canvas's frames load from: a saved canvas's slug, or a temporary view (`canvasKey`)

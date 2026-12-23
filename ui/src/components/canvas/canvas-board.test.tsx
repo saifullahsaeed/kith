@@ -10,7 +10,7 @@ import { FileText } from "lucide-react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
-import { REST_AFTER, SAVE_EVERY, WIDEN_AFTER } from "@/components/canvas/canvas-frame";
+import { CanvasFrame, LOAD_AFTER, REST_AFTER, SAVE_EVERY, WIDEN_AFTER } from "@/components/canvas/canvas-frame";
 import { CanvasPane } from "@/components/canvas/canvas-pane";
 import { withCompanions } from "@/components/shell/companions";
 import { fetchCanvas, patchCanvas, reportFrame, ticketFor, type CanvasData, type CanvasIndex } from "@/lib/canvas/api";
@@ -54,7 +54,7 @@ beforeEach(() => {
     bottom: SURFACE.height,
     toJSON: () => ({}),
   } as DOMRect);
-  useCanvas.setState({ byHost: {}, cameras: {} });
+  useCanvas.setState({ byHost: {}, cameras: {}, fit: "fit", list: false });
   useCanvasPanel.setState({ hosts: {} });
   useColumnWiden.setState({ wide: {} });
   vi.mocked(patchCanvas).mockReset();
@@ -137,8 +137,9 @@ describe("the canvas board", () => {
     }
   });
 
-  it("sixty_artboards_at_fit_zoom_run_at_most_twelve", () => {
-    // Every frame is a document over the origin's six sockets: sixty at once froze the window.
+  it("sixty_artboards_at_fit_zoom_all_draw_a_few_at_a_time", () => {
+    // Every frame loads over the origin's six sockets: sixty at once froze the window, and twelve
+    // at most left the other forty-eight as blank boxes for as long as he looked.
     const boards = Object.fromEntries(
       Array.from({ length: 60 }, (_, i) => [`s${i}.html`, screen1440((i % 10) * 1520, Math.floor(i / 10) * 1400)]),
     );
@@ -146,9 +147,31 @@ describe("the canvas board", () => {
     const { container } = render(
       <CanvasBoard host="chat:c1" slug="s" version="v1" index={index(boards)} files={files} base={BASE} />,
     );
-    // All sixty are near the view; twelve run, the rest stand in.
-    expect(container.querySelectorAll("iframe").length).toBe(12);
-    expect(container.querySelectorAll("[data-placeholder]").length).toBe(48);
+    const loaded = new Set<HTMLIFrameElement>();
+    const running = () => [...container.querySelectorAll("iframe")];
+    expect(running().length).toBe(3);
+    for (let round = 0; round < 60 && loaded.size < 60; round++) {
+      const loading = running().filter((one) => !loaded.has(one));
+      expect(loading.length).toBeLessThanOrEqual(3);
+      loaded.add(loading[0]);
+      fireEvent.load(loading[0]);
+      // What has drawn stays drawn.
+      for (const one of loaded) expect(one.isConnected).toBe(true);
+    }
+    expect(running().length).toBe(60);
+    expect(container.querySelectorAll("[data-placeholder]").length).toBe(0);
+  });
+
+  it("a_page_that_never_loads_does_not_hold_up_the_rest", () => {
+    vi.useFakeTimers();
+    const boards = Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`s${i}.html`, screen1440(i * 1520)]));
+    const files = Object.fromEntries(Object.keys(boards).map((file) => [file, "1"]));
+    const { container } = render(
+      <CanvasBoard host="chat:c1" slug="s" version="v1" index={index(boards)} files={files} base={BASE} />,
+    );
+    expect(container.querySelectorAll("iframe").length).toBe(3);
+    act(() => void vi.advanceTimersByTime(LOAD_AFTER));
+    expect(container.querySelectorAll("iframe").length).toBe(6);
   });
 
   it("a_changed_file_version_reloads_only_that_frame", () => {
@@ -485,10 +508,8 @@ describe("the canvas board", () => {
     expect(frame.style.height).toBe("1300px");
   });
 
-  it("a_page_frame_starts_again_at_its_board_height_when_it_comes_back_into_view", () => {
-    // A page frame starts at its board's height. Kept at the height it had followed to, the next
-    // document is laid out at that viewport, and a page bound to it grows a step past it: a
-    // step for every pan away and back.
+  it("a_page_that_has_drawn_is_still_there_when_the_view_comes_back", () => {
+    // It used to go as soon as the view left it, and every pan or zoom out drew the row again.
     const shown = index({ "a.html": { ...screen1440(0), expand: "fill" } });
     const { container } = render(
       <CanvasBoard host="chat:c1" slug="s" version="v1" index={shown} files={{ "a.html": "1" }} base={BASE} />,
@@ -500,12 +521,41 @@ describe("the canvas board", () => {
     expect(first.style.height).toBe("1020px");
 
     fireEvent.wheel(surface, { deltaX: 50000, deltaY: 0 });
-    expect(iframeOf(container, "a.html")).toBeNull();
     fireEvent.wheel(surface, { deltaX: -50000, deltaY: 0 });
+    expect(iframeOf(container, "a.html")).toBe(first);
+    expect(first.style.height).toBe("1020px");
+  });
 
-    const again = iframeOf(container, "a.html")!;
-    expect(again).not.toBeNull();
-    expect(again.style.height).toBe("900px");
+  it("a_page_frame_starts_again_at_its_board_height_when_it_loads_again", () => {
+    // Past the most that run at once a page goes, and comes back as a new document. A page frame
+    // starts at its board's height. Kept at the height it had followed to, the next document is
+    // laid out at that viewport, and a page bound to it grows a step past it: a step for every
+    // time it went and came back.
+    const props = {
+      file: "a.html",
+      board: { ...screen1440(0), expand: "fill" as const },
+      zoom: 1,
+      version: "1",
+      base: BASE,
+      visible: true,
+      selected: false,
+      through: false,
+      pickOn: false,
+      epoch: 0,
+      onRest: () => {},
+      onLink: () => {},
+      onPick: () => {},
+      onPointerDown: () => {},
+    };
+    const { container, rerender } = render(<CanvasFrame {...props} live />);
+    const first = iframeOf(container, "a.html")!;
+    fireEvent.load(first);
+    post(first, { dc: 1, type: "size", height: 1020 });
+    expect(first.style.height).toBe("1020px");
+    rerender(<CanvasFrame {...props} live={false} />);
+    expect(iframeOf(container, "a.html")).toBeNull();
+    rerender(<CanvasFrame {...props} live />);
+    expect(iframeOf(container, "a.html")!.style.height).toBe("900px");
   });
 
   it("drag_release_patches_arrange_once", async () => {
@@ -715,7 +765,7 @@ describe("the canvas board", () => {
     setActiveComposer(null);
   });
 
-  it("a_double_click_opens_an_artboard_at_one_to_one_and_escape_comes_back", async () => {
+  it("a_double_click_opens_an_artboard_on_its_own_and_escape_comes_back", async () => {
     const data: CanvasData = {
       index: index({ "a.html": screen1440(0), "b.html": screen1440(1520) }),
       version: "v1",
@@ -737,7 +787,8 @@ describe("the canvas board", () => {
     expect(useCanvas.getState().byHost["chat:c1"]).toMatchObject({ mode: "focus", file: "b.html" });
     expect(world()).toBeNull();
     expect(screen.getByText("Focus")).toBeInTheDocument();
-    expect(iframeOf(container, "b.html")!.style.transform).toBe("scale(1)");
+    // All of it, in the 1000x600 there is less the padding.
+    expect(iframeOf(container, "b.html")!.style.transform).toBe(`scale(${(600 - 32) / 900})`);
     expect(canvasView("chat:c1")?.visible).toEqual(["b.html"]);
 
     fireEvent.keyDown(document.body, { key: "Escape" });

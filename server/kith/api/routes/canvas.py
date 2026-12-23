@@ -28,12 +28,12 @@ from kith.infra import workspace as sandbox
 
 # Called through the module, never `from … import`: a test reloads `canvas_frames` to stand in
 # for a server restart, and a copied name would keep the old function.
-from kith.services import canvas_frames, canvas_layout, canvas_watch, canvases
+from kith.services import canvas_frames, canvas_layout, canvas_links, canvas_watch, canvases
 
 FRAME_PREFIX = "/api/canvas/frame/"
 
 #: The window's own writes. Kith's go through the `canvas` tool.
-PATCH_OPS = ("arrange", "notes", "tweak", "remove_note")
+PATCH_OPS = ("arrange", "notes", "tweak", "pages", "remove_note")
 
 #: Set explicitly: every frame response is `nosniff`, which refuses a stylesheet or script whose
 #: type is wrong, and the platform's tables do not all know fonts and the newer image types.
@@ -260,6 +260,36 @@ def read_canvas(slug: str):
     )
 
 
+@api.get("/canvas/<slug>/links")
+@api.doc(
+    summary="What leads where on a canvas",
+    description=(
+        "`links` is `{file: [{to, label, at?}]}`, read from the screens' own `<a href>`s; `at` is the "
+        "`?state#anchor` a link opens its screen in. `flow` says only what is wrong: `broken` links, "
+        "and on a page that is a flow, screens with `no_way_in` or `no_way_out`."
+    ),
+)
+def canvas_link_map(slug: str):
+    try:
+        canvas = canvases.load(slug)
+    except canvases.CanvasMissing:
+        return _error(f"There is no canvas {slug!r}.", 404)
+    return jsonify({"links": canvas_links.links_of(canvas), "flow": canvas_links.flow(canvas)})
+
+
+@api.get("/canvas/<slug>/find")
+@api.doc(
+    summary="The screens that say something",
+    description="`said` is `{file: line}`: each screen with `q` on it, and the first line that has it.",
+)
+def canvas_find(slug: str):
+    try:
+        canvas = canvases.load(slug)
+    except canvases.CanvasMissing:
+        return _error(f"There is no canvas {slug!r}.", 404)
+    return jsonify({"said": canvas_links.said(canvas, request.args.get("q", ""))})
+
+
 def _apply(index: dict, op: dict) -> dict:
     kind = op.get("op")
     if kind == "arrange":
@@ -277,6 +307,9 @@ def _apply(index: dict, op: dict) -> dict:
         return canvas_layout.notes(index, mine)
     if kind == "tweak":
         return canvas_layout.tweak(index, op.get("artboards") or [])
+    if kind == "pages":
+        # `do`, since `op` is what kind of edit this is.
+        return canvas_layout.pages(index, str(op.get("do") or ""), op.get("page") or {})
     ids = op.get("ids")
     if ids is None:
         ids = [op["id"]] if op.get("id") is not None else []
@@ -287,7 +320,7 @@ def _apply(index: dict, op: dict) -> dict:
 @api.doc(
     summary="The window's own edits",
     description=(
-        '`{"version", "ops": [{"op": "arrange" | "notes" | "tweak" | "remove_note", ...}]}`. '
+        '`{"version", "ops": [{"op": "arrange" | "notes" | "tweak" | "pages" | "remove_note", ...}]}`. '
         "`version` is the one the window last read. A stale one is not refused: the ops name what "
         "they change, so they are re-applied to the index as it is now, and a drag survives Kith "
         "adding artboards meanwhile. 409 with the current `{index, version}` only when the write "

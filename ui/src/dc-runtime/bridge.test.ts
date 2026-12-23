@@ -785,8 +785,82 @@ describe("links", () => {
     // Out of the ticket's folder, or from the origin's root: left as written, for the parent to refuse or read as the root.
     click(anchor("../../../x.html"));
     click(anchor("/Top.html"));
-    expect(of("link").map((m) => m.href)).toEqual(["Home.dc.html", "screens/Other.html", "../../../x.html", "/Top.html"]);
+    expect(of("link").map((m) => m.href)).toEqual(["Home.dc.html", "screens/Other.html?x=1", "../../../x.html", "/Top.html"]);
+    // The state it opens the screen in goes with it; the frame's own address does not.
+    win.history.replaceState(null, "", "/api/canvas/frame/slug.abc123/Login.html?v=9");
+    click(anchor("Inbox.dc.html?status=rejected&n=2#history"));
+    click(anchor("Inbox.dc.html"));
+    expect(of("link").slice(-2).map((m) => m.href)).toEqual(["Inbox.dc.html?status=rejected&n=2#history", "Inbox.dc.html"]);
     win.history.replaceState(null, "", "/");
+  });
+});
+
+describe("while it is played", () => {
+  const key = (name: string, target: Element = doc.body, init: KeyboardEventInit = {}) => {
+    const event = new win.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const hinted = () => !!doc.querySelector("style[data-dc-hints]");
+
+  it("hands Escape and the arrows to Play, which a click inside the page takes the keyboard from", () => {
+    stop = start(win, post);
+    key("Escape");
+    expect(of("key")).toEqual([]); // on the board nothing is played
+    fromParent({ dc: 1, type: "play", on: true, hints: false });
+    for (const name of ["Escape", "ArrowLeft", "ArrowRight", "a", "Enter"]) key(name);
+    expect(of("key").map((m) => m.key)).toEqual(["Escape", "ArrowLeft", "ArrowRight"]);
+  });
+
+  it("leaves a key the page uses to the page", () => {
+    doc.body.innerHTML = '<input><div id="own"></div><div contenteditable="true" id="edit"></div>';
+    stop = start(win, post);
+    fromParent({ dc: 1, type: "play", on: true, hints: false });
+    doc.getElementById("own")!.addEventListener("keydown", (event) => event.preventDefault());
+    key("ArrowLeft", doc.querySelector("input")!);
+    key("ArrowLeft", doc.getElementById("edit")!);
+    key("Escape", doc.getElementById("own")!);
+    key("ArrowLeft", doc.body, { metaKey: true });
+    expect(of("key")).toEqual([]);
+    // Escape leaves Play from a field too: it does nothing there.
+    key("Escape", doc.querySelector("input")!);
+    expect(of("key").map((m) => m.key)).toEqual(["Escape"]);
+  });
+
+  it("outlines the links while asked to, and only then", () => {
+    stop = start(win, post);
+    fromParent({ dc: 1, type: "play", on: true, hints: true });
+    expect(hinted()).toBe(true);
+    fromParent({ dc: 1, type: "play", on: true, hints: false });
+    expect(hinted()).toBe(false);
+    fromParent({ dc: 1, type: "play", on: true, hints: true }, stranger());
+    expect(hinted()).toBe(false);
+  });
+
+  it("does not outline a link to the screen it is on, which leads nowhere", () => {
+    win.history.replaceState(null, "", "/api/canvas/frame/T/My%20tasks.dc.html?v=1");
+    doc.body.innerHTML = `<a id="self" href="My tasks.dc.html">On</a><a id="state" href="My tasks.dc.html?tab=done">Done</a><a id="next" href="b.dc.html">Next</a>`;
+    stop = start(win, post);
+    fromParent({ dc: 1, type: "play", on: true, hints: true });
+    const [, picked] = /^(.*?)\{/.exec(doc.querySelector("style[data-dc-hints]")!.textContent!)!;
+    expect([...doc.querySelectorAll(picked)].map((one) => one.id)).toEqual(["state", "next"]);
+    win.history.replaceState(null, "", "/");
+  });
+
+  it("shows the links for a moment when a click lands on nothing", () => {
+    vi.useFakeTimers();
+    doc.body.innerHTML = '<p id="words">text</p><button id="b"><span>go</span></button><a href="x.html" id="a">x</a>';
+    stop = start(win, post);
+    doc.getElementById("words")!.click();
+    expect(hinted()).toBe(false); // not played
+    fromParent({ dc: 1, type: "play", on: true, hints: false });
+    doc.querySelector<HTMLElement>("#b span")!.click();
+    doc.getElementById("a")!.click();
+    expect(hinted()).toBe(false);
+    doc.getElementById("words")!.click();
+    expect(hinted()).toBe(true);
+    vi.advanceTimersByTime(1000);
+    expect(hinted()).toBe(false);
   });
 });
 

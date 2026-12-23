@@ -233,6 +233,11 @@ def _page_of(index: dict, item: dict) -> str | None:
     return item.get("page") or _current_page(index)
 
 
+def page_of(index: dict, item: dict) -> str | None:
+    """The page an artboard or note is on: its own, else the canvas's first."""
+    return _page_of(index, item)
+
+
 def _resolve_page(index: dict, page) -> str | None:
     """The page an entry means: the one named (it must exist), else the current one."""
     pages = _page_ids(index)
@@ -572,7 +577,8 @@ def arrange(
     The window uses it to save a page frame's height once the frame has grown to its content.
 
     `row` (a title's id, instead of x/y) moves a frame to the end of that row, placed as `add`
-    places it. `refuse_landing` is Kith's: a move that would put one of the frames it touches on
+    places it; `place: "end"` moves it to the end of its page's last row, which is how the window
+    sends screens to another page. `refuse_landing` is Kith's: a move that would put one of the frames it touches on
     another frame or on one of his notes is refused, whole — he once pinned nine phones 500px
     apart by hand, each covering the next. The window's drags are the person's own and stay free.
     """
@@ -584,7 +590,8 @@ def arrange(
         if not isinstance(file, str) or board is None:
             raise LayoutError(f"{file} is not on this canvas — add it first.")
         touched.add(file)
-        if entry.get("row") is not None and ("x" in entry or "y" in entry):
+        to_a_row = entry.get("row") is not None or entry.get("place") == "end"
+        if to_a_row and ("x" in entry or "y" in entry):
             raise LayoutError(f"{file}: give row or x/y, not both — row places it at that row's end.")
         was, was_w = board["h"], board["w"]
         for key in ("x", "y", "w", "h"):
@@ -610,12 +617,12 @@ def arrange(
                 board["expand"] = "fill"
             else:
                 board.pop("expand", None)
-        if entry.get("row") is not None:
+        if to_a_row:
             # Out of the way first, so it is not in its own way at the end of its new row.
             del new["boards"][file]
-            spot = {"row": entry["row"]}
-            if "page" in entry:
-                spot["page"] = entry["page"]
+            spot = {"row": entry.get("row")}
+            if "page" in entry or spot["row"] is None:
+                spot["page"] = board.get("page")
             new, page, row_y = _row_spot(new, spot, board["h"])
             board["x"], board["y"] = _next_x(new, page, row_y, board["h"]), row_y
             if page is None:

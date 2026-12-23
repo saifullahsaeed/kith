@@ -18,6 +18,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render as base, type RenderOptions } from "@testing-library/react";
 
 import { ConfirmProvider } from "@/components/ui/confirm";
+import { PromptProvider } from "@/components/ui/prompt";
 
 export function testQueryClient(): QueryClient {
   return new QueryClient({
@@ -35,7 +36,9 @@ export function render(
   const { client = testQueryClient(), ...rest } = options;
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
-      <ConfirmProvider>{children}</ConfirmProvider>
+      <ConfirmProvider>
+        <PromptProvider>{children}</PromptProvider>
+      </ConfirmProvider>
     </QueryClientProvider>
   );
   return { client, ...base(ui, { wrapper: Wrapper, ...rest }) };

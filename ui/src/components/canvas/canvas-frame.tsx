@@ -43,7 +43,8 @@
 import { memo, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { frameSrc, type CanvasBoard, type FrameError, type FrameReport } from "@/lib/canvas/api";
-import { accept, MAX_WIDTH, send, sendMode, type BridgeMessage } from "@/lib/canvas/protocol";
+import { accept, MAX_WIDTH, send, sendMode, type BridgeMessage, type PlayKey } from "@/lib/canvas/protocol";
+import { stem } from "@/lib/canvas/rows";
 import type { FrameLink, Picked } from "@/lib/canvas/store";
 import { cn } from "@/lib/utils";
 
@@ -51,12 +52,17 @@ export type ReportWhy = "drawn" | "error" | "silent" | "again";
 
 /** How long a loaded frame on screen has to report a size before it is marked as not drawing. */
 export const SILENT_AFTER = 5000;
+/** A page that has not finished loading by now gives its place in the queue to the next. */
+export const LOAD_AFTER = 4000;
 /** A page frame whose height has not changed for this long has come to rest, and is saved. */
 export const REST_AFTER = 1000;
 /** And its height is saved at most this often. */
 export const SAVE_EVERY = 2000;
 /** Narrower than this on screen, the name strip keeps the name and the badges, not the size. */
 const ROOM_FOR_SIZE = 240;
+/** Narrower than this, a name is a letter and two dots over the row's title: the strip goes, the
+ *  name is said on hover, and a screen with something wrong is ringed instead of badged. */
+const ROOM_FOR_NAME = 48;
 /** A page wider than its defaulted frame is widened once its width has held still this long. */
 export const WIDEN_AFTER = 500;
 /** A report this soon after the frame was sized answers that resize (R37). */
@@ -93,6 +99,16 @@ export interface CanvasFrameProps {
    *  Asked once. Absent where the frame is only a picture (the chat's thumbnails). */
   onWiden?: (file: string, width: number) => void;
   onLink: (link: FrameLink) => void;
+  /** The page has loaded, or taken too long to: the next one waiting may start. */
+  onLoaded?: (file: string) => void;
+  /** Play: tell the page it is being played, and whether to outline its links. */
+  play?: { hints: boolean };
+  /** Play: a key the page did not use. */
+  onKey?: (key: PlayKey) => void;
+  /** Play: the state a link opened this page in (`?status=rejected#history`). */
+  state?: string;
+  /** Play: no name strip over the frame, since Play's own bar says it, unless it broke. */
+  bare?: boolean;
   onPick: (pick: Picked) => void;
   onPointerDown: (event: ReactPointerEvent, file: string) => void;
 }
@@ -120,11 +136,6 @@ interface Runtime {
   held: boolean;
   saved: number;
   savedAt: number;
-}
-
-function stem(file: string): string {
-  const name = file.split("/").pop() ?? file;
-  return name.replace(/\.dc\.html$/i, "").replace(/\.html?$/i, "");
 }
 
 export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
@@ -291,8 +302,11 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
         return latest.current.onLink({
           file,
           href: message.href,
+          ...(message.at ? { at: message.at } : {}),
           ...(message.external ? { external: true as const, host: message.host } : {}),
         });
+      case "key":
+        return latest.current.onKey?.(message.key);
       case "pick":
         return latest.current.onPick({ file, selector: message.selector, text: message.text, tag: message.tag, rect: message.rect });
     }
@@ -346,15 +360,22 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     if (props && key !== "{}") send(el, { dc: 1, type: "props", props });
   };
 
+  const sendPlay = (el: HTMLIFrameElement) => {
+    const { play } = latest.current;
+    if (play) send(el, { dc: 1, type: "play", on: true, hints: play.hints });
+  };
+
   const onLoad = () => {
     const el = frame.current;
     if (!el) return;
+    latest.current.onLoaded?.(file);
     const now = st.current;
     sendMode(el, follow);
     propsSent.current = null;
     giveProps(el);
     pickSent.current = latest.current.pickOn;
     if (pickSent.current) send(el, { dc: 1, type: "pick", on: true });
+    sendPlay(el);
     now.told = true;
     // A reload starts the guard afresh: the page may have changed, and a load is no resize.
     now.start = now.height;
@@ -394,6 +415,20 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
     pickSent.current = pickOn;
     send(frame.current, { dc: 1, type: "pick", on: pickOn });
   }, [pickOn, loaded]);
+
+  const hints = props.play?.hints;
+  useEffect(() => {
+    if (loaded && frame.current && hints !== undefined) sendPlay(frame.current);
+    // `sendPlay` reads the latest props through a ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hints, loaded]);
+
+  // A page that hangs (a script the network never answers) must not hold its place in the queue.
+  useEffect(() => {
+    if (!live || loaded) return;
+    const timer = window.setTimeout(() => latest.current.onLoaded?.(file), LOAD_AFTER);
+    return () => window.clearTimeout(timer);
+  }, [live, loaded, file]);
 
   // Before the page has said anything, a page frame is as tall as its board says.
   useEffect(() => {
@@ -444,7 +479,9 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
   const height = follow ? s.height : board.h;
   const where = at ?? board;
   const title = board.title || stem(file);
-  const src = base && !missing ? frameSrc(base, file, version) : null;
+  const src = base && !missing ? frameSrc(base, file, version, props.state) : null;
+  const tiny = !props.bare && board.w * zoom < ROOM_FOR_NAME;
+  const wrong = s.status === "silent" || s.errors.length > 0;
 
   return (
     <div
@@ -454,8 +491,15 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
       style={{ left: where.x * zoom, top: where.y * zoom, width: board.w * zoom, height: height * zoom }}
       onPointerDown={(event) => latest.current.onPointerDown(event, file)}
     >
-      <div className="absolute bottom-full left-0 flex w-full min-w-0 items-center gap-1.5 overflow-hidden pb-1.5 text-ui-xs whitespace-nowrap">
-        <span className={cn("min-w-0 truncate", selected ? "text-foreground" : "text-muted-foreground")}>{title}</span>
+      <div
+        className={cn(
+          "absolute bottom-full left-0 flex w-full min-w-0 items-center gap-1.5 overflow-hidden pb-1.5 text-ui-xs whitespace-nowrap",
+          (tiny || (props.bare && !wrong)) && "hidden",
+        )}
+      >
+        {tiny ? null : (
+          <span className={cn("min-w-0 truncate", selected ? "text-foreground" : "text-muted-foreground")}>{title}</span>
+        )}
         {board.w * zoom >= ROOM_FOR_SIZE ? (
           <span className="text-muted-foreground/70 shrink-[2] truncate tabular-nums">
             · {board.w}×{height}
@@ -477,6 +521,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
         className={cn(
           "relative size-full overflow-hidden",
           missing ? "bg-card/60 border border-dashed border-border" : "bg-white shadow-sm ring-1 ring-border",
+          tiny && wrong && "ring-destructive ring-2",
           selected && "ring-foreground/60 ring-2",
         )}
       >
@@ -496,7 +541,7 @@ export const CanvasFrame = memo(function CanvasFrame(props: CanvasFrameProps) {
           </div>
         )}
         {/* The board's, not the page's: select, drag and zoom work over a live page. */}
-        <div data-shield className={cn("absolute inset-0", through && "pointer-events-none")} />
+        <div data-shield title={tiny ? title : undefined} className={cn("absolute inset-0", through && "pointer-events-none")} />
       </div>
     </div>
   );

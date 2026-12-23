@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { fit, liveFrames, nearViewport, toScreen, toWorld, viewport, zoomAbout, ZOOM_RANGE, type Box } from "./geometry";
+import { admitted, arrow, fit, liveFrames, LIVE_MOST, nearViewport, toScreen, toWorld, viewport, zoomAbout, ZOOM_RANGE, type Box } from "./geometry";
 
 describe("zoom about a point", () => {
   it("keeps the board point under the cursor where it was", () => {
@@ -107,16 +107,64 @@ describe("liveFrames", () => {
     expect(liveFrames(frames, view, 0)).toEqual(new Set(["in"]));
   });
 
-  it("is at most twelve, nearest the middle of the view first", () => {
+  it("is at most as many as may run, nearest the middle of the view first", () => {
     // A 9×5 grid of 200px frames, all in view at zoom 1.
     const frames: Record<string, Box> = {};
     for (let row = 0; row < 5; row++)
       for (let col = 0; col < 9; col++) frames[`${col},${row}`] = { x: col * 220, y: row * 220, w: 200, h: 200 };
     const view: Box = { x: 0, y: 0, w: 1980, h: 1100 };
-    const live = liveFrames(frames, view, 0);
+    const live = liveFrames(frames, view, 0, 12);
     expect(live.size).toBe(12);
     // The middle frame and its neighbours, not the corners.
     for (const file of ["4,2", "3,2", "5,2", "4,1", "4,3"]) expect(live).toContain(file);
     for (const file of ["0,0", "8,0", "0,4", "8,4"]) expect(live).not.toContain(file);
+  });
+});
+
+describe("which frames run, and when each may load", () => {
+  const row = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i): [string, Box] => [`s${i}`, { x: i * 100, y: 0, w: 90, h: 90 }]));
+
+  it("keeps a page that is already drawn when the view leaves it, while there is room", () => {
+    const frames = row(20);
+    const near = { x: 0, y: 0, w: 200, h: 90 };
+    expect(liveFrames(frames, near, 0)).toEqual(new Set(["s0", "s1"]));
+    // Zoomed in on the first two after the rest had drawn: coming back finds them still there.
+    expect(liveFrames(frames, near, 0, LIVE_MOST, new Set(["s9", "s15"]))).toEqual(new Set(["s0", "s1", "s9", "s15"]));
+    // No room for all: what is in view first, then the nearest of the rest.
+    expect([...liveFrames(frames, near, 0, 3, new Set(["s15", "s9"]))].sort()).toEqual(["s0", "s1", "s9"]);
+    expect(liveFrames(frames, near, 0, 9, new Set(["gone"]))).toEqual(new Set(["s0", "s1"]));
+  });
+
+  it("loads a few at a time, and one that has started keeps its place", () => {
+    const wanted = ["a", "b", "c", "d", "e"];
+    expect(admitted(wanted, new Set(), new Set(), 2)).toEqual(new Set(["a", "b"]));
+    // `a` has loaded: it stays, and takes no place from the next.
+    expect(admitted(wanted, new Set(["a"]), new Set(["b"]), 2)).toEqual(new Set(["a", "b", "c"]));
+    // He panned: `e` is nearest now, but `b` and `c` are half loaded.
+    expect(admitted(["e", "d", "c", "b", "a"], new Set(["a"]), new Set(["b", "c"]), 2)).toEqual(new Set(["a", "b", "c"]));
+    // One that is no longer wanted gives its place up.
+    expect(admitted(["d", "e"], new Set(["a"]), new Set(["b"]), 1)).toEqual(new Set(["d"]));
+  });
+});
+
+describe("the line from one screen to another", () => {
+  const box = (x: number, y: number): Box => ({ x, y, w: 100, h: 200 });
+
+  it("leaves the side that faces the other, and arrives pointing at it", () => {
+    expect(arrow(box(0, 0), box(120, 0))).toMatchObject({ end: { x: 120, y: 100 }, angle: 0 });
+    expect(arrow(box(120, 0), box(0, 0))).toMatchObject({ end: { x: 100, y: 100 }, angle: Math.PI });
+    expect(arrow(box(0, 0), box(50, 900))).toMatchObject({ end: { x: 100, y: 900 }, angle: Math.PI / 2 });
+    expect(arrow(box(0, 900), box(0, 0))).toMatchObject({ end: { x: 50, y: 200 }, angle: -Math.PI / 2 });
+  });
+
+  it("goes under the row to reach past the screen beside it, not through that screen", () => {
+    const { path, end, angle } = arrow(box(0, 0), box(260, 0));
+    expect(path).toMatch(/^M50 200C/); // the bottom of the one it leaves
+    expect({ end, angle }).toEqual({ end: { x: 310, y: 200 }, angle: -Math.PI / 2 });
+    // No lower than the room there is before the next row's title.
+    const lowest = (d: string) => Math.max(...[...d.matchAll(/[\d.]+ ([\d.]+)/g)].map((one) => Number(one[1])));
+    expect((lowest(arrow(box(0, 0), box(2000, 0), 30).path) - 200) * 0.75).toBeLessThanOrEqual(30);
+    // Next to it, straight across the gap.
+    expect(arrow(box(0, 0), box(120, 0)).path).toMatch(/^M100 100C/);
   });
 });

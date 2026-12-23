@@ -118,19 +118,54 @@ export interface ArrangeEntry {
   y?: number;
   w?: number;
   h?: number;
+  title?: string;
+  /** Another page: with `place: "end"`, at the end of its last row. */
+  page?: string;
+  place?: "end";
+  /** A row title's id: the end of that row. */
+  row?: string;
 }
 
 export interface NoteEntry {
   id?: string;
   text?: string;
+  /** A row title. With no position it opens a new row, below its page's last. */
+  kind?: "title1";
   x?: number;
   y?: number;
   fill?: StickyFill;
   page?: string;
 }
 
+/** A page, named by its id; `name` for a new one or a new name. */
+export interface PageEntry {
+  id?: string;
+  name?: string;
+}
+
+/** A link from one screen to another, as the file has it. */
+export interface CanvasLink {
+  /** Where it goes: a path from the canvas's root, on the canvas or not. */
+  to: string;
+  /** The link's words. */
+  label: string;
+  /** The `?state#anchor` it opens that screen in. */
+  at?: string;
+}
+
+/** What leads where, and what is wrong with it: nothing, usually. */
+export interface CanvasLinks {
+  links: Record<string, CanvasLink[]>;
+  flow: {
+    broken?: { file: string; to: string }[];
+    no_way_in?: string[];
+    no_way_out?: string[];
+  };
+}
+
 export type CanvasOp =
   | { op: "arrange"; artboards: ArrangeEntry[] }
+  | { op: "pages"; do: "add" | "rename" | "remove"; page: PageEntry }
   | { op: "notes"; notes: NoteEntry[] }
   | { op: "remove_note"; ids: string[] }
   /** Merges values into an artboard's saved `props`, what its component reads as `this.props`. */
@@ -153,6 +188,20 @@ export async function fetchCanvas(slug: string): Promise<CanvasData> {
   if (!response.ok) throw await failure(response);
   const body = (await response.json()) as CanvasData;
   return { index: body.index, version: body.version, files: body.files ?? {} };
+}
+
+/** What leads where on a canvas, read from its files. */
+export async function fetchLinks(slug: string): Promise<CanvasLinks> {
+  const response = await fetch(`/api/canvas/${encodeURIComponent(slug)}/links`);
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as CanvasLinks;
+}
+
+/** The screens with `query` on them, and the first line of each that has it. */
+export async function fetchSaid(slug: string, query: string): Promise<Record<string, string>> {
+  const response = await fetch(`/api/canvas/${encodeURIComponent(slug)}/find?q=${encodeURIComponent(query)}`);
+  if (!response.ok) throw await failure(response);
+  return ((await response.json()) as { said: Record<string, string> }).said;
 }
 
 /** A ticket for a saved canvas (its slug), or for pages outside any canvas. */
@@ -190,10 +239,12 @@ export async function patchCanvas(slug: string, version: string, ops: CanvasOp[]
 }
 
 /** Where a frame loads an artboard from: its path under the ticket, with the file's version so a
- *  changed file is a new address. */
-export function frameSrc(base: string, file: string, version: string): string {
+ *  changed file is a new address, and the `?state#anchor` a link opens it in. */
+export function frameSrc(base: string, file: string, version: string, state = ""): string {
   const path = file.split("/").map(encodeURIComponent).join("/");
-  return `${base}${path}${version ? `?v=${encodeURIComponent(version)}` : ""}`;
+  const [, asked = "", anchor = ""] = /^([^#]*)(#.*)?$/s.exec(state) ?? [];
+  const query = [version ? `v=${encodeURIComponent(version)}` : "", asked.replace(/^\?/, "")].filter(Boolean).join("&");
+  return `${base}${path}${query ? `?${query}` : ""}${anchor}`;
 }
 
 /** An artboard's `data-props`, read from the file as its frame is served (what Tweaks edits). */

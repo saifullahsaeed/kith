@@ -343,8 +343,9 @@ class Component extends DCLogic {
   above you `add` first, so give `size` there.
 * **Tweaks are levers, not copy, and few**: the accent, a density, which variant. Two or three
   things worth comparing live — never the headline's words.
-* **A link to another artboard is `<a href="forgot.dc.html">`**, styled as the button if it is
-  one; Play follows it. `#id` scrolls; an `https://` link asks him before it opens.
+* **A link to an artboard is `<a href="forgot.dc.html">`**.
+  `request.dc.html?status=rejected#history` opens it with that declared prop set, at that id:
+  one file, not one per state. `https://` asks him first.
 * **Network: stylesheets and fonts only**, from the common font CDNs (Google Fonts, jsDelivr,
   unpkg, cdnjs, Typekit, Bunny, rsms.me, Fontshare); others fall back to system fonts.
   Scripts, `fetch`, pictures, frames and forms may not; pictures and data are files in the

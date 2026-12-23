@@ -38,7 +38,16 @@ from threading import Lock
 
 from kith.infra.db.support import utc_now_iso
 from kith.kernel import changes, session_context
-from kith.services import agents, canvas_frames, canvas_layout, canvas_view, canvases, design_system, showing
+from kith.services import (
+    agents,
+    canvas_frames,
+    canvas_layout,
+    canvas_links,
+    canvas_view,
+    canvases,
+    design_system,
+    showing,
+)
 from kith.tools import actions
 from kith.tools.params import BOOL, INT, LIST_STR, STR
 from kith.tools.registry import tool
@@ -844,6 +853,8 @@ def _read(path: Path, args: dict):
         canvas,
         adopted,
         frames=frames,
+        # What is wrong with how the screens link, only when something is.
+        flow=canvas_links.flow(canvas) or None,
         window=window,
         looking_at=_looking_at(conversation),
         stickies_since=stickies,

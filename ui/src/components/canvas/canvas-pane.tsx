@@ -23,20 +23,46 @@
  * no capture of the window's own pixels, so the caption goes without a picture.
  *
  * **Tweaks** is a right-hand inspector for the selected artboard, when its component declares
- * props it can be tweaked by (`tweaks-panel.tsx`); **Play** opens an interactive artboard at 1:1.
+ * props it can be tweaked by (`tweaks-panel.tsx`); **Play** opens the selected interactive
+ * artboard, or where the canvas starts when none is selected.
+ *
+ * **Screens** is a left-hand list of every screen by page and row, with a search, and what leads
+ * where (`screens-list.tsx`). It stays through Play, where choosing a screen plays it.
  */
 import { useQuery } from "@tanstack/react-query";
-import { Maximize2, Minimize2, MousePointerClick, Play, Scan, SlidersHorizontal } from "lucide-react";
+import { Maximize2, Minimize2, MousePointerClick, PanelLeft, Play, Scan, SlidersHorizontal } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
 import { CanvasSwitcher } from "@/components/canvas/canvas-switcher";
 import { PlayView } from "@/components/canvas/play-view";
+import { ScreensList } from "@/components/canvas/screens-list";
 import { TweaksPanel, controlsOf, useDataProps } from "@/components/canvas/tweaks-panel";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { usePrompt } from "@/components/ui/prompt";
 import { activeComposer } from "@/lib/active-composer";
 import { appendNote, noteFor } from "@/lib/browser-pick";
-import { currentPage, fetchCanvas, pageOfItem, presentIn, ticketFor, type CanvasIndex, type Ticket } from "@/lib/canvas/api";
+import {
+  currentPage,
+  fetchCanvas,
+  fetchLinks,
+  pageOfItem,
+  presentIn,
+  ticketFor,
+  type CanvasIndex,
+  type CanvasOp,
+  type CanvasPage,
+  type Ticket,
+} from "@/lib/canvas/api";
+import { isEmpty, newPage, useCanvasEdits } from "@/lib/canvas/edits";
+import { startOf } from "@/lib/canvas/rows";
 import { useCanvas, useCanvasView, type Picked } from "@/lib/canvas/store";
 import { laidOut, remember, type Found } from "@/lib/canvas/found";
 import { canvasGone, showingCanvas } from "@/lib/canvas/view";
@@ -211,6 +237,37 @@ function Shown({
   const canTweak = !!slug && !!base && !!one && !!declared && controlsOf(declared).length > 0;
   const showTweaks = tweaking && canTweak && !playing;
 
+  const list = useCanvas((state) => state.list);
+  const { data: links } = useQuery({
+    queryKey: keys.canvasLinks(slug ?? ""),
+    queryFn: () => fetchLinks(slug ?? ""),
+    enabled: !!slug,
+    // While a changed file is read again, the last answer stands: the lines do not blink.
+    placeholderData: (previous) => previous,
+  });
+  const commit = useCanvasEdits(slug, version);
+  const start = startOf(index, page, view.selected);
+
+  /** To a screen by name: Play moves to it, and the board shows it, on whichever page it is. */
+  const jumps = useRef(0);
+  const go = (file: string, at?: string) => {
+    const store = useCanvas.getState();
+    const to = index.boards[file];
+    if (!to) return;
+    // In a narrow column the list lies over the canvas, and so over what he just asked to see.
+    const over = body.current?.querySelector("[data-screens]");
+    if (over && getComputedStyle(over).position === "absolute") store.setList(false);
+    if (playing) {
+      store.setMode(host, view.mode, file, at);
+      return;
+    }
+    store.setPage(host, pageOfItem(index, to) ?? "");
+    store.select(host, [file]);
+    // Below zero, so it is never a request's own number (`asked`).
+    jumps.current -= 1;
+    setCentre({ file, n: jumps.current });
+  };
+
   // Where the request that opened it wanted his view. A file Kith has only just written may not
   // be in the index yet: the request waits for the canvas to come back with it.
   useEffect(() => {
@@ -240,8 +297,8 @@ function Shown({
       >
         <MousePointerClick />
       </IconButton>
-      {!playing && one && board?.is_interactive ? (
-        <IconButton label="Play" onClick={() => useCanvas.getState().setMode(host, "play", one)}>
+      {!playing && start ? (
+        <IconButton label="Play" onClick={() => useCanvas.getState().setMode(host, "play", start)}>
           <Play />
         </IconButton>
       ) : null}
@@ -260,30 +317,42 @@ function Shown({
         slug={slug}
         title={title}
         tools={tools}
+        lead={
+          <IconButton label="Screens" pressed={list} onClick={() => useCanvas.getState().setList(!list)}>
+            <PanelLeft />
+          </IconButton>
+        }
         zoom={playing ? undefined : zoom}
         onFit={playing ? undefined : () => setFitAsk((n) => n + 1)}
       >
         {index.pages.length > 1 && !playing ? (
           <div role="tablist" aria-label="Pages" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
             {index.pages.map((one) => (
-              <button
+              <PageTab
                 key={one.id}
-                type="button"
-                role="tab"
-                aria-selected={one.id === page}
-                onClick={() => useCanvas.getState().setPage(host, one.id)}
-                className={cn(
-                  "text-ui-sm h-7 shrink-0 cursor-pointer rounded-md px-2 whitespace-nowrap transition-colors",
-                  one.id === page ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                {one.name}
-              </button>
+                page={one}
+                index={index}
+                front={one.id === page}
+                commit={slug ? commit : null}
+                onOpen={(id) => useCanvas.getState().setPage(host, id)}
+              />
             ))}
           </div>
         ) : null}
       </Chrome>
-      <div ref={body} className="flex min-h-0 flex-1">
+      <div ref={body} className="@container relative flex min-h-0 flex-1">
+        {list ? (
+          <ScreensList
+            slug={slug}
+            index={index}
+            page={page}
+            current={playing ? (view.file ?? null) : one}
+            selected={playing ? [] : view.selected}
+            links={links}
+            onGo={go}
+            onClose={() => useCanvas.getState().setList(false)}
+          />
+        ) : null}
         <div className="min-w-0 flex-1">
           {playing ? (
             <PlayView host={host} slug={slug} index={index} files={files} base={base} onFound={onFound} />
@@ -297,7 +366,9 @@ function Shown({
               base={base}
               fit={fitAsk}
               centre={centre}
+              links={links?.links}
               epoch={asked}
+              onFit={() => setFitAsk((n) => n + 1)}
               onZoom={setZoom}
               onFound={onFound}
             />
@@ -324,10 +395,78 @@ function Shown({
   );
 }
 
+/** One page's tab. A right-click is where a page is renamed, added, or removed once empty. */
+function PageTab({
+  page,
+  index,
+  front,
+  commit,
+  onOpen,
+}: {
+  page: CanvasPage;
+  index: CanvasIndex;
+  front: boolean;
+  /** Null on a temporary view, which has nowhere to keep a change. */
+  commit: ((ops: CanvasOp[]) => Promise<void>) | null;
+  /** Puts a page in front: this one, or one just added. */
+  onOpen: (id: string) => void;
+}) {
+  const prompt = usePrompt();
+  // Opened from the list or a link, it may be past the end of the strip.
+  const button = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (front) button.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [front]);
+  const tab = (
+    <button
+      ref={button}
+      type="button"
+      role="tab"
+      aria-selected={front}
+      onClick={() => onOpen(page.id)}
+      className={cn(
+        "text-ui-sm h-7 shrink-0 cursor-pointer rounded-md px-2 whitespace-nowrap transition-colors",
+        front ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
+      )}
+    >
+      {page.name}
+    </button>
+  );
+  if (!commit) return tab;
+  const rename = async () => {
+    const name = await prompt({ title: "Rename the page", initial: page.name });
+    if (name) await commit([{ op: "pages", do: "rename", page: { id: page.id, name } }]);
+  };
+  const add = async () => {
+    const name = await prompt({ title: "New page", placeholder: "Round 2", confirmLabel: "Add" });
+    if (!name) return;
+    const made = newPage(index, name);
+    await commit(made.ops);
+    onOpen(made.id);
+  };
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{tab}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => void rename()}>Rename…</ContextMenuItem>
+        <ContextMenuItem onSelect={() => void add()}>New page…</ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          disabled={!isEmpty(index, page.id)}
+          onSelect={() => void commit([{ op: "pages", do: "remove", page: { id: page.id } }])}
+        >
+          Remove
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
 function Chrome({
   host,
   slug,
   title,
+  lead,
   tools,
   zoom,
   onFit,
@@ -336,6 +475,8 @@ function Chrome({
   host: string;
   slug: string | null;
   title: string;
+  /** The way into the list of screens, before the title. */
+  lead?: ReactNode;
   /** Pick, Play and Tweaks, before the zoom. */
   tools?: ReactNode;
   zoom?: number;
@@ -346,6 +487,7 @@ function Chrome({
   const setWide = useColumnWiden((state) => state.setWide);
   return (
     <div className="border-border bg-background flex h-toolbar shrink-0 items-center gap-2 border-b px-2">
+      {lead}
       <CanvasSwitcher host={host} slug={slug} title={title} />
       {children}
       <div className="ms-auto flex shrink-0 items-center gap-0.5">

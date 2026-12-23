@@ -6,10 +6,11 @@
  * artboards, so a canvas filling up frame by frame stays in view; once he pans, zooms or drags,
  * the view is his until he asks to fit again or changes page.
  *
- * **What runs.** Only artboards on or near the view, and at most 12 of them, nearest the middle
- * of the view first, are live pages (`liveFrames`); the rest are placeholders standing in for
- * them. Every live page is a document loading over the origin's six HTTP/1.1 sockets: sixty at
- * fit zoom is the renderer freeze this app has had before.
+ * **What runs.** Every artboard on or near the view is a live page, so zoomed out he sees a round
+ * of seventy screens and not seventy boxes. They load three at a time, nearest the middle of the
+ * view first (`admitted`): each is a document over the origin's six HTTP/1.1 sockets, and sixty
+ * loading at once is the renderer freeze this app has had before. One that has drawn stays while
+ * there is room (`liveFrames`, 80), so zooming into a screen and out again redraws nothing.
  *
  * **What he does by hand,** and the one write each makes: a drag saves the new positions once, on
  * release; a double-click on empty canvas starts a sticky, saved when he leaves it; a page
@@ -21,13 +22,16 @@
  * seconds does not re-zoom it.
  *
  * Zoom is about the pointer (`lib/canvas/geometry.ts`); ⌘/Ctrl + wheel (and a pinch) zooms, a
- * plain wheel or a drag on empty canvas pans. A double-click on an artboard opens it at 1:1
- * (focus, `play-view.tsx`).
+ * plain wheel or a drag on empty canvas pans. A double-click on an artboard opens it on its own
+ * (focus, `play-view.tsx`). Shift and a drag over empty canvas selects what it covers, and a
+ * right-click is what can be done to the thing under it (`canvas-menu.tsx`).
+ *
+ * **Links.** With one artboard selected, lines run to the screens it leads to and from the ones
+ * that lead to it (`canvas-links.tsx`).
  *
  * **What it tells the next message** (`lib/canvas/view.ts`): the artboards on screen, which
  * frames are broken, and the stickies he writes.
  */
-import { useQueryClient } from "@tanstack/react-query";
 import {
   useCallback,
   useEffect,
@@ -37,26 +41,40 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
-  type RefObject,
 } from "react";
 
 import { CanvasFrame, type ReportWhy } from "@/components/canvas/canvas-frame";
+import { LinkLines } from "@/components/canvas/canvas-links";
+import { CanvasMenu, type MenuOn } from "@/components/canvas/canvas-menu";
 import { CanvasNotes, noteBox } from "@/components/canvas/canvas-notes";
+import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import {
   currentPage,
   pageOfItem,
-  patchCanvas,
   reportFrame,
-  type CanvasData,
   type CanvasIndex,
+  type CanvasLinks,
   type CanvasOp,
   type FrameReport,
 } from "@/lib/canvas/api";
+import { useCanvasEdits } from "@/lib/canvas/edits";
 import type { Found } from "@/lib/canvas/found";
-import { fit, liveFrames, nearViewport, toWorld, viewport, zoomAbout, type Box, type Point, type Size, type View } from "@/lib/canvas/geometry";
+import {
+  admitted,
+  fit,
+  LIVE_MOST,
+  liveFrames,
+  nearViewport,
+  toWorld,
+  viewport,
+  zoomAbout,
+  type Box,
+  type Point,
+  type View,
+} from "@/lib/canvas/geometry";
 import { useCanvas, useCanvasView, type FrameLink, type Picked } from "@/lib/canvas/store";
+import { useSize } from "@/lib/canvas/use-size";
 import { frameErrors, lookingAt, noteWritten } from "@/lib/canvas/view";
-import { keys } from "@/lib/query-keys";
 
 /** Artboards within this many view-widths of the view stay live, so a short pan finds them drawn. */
 const LIVE_MARGIN = 0.5;
@@ -80,36 +98,23 @@ export interface CanvasBoardProps {
   fit?: number;
   /** Fit this artboard, once per `n`. */
   centre?: { file: string; n: number } | null;
+  /** What leads where, once read. */
+  links?: CanvasLinks["links"];
   /** Bumped when the canvas is shown again: the frames report once more. */
   epoch?: number;
   onZoom?: (zoom: number) => void;
+  /** Fit the page again: the menu's way to ask for what the toolbar's button does. */
+  onFit?: () => void;
   /** A temporary view's: a frame's rested height or widened width, to lay the view out with. */
   onFound?: (file: string, found: Found) => void;
 }
 
 type Drag =
   | { kind: "pan"; from: Point; start: View; moved: boolean }
+  | { kind: "marquee"; from: Point; start: string[]; moved: boolean }
   | { kind: "items"; from: Point; boards: Record<string, Point>; notes: Record<string, Point>; moved: boolean; click?: string };
 
 type Moving = { boards: Record<string, Point>; notes: Record<string, Point> };
-
-/** The surface's size, kept current as the column is resized. */
-function useSurface(ref: RefObject<HTMLDivElement | null>): Size {
-  const [size, setSize] = useState<Size>({ width: 0, height: 0 });
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const measure = () => {
-      const box = node.getBoundingClientRect();
-      setSize((was) => (was.width === box.width && was.height === box.height ? was : { width: box.width, height: box.height }));
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, [ref]);
-  return size;
-}
 
 function shifted(points: Record<string, Point>, dx: number, dy: number, zoom: number): Record<string, Point> {
   return Object.fromEntries(
@@ -176,13 +181,26 @@ export function useReports(host: string, slug: string | null) {
   );
 }
 
-export function CanvasBoard({ host, slug, version, index, files, base, fit: fitAsk = 0, centre = null, epoch = 0, onZoom, onFound }: CanvasBoardProps) {
-  const client = useQueryClient();
+export function CanvasBoard({
+  host,
+  slug,
+  version,
+  index,
+  files,
+  base,
+  fit: fitAsk = 0,
+  centre = null,
+  links,
+  epoch = 0,
+  onZoom,
+  onFit,
+  onFound,
+}: CanvasBoardProps) {
   const view = useCanvasView(host);
   const page = currentPage(index, view.page);
   const editable = slug !== null;
   const surface = useRef<HTMLDivElement | null>(null);
-  const size = useSurface(surface);
+  const size = useSize(surface);
   // Where he left it on this page, if the board was here before (another tab, then back).
   const [kept] = useState(() => {
     const was = useCanvas.getState().cameras[host];
@@ -195,8 +213,12 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState<(Point & { text?: string }) | null>(null);
 
-  const latest = useRef({ index, version, cam, editable });
-  latest.current = { index, version, cam, editable };
+  /** The rectangle he is selecting with, in surface px. */
+  const [marquee, setMarquee] = useState<Box | null>(null);
+  const [menu, setMenu] = useState<MenuOn | null>(null);
+
+  const latest = useRef({ index, cam, editable, files });
+  latest.current = { index, cam, editable, files };
 
   // The page's artboards, in the canvas's order (anything the order forgot, after it).
   const onPage = useMemo(() => {
@@ -285,19 +307,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
     return () => node.removeEventListener("wheel", wheel);
   }, []);
 
-  /** His edits, written once; the canvas comes back as the server now holds it. */
-  const commit = useCallback(
-    async (ops: CanvasOp[]) => {
-      if (!slug || !ops.length) return;
-      try {
-        const saved = await patchCanvas(slug, latest.current.version, ops);
-        client.setQueryData<CanvasData>(keys.canvas(slug), (old) => (old ? { ...old, index: saved.index, version: saved.version } : old));
-      } catch {
-        void client.invalidateQueries({ queryKey: keys.canvas(slug) });
-      }
-    },
-    [slug, client],
-  );
+  const commit = useCanvasEdits(slug, version);
 
   const drag = useRef<Drag | null>(null);
   /**
@@ -353,6 +363,17 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   const onSurfaceDown = (event: ReactPointerEvent) => {
     // The middle button pans too, the habit every canvas shares.
     if (event.button !== 0 && event.button !== 1) return;
+    if (event.button === 0 && event.shiftKey) {
+      // Added to what is selected already, as a shift-click is.
+      drag.current = {
+        kind: "marquee",
+        from: { x: event.clientX, y: event.clientY },
+        start: useCanvas.getState().byHost[host]?.selected ?? [],
+        moved: false,
+      };
+      capture(event);
+      return;
+    }
     drag.current = { kind: "pan", from: { x: event.clientX, y: event.clientY }, start: latest.current.cam, moved: false };
     capture(event);
   };
@@ -364,6 +385,21 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
     const dy = event.clientY - held.from.y;
     if (!held.moved && Math.hypot(dx, dy) < DRAG_SLOP) return;
     held.moved = true;
+    if (held.kind === "marquee") {
+      const box = surface.current?.getBoundingClientRect();
+      const area: Box = {
+        x: Math.min(held.from.x, event.clientX) - (box?.left ?? 0),
+        y: Math.min(held.from.y, event.clientY) - (box?.top ?? 0),
+        w: Math.abs(dx),
+        h: Math.abs(dy),
+      };
+      setMarquee(area);
+      const corner = toWorld(latest.current.cam, area);
+      const { zoom } = latest.current.cam;
+      const under = nearViewport(boxes, { ...corner, w: area.w / zoom, h: area.h / zoom }, 0);
+      useCanvas.getState().select(host, [...new Set([...held.start, ...under])]);
+      return;
+    }
     if (held.kind === "pan") {
       touched.current = true;
       setCamera({ ...held.start, x: held.start.x + dx, y: held.start.y + dy });
@@ -378,6 +414,10 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
     const held = drag.current;
     drag.current = null;
     if (!held) return;
+    if (held.kind === "marquee") {
+      setMarquee(null);
+      return;
+    }
     if (held.kind === "pan") {
       if (!held.moved) useCanvas.getState().select(host, []);
       return;
@@ -403,6 +443,35 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
   const onCancelDrag = () => {
     drag.current = null;
     setMoving(null);
+    setMarquee(null);
+  };
+
+  /** What was right-clicked, for the menu that opens on it. */
+  const onContext = (event: ReactMouseEvent) => {
+    // A ctrl-click presses first: it is not the start of a drag.
+    onCancelDrag();
+    const target = event.target as HTMLElement;
+    const file = target.closest<HTMLElement>("[data-file]")?.dataset.file;
+    if (file) {
+      const store = useCanvas.getState();
+      const selected = store.byHost[host]?.selected ?? [];
+      const files = selected.includes(file) ? selected : [file];
+      if (files !== selected) store.select(host, files);
+      setMenu({ kind: "screens", files });
+      return;
+    }
+    const note = target.closest<HTMLElement>("[data-note]")?.dataset.note;
+    if (note && latest.current.index.notes[note]?.kind === "title1") {
+      setMenu({ kind: "row", id: note });
+      return;
+    }
+    const box = surface.current?.getBoundingClientRect();
+    setMenu({ kind: "board", at: toWorld(cam, { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) }) });
+  };
+
+  const writeAt = (at: Point) => {
+    setDraft({ x: Math.round(at.x), y: Math.round(at.y) });
+    setEditing("");
   };
 
   const onDouble = (event: ReactMouseEvent) => {
@@ -420,9 +489,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
     if (!editable) return;
     const box = surface.current?.getBoundingClientRect();
     if (!box) return;
-    const at = toWorld(cam, { x: event.clientX - box.left, y: event.clientY - box.top });
-    setDraft({ x: Math.round(at.x), y: Math.round(at.y) });
-    setEditing("");
+    writeAt(toWorld(cam, { x: event.clientX - box.left, y: event.clientY - box.top }));
   };
 
   const onCommitNote = (id: string | null, text: string) => {
@@ -464,16 +531,46 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
 
   const rect = viewport(cam, size);
   const laidOut = size.width > 0 && size.height > 0;
-  const live = laidOut ? liveFrames(boxes, rect, LIVE_MARGIN * Math.max(rect.w, rect.h)) : new Set<string>();
+  // A frame is known by its file and version: a changed file is a page that has not loaded yet.
+  const [loaded, setLoaded] = useState<ReadonlySet<string>>(new Set());
+  const loading = useRef<ReadonlySet<string>>(new Set());
+  const known = (file: string) => (files ? `${file}@${files[file] ?? "missing"}` : file);
+  const drawnAlready = new Set(onPage.filter((file) => loaded.has(known(file))));
+  // Not before the view has been fitted: until then "nearest the middle" is of nowhere he looks.
+  const near = laidOut && camera ? liveFrames(boxes, rect, LIVE_MARGIN * Math.max(rect.w, rect.h), LIVE_MOST, drawnAlready) : new Set<string>();
+  // One with nothing to load yet (its file is not written) takes no place in the queue.
+  const wanted = base ? [...near].filter((file) => !files || files[file] !== undefined) : [];
+  const may = admitted(wanted.map(known), loaded, loading.current);
+  loading.current = new Set([...may].filter((one) => !loaded.has(one)));
+  const live = new Set([...near].filter((file) => may.has(known(file))));
+  const onLoaded = useCallback((file: string) => {
+    const { files: now } = latest.current;
+    const one = now ? `${file}@${now[file] ?? "missing"}` : file;
+    setLoaded((was) => (was.has(one) ? was : new Set([...was, one])));
+  }, []);
+  // One that has gone (another page, past the room there is, an older version) loads again.
+  const wantedKey = wanted.map(known).sort().join("\n");
+  useEffect(() => {
+    const still = new Set(wantedKey.split("\n"));
+    setLoaded((was) => ([...was].every((one) => still.has(one)) ? was : new Set([...was].filter((one) => still.has(one)))));
+  }, [wantedKey]);
   const visible = laidOut ? nearViewport(boxes, rect, 0) : new Set<string>();
   const onScreen = onPage.filter((file) => visible.has(file)).join("\n");
   useEffect(() => {
     lookingAt(host, onScreen ? onScreen.split("\n") : []);
   }, [host, onScreen]);
 
-  return (
+  const one = view.selected.length === 1 ? view.selected[0] : null;
+  // Where the frames are drawn now, a drag included, so a line stays on its screen.
+  const drawnBoxes = moving
+    ? Object.fromEntries(Object.entries(boxes).map(([file, box]): [string, Box] => [file, { ...box, ...moving.boards[file] }]))
+    : boxes;
+
+  const board = (
     <div
       ref={surface}
+      data-surface
+      onContextMenu={onContext}
       className="bg-muted relative size-full touch-none overflow-hidden select-none"
       onPointerDownCapture={(event) => {
         pressed.current = event.target as Element;
@@ -485,6 +582,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
       onDoubleClick={onDouble}
     >
       <div data-world className="absolute top-0 left-0" style={{ transform: `translate(${cam.x}px, ${cam.y}px)` }}>
+        {links && one && !view.pickOn ? <LinkLines file={one} boxes={drawnBoxes} links={links} zoom={cam.zoom} /> : null}
         {onPage.map((file) => {
           const fileVersion = files ? files[file] : "";
           return (
@@ -507,6 +605,7 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
               onWiden={onWiden}
               onLink={onLink}
               onPick={onPick}
+              onLoaded={onLoaded}
               onPointerDown={onFrameDown}
             />
           );
@@ -528,6 +627,31 @@ export function CanvasBoard({ host, slug, version, index, files, base, fit: fitA
           Nothing on this page yet.
         </div>
       ) : null}
+      {marquee ? (
+        <div
+          data-marquee
+          className="border-kith bg-kith/10 pointer-events-none absolute z-20 border"
+          style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }}
+        />
+      ) : null}
     </div>
+  );
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{board}</ContextMenuTrigger>
+      {menu ? (
+        <CanvasMenu
+          host={host}
+          index={index}
+          page={page}
+          on={menu}
+          editable={editable}
+          commit={commit}
+          onSticky={writeAt}
+          onFit={() => onFit?.()}
+        />
+      ) : null}
+    </ContextMenu>
   );
 }

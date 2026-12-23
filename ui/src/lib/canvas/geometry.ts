@@ -116,14 +116,29 @@ export function nearViewport(frames: Readonly<Record<string, Box>>, view: Box, m
   return near;
 }
 
-/** No more pages than this run at once: each is a document over the origin's six sockets. */
-export const LIVE_MOST = 12;
+/**
+ * No more pages than this run at once. A whole round of screens fits (74 phone screens were
+ * measured at 0.8s to draw and about 6MB each), so zoomed out he sees screens and not boxes.
+ */
+export const LIVE_MOST = 80;
+
+/** No more than this load at once: each is a document over the origin's six sockets, and the
+ *  rest of the window needs some of those. Sixty at once was a frozen window. */
+export const LOADING_MOST = 3;
 
 /**
- * The frames to run: on or near the view, and no more than `most`, nearest the middle of the view
- * first (a frame under the middle before one at the edge).
+ * The frames to run: on or near the view, then those already drawn (`kept`), and no more than
+ * `most`, nearest the middle of the view first (a frame under the middle before one at the edge).
+ * Keeping the drawn ones is what makes zooming into one screen and out again show the row at
+ * once, rather than draw it all again.
  */
-export function liveFrames(frames: Readonly<Record<string, Box>>, view: Box, margin: number, most = LIVE_MOST): Set<string> {
+export function liveFrames(
+  frames: Readonly<Record<string, Box>>,
+  view: Box,
+  margin: number,
+  most = LIVE_MOST,
+  kept: ReadonlySet<string> = new Set(),
+): Set<string> {
   const cx = view.x + view.w / 2;
   const cy = view.y + view.h / 2;
   const away = (box: Box) => {
@@ -131,8 +146,74 @@ export function liveFrames(frames: Readonly<Record<string, Box>>, view: Box, mar
     const dy = Math.max(box.y - cy, 0, cy - (box.y + box.h));
     return Math.hypot(dx, dy);
   };
-  const ranked = [...nearViewport(frames, view, margin)]
-    .map((file) => ({ file, away: away(frames[file]) }))
-    .sort((a, b) => a.away - b.away);
-  return new Set(ranked.slice(0, most).map((one) => one.file));
+  const ranked = (files: Iterable<string>) =>
+    [...files]
+      .map((file) => ({ file, away: away(frames[file]) }))
+      .sort((a, b) => a.away - b.away)
+      .map((one) => one.file);
+  const near = nearViewport(frames, view, margin);
+  const rest = [...kept].filter((file) => frames[file] && !near.has(file));
+  return new Set([...ranked(near), ...ranked(rest)].slice(0, most));
+}
+
+/**
+ * Which of the `wanted` frames (nearest first) may be on the page now: every one that has
+ * `loaded`, and `most` others. One already `loading` keeps its place whatever is nearer, or a pan
+ * would drop pages half loaded and start them again.
+ */
+export function admitted(
+  wanted: readonly string[],
+  loaded: ReadonlySet<string>,
+  loading: ReadonlySet<string>,
+  most = LOADING_MOST,
+): Set<string> {
+  const waiting = wanted.filter((one) => !loaded.has(one));
+  const started = waiting.filter((one) => loading.has(one));
+  const next = waiting.filter((one) => !loading.has(one));
+  return new Set([...wanted.filter((one) => loaded.has(one)), ...[...started, ...next].slice(0, most)]);
+}
+
+/** A curve from one frame to another, and the direction it arrives in (radians), for its head. */
+export interface Arrow {
+  path: string;
+  end: Point;
+  angle: number;
+}
+
+/**
+ * From the side of `from` nearest `to`, to the side of `to` nearest it. Frames side by side are
+ * joined across, frames in different rows down or up, so a line never starts through the screen
+ * it leaves. One further along the same row is reached from under the row: straight across would
+ * run through every screen between them. It dips no lower than `under`, where the next row starts.
+ */
+export function arrow(from: Box, to: Box, under = Infinity): Arrow {
+  const mid = (box: Box) => ({ x: box.x + box.w / 2, y: box.y + box.h / 2 });
+  const a = mid(from);
+  const b = mid(to);
+  const gapX = Math.max(to.x - (from.x + from.w), from.x - (to.x + to.w));
+  const gapY = Math.max(to.y - (from.y + from.h), from.y - (to.y + to.h));
+  const n = (value: number) => Math.round(value * 10) / 10;
+  if (gapY < 0 && gapX > Math.min(from.w, to.w) / 2) {
+    const start = { x: a.x, y: from.y + from.h };
+    const end = { x: b.x, y: to.y + to.h };
+    // The curve reaches three quarters of the way to its handles.
+    const dip = Math.max(start.y, end.y) + Math.min(72, under / 0.75, Math.max(14, gapX * 0.12));
+    return {
+      path: `M${n(start.x)} ${n(start.y)}C${n(start.x)} ${n(dip)} ${n(end.x)} ${n(dip)} ${n(end.x)} ${n(end.y)}`,
+      end,
+      angle: -Math.PI / 2,
+    };
+  }
+  const across = gapX >= gapY;
+  const way = across ? Math.sign(b.x - a.x) || 1 : Math.sign(b.y - a.y) || 1;
+  const start = across ? { x: a.x + (way * from.w) / 2, y: a.y } : { x: a.x, y: a.y + (way * from.h) / 2 };
+  const end = across ? { x: b.x - (way * to.w) / 2, y: b.y } : { x: b.x, y: b.y - (way * to.h) / 2 };
+  const bend = Math.max(24, Math.hypot(end.x - start.x, end.y - start.y) * 0.35);
+  const c1 = across ? { x: start.x + way * bend, y: start.y } : { x: start.x, y: start.y + way * bend };
+  const c2 = across ? { x: end.x - way * bend, y: end.y } : { x: end.x, y: end.y - way * bend };
+  return {
+    path: `M${n(start.x)} ${n(start.y)}C${n(c1.x)} ${n(c1.y)} ${n(c2.x)} ${n(c2.y)} ${n(end.x)} ${n(end.y)}`,
+    end,
+    angle: across ? (way > 0 ? 0 : Math.PI) : way > 0 ? Math.PI / 2 : -Math.PI / 2,
+  };
 }
