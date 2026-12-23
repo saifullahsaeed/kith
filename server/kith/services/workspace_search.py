@@ -338,6 +338,10 @@ def _with_ripgrep(
             hit = _parsed(raw, root, needle)
             if hit is not None:
                 out.append(hit)
+        else:
+            # Its output ended by itself, so let it finish: killing it now would hide the exit code
+            # that says whether it searched at all. The timer still holds it to the budget.
+            proc.wait()
     finally:
         timer.cancel()
         if proc.poll() is None:

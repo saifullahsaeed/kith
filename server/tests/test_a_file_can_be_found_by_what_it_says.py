@@ -169,7 +169,13 @@ class TestStayingInside:
 
 
 class TestRipgrepIsReadNotTrusted:
-    """The ripgrep path's parsing, run against a stand-in binary so it is tested on any machine."""
+    """The ripgrep path's parsing, run against a stand-in binary so it is tested on any machine.
+
+    These give the search longer than a person would wait. macOS checks a script it has never run
+    before, and on a busy machine that check alone can outlast the real budget.
+    """
+
+    PATIENT = 30.0
 
     def _stub(self, tmp_path: Path, lines: list[dict], code: int = 0) -> str:
         script = tmp_path / "rg"
@@ -198,7 +204,7 @@ class TestRipgrepIsReadNotTrusted:
             ],
         )
         monkeypatch.setattr(workspace_search, "_ripgrep", lambda: rg)
-        found = search("needle")
+        found = search("needle", budget=self.PATIENT)
         assert found.engine == "rg"
         assert kinds(found) == [("content", "src/retry.py", 7)]
         assert found.results[0]["text"] == "hello Needle"
@@ -214,7 +220,7 @@ class TestRipgrepIsReadNotTrusted:
             ],
         )
         monkeypatch.setattr(workspace_search, "_ripgrep", lambda: rg)
-        assert search("needle").results == []
+        assert search("needle", budget=self.PATIENT).results == []
 
     def test_a_ripgrep_that_will_not_run_falls_back_to_python(self, folder, monkeypatch, tmp_path):
         monkeypatch.setattr(workspace_search, "_ripgrep", lambda: str(tmp_path / "no-such-rg"))
@@ -225,7 +231,19 @@ class TestRipgrepIsReadNotTrusted:
     def test_a_ripgrep_that_errors_with_nothing_falls_back_to_python(self, folder, monkeypatch, tmp_path):
         rg = self._stub(tmp_path, [], code=2)
         monkeypatch.setattr(workspace_search, "_ripgrep", lambda: rg)
-        found = search("def backoff")
+        found = search("def backoff", budget=self.PATIENT)
+        assert found.engine == "python"
+        assert kinds(found) == [("content", "src/retry.py", 3)]
+
+    def test_one_that_goes_quiet_before_it_fails_still_counts_as_failed(self, folder, monkeypatch, tmp_path):
+        """Its output ends a moment before it exits, and the exit code is what says it failed."""
+        slow = tmp_path / "rg"
+        slow.write_text(
+            f"#!{sys.executable}\nimport os, sys, time\nos.close(1)\ntime.sleep(0.3)\nos._exit(2)\n"
+        )
+        slow.chmod(slow.stat().st_mode | stat.S_IEXEC)
+        monkeypatch.setattr(workspace_search, "_ripgrep", lambda: str(slow))
+        found = search("def backoff", budget=self.PATIENT)
         assert found.engine == "python"
         assert kinds(found) == [("content", "src/retry.py", 3)]
 
