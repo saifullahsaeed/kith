@@ -10,12 +10,11 @@ live frame. He compares them, clicks through the linked ones, turns the levers y
 points at an element and leaves stickies — and all of that comes back to you as the next brief. That is what this is for: the loop where you draft screens, he shows you what is
 wrong by pointing at it, and you build the thing he settled on.
 
-**The rest of this skill is in two halves, and the second one is the one that gets skipped.**
-The format below is what makes a screen *draw*. It says nothing at all about whether the screen
-is any good, and a screen can satisfy every rule in it — every colour a token, every gap on the
-scale, every contrast ratio passing — and still look like nothing anybody chose. Judgment is the
-other half, and it comes first, because it is a decision about what to draw rather than a rule
-about how to write it down.
+**This skill is how to draw a screen. What makes one any good is in `building-a-screen`: read that
+too, before the plan.** A drawing can satisfy every rule here — every colour a token, every gap on
+the scale, every contrast ratio passing — and still look like nothing anybody chose. That skill is
+the same for a drawing and for the running app, so it is written once, there. It comes by itself
+with a real screen's file and not with an artboard, so for a drawing you open it.
 
 ## Decide whether it is a mockup at all
 
@@ -71,8 +70,7 @@ same idea is `<dc-import>` (see the format below): a part is a sibling component
 **The conventions are the house style.** Density, what the brand does and does not do, where the
 primary action goes, decisions already argued out. They are prose because that is the shape
 judgment comes in. Follow them; they outrank your own taste on this product, and where they
-contradict the section below on what makes a screen look designed, they win — they are specific
-and it is general.
+contradict `building-a-screen`, they win — they are specific and it is general.
 
 **When a part or a rule turns out to belong to the product, put it back.**
 
@@ -93,11 +91,11 @@ travels with it. It is saved as `.kith/design/components/card.metric.html`.
 
 The trigger for a component is the second screen: the first time you need a card you draw one,
 the second time you need the same card it is a part — add it, then replace the first screen's
-copy too, so there is one card and not two. The trigger for a convention is the second
-correction: when he tightens the same gap or moves the same button twice, that is not a note
-about this screen, it is a rule about this product, and writing it down is the only thing that
-stops you re-learning it next week. Merging is the default, so adding one part does not disturb
-the rest.
+copy too, so there is one card and not two. The trigger for a convention is a correction: when he
+tightens a gap or moves a button, ask whether the next screen would get it wrong the same way. If
+it would, that is not a note about this screen, it is a rule about this product, and writing it
+down is the only thing that stops you re-learning it next week. Merging is the default, so adding
+one part does not disturb the rest.
 
 **There is no system yet?** Then if this product is getting more than one screen, write one
 before you draw: the palette, the type roles, the spacing scale. Four to six colours and three
@@ -142,65 +140,9 @@ should go into the system afterwards.
 
 **Then read the plan back and ask two questions.** First: would I have written this same plan
 for any other product in this industry? Every part where the answer is yes is a default rather
-than a decision. Second: does anything here contradict the conventions? Change those parts, say
-in one line what you changed and why, and only then write the HTML.
-
-## What makes a screen look designed
-
-These are the things that separate a screen someone chose from a screen that assembled itself.
-None of them are enforced by anything; all of them are visible at a glance.
-
-**Space does the grouping, and it has to be unequal.** The single most common reason a screen
-reads as flat is that every gap in it is the same number. Things that belong together sit
-closer than things that do not — if the gap inside a card is 12, the gap between cards is 24 and
-the gap between sections is 48. Two adjacent values do not group anything; you need a clear
-step. When a screen feels undesigned and you cannot say why, this is usually it.
-
-**Spend boldness in one place.** One element is the memorable thing — a headline, a number, an
-image, one block of colour. Everything around it stays quiet and disciplined. A screen with
-three bold moves has none, because they cancel. Before you attach it, find the one accessory to
-remove.
-
-**Hierarchy is several signals at once, on one thing.** The important element gets size *and*
-weight *and* colour *and* the space around it. The unimportant ones get none of those — not a
-smaller version of each. Most weak screens apply a little emphasis to everything.
-
-**Structure carries information.** A border, a divider, a rule, an eyebrow, a number — each
-should tell the reader something true about the content. A divider means these are separate
-things. Numbered markers mean this is a sequence; if the content is not a sequence, they are
-decoration wearing a uniform. Before adding a structural device, say what it tells someone.
-
-**Write the real words.** Placeholder copy makes a design look generic faster than any colour
-choice. Name things the way the user would say them, not the way the system stores them. A
-button says what happens — "Save changes", not "Submit" — and the same action keeps that name
-through the whole flow, so a "Publish" button produces a "Published" toast. Empty states are an
-invitation to act, and errors say what went wrong and what to do, without apologising.
-
-**Draw the states the screen actually has.** A list screen with no empty state, a form with no
-error, a table with three tidy rows of perfect-length text — those are the parts a mockup
-usually skips and the parts the build always needs. One realistic long name, one wrapped line,
-one error, one empty state. It will look worse and be far more useful.
-
-## Check the plan against the defaults
-
-These are the moves that show up regardless of subject. Each is legitimate for *some* brief — if
-the brief asks for one, give them it. What you should not do is spend a free choice on one.
-Where the brief leaves an axis open, the tells to watch for on this surface are:
-
-1. **One gap value everywhere.** 16 between everything, so nothing groups. The flex tell.
-2. **The card kit.** Content chopped into identical rounded panels, one radius on everything
-   regardless of hierarchy, the same soft shadow under each.
-3. **Three in a row** for content that is not three of a kind.
-4. **Template chrome.** A tracked-out ALL-CAPS eyebrow above every heading; meta joined with
-   middle dots (`A · B · C`); `WORD — fragment` with a spaced em dash; `→` appended to button and
-   link text; a monospace face for small labels.
-5. **One accented word** in a headline, in italic or bold or the accent colour.
-6. **The accent everywhere,** so nothing is accented.
-7. **Numbered markers** (01 / 02 / 03) on content that is not a sequence.
-8. **The system applied flat** — every colour at its named default, no tint, no depth, nothing
-   that suggests the palette was looked at rather than enumerated.
-
-Where the brief pins a direction, follow it exactly; the brief's own words always win.
+than a decision; `building-a-screen` lists the usual ones. Second: does anything here contradict
+the conventions? Change those parts, say in one line what you changed and why, and only then write
+the HTML. Where the brief pins a direction, follow it exactly; its own words always win.
 
 ## On the canvas
 
@@ -251,8 +193,8 @@ lets him click through the flow with Play.
 **What comes back.** His stickies, the tweaks he saved, an element he picked and any frame that
 failed to draw arrive at the head of his message as an `[On the canvas …]` line, and `canvas`
 read lists what changed since you last looked. A pick names the element: change that one. A saved
-tweak is a decision: keep it. A correction he makes twice belongs to the product: put it into the
-conventions or the inventory with `design` update. Then build the thing he left you, not the
+tweak is a decision: keep it. A correction the next screen would need too belongs to the product:
+put it into the conventions or the inventory with `design` update. Then build the thing he left you, not the
 thing you drew.
 
 To put a canvas in front of him again, `open` it, or `focus` one artboard. Never paste a screen

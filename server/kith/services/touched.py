@@ -73,11 +73,12 @@ def record(path: Path, tool_name: str, arguments: dict, result: object = None) -
     recognise. None of those are errors, and none of them should be able to fail a tool call
     that has already run — this is bookkeeping about the call, not part of it.
     """
-    action = _ACTIONS.get(tool_name)
+    house_rules = _conventions(tool_name, arguments or {}, result)
+    action = "wrote" if house_rules else _ACTIONS.get(tool_name)
     conversation_id = session_context.current()
     if not action or not conversation_id:
         return
-    wanted_all = _paths(tool_name, arguments or {})
+    wanted_all = house_rules or _paths(tool_name, arguments or {})
     changed: list[str] = []
     extents = _extents(result, wanted_all) if action == "read" else [""] * len(wanted_all)
     for wanted, extent in zip(wanted_all, extents, strict=True):
@@ -94,6 +95,17 @@ def record(path: Path, tool_name: str, arguments: dict, result: object = None) -
     failed = result is None or (isinstance(result, dict) and result.get("error"))
     if changed and not failed:
         evidence.note(conversation_id, "edit", {"paths": changed, "lines": _lines(arguments or {})})
+
+
+def _conventions(tool_name: str, arguments: dict, result: object) -> list[str]:
+    """The design conventions a `design` update wrote, as the write it is.
+
+    The tool picks the project and writes the file itself, beside the system it names in its answer,
+    so without this the record says he never wrote down what he was asked to (`corrections.hold`).
+    """
+    if tool_name != "design" or not arguments.get("conventions") or not isinstance(result, dict):
+        return []
+    return [str(Path(str(result["wrote"])).parent / "conventions.md")] if result.get("wrote") else []
 
 
 def _lines(arguments: dict) -> int:

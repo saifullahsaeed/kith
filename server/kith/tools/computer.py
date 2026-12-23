@@ -418,16 +418,19 @@ def _read_several(wanted: list[str], args: dict):
 
 
 def _with_rules(path: Path, result, wanted: list[str]):
-    """``result`` with the rules of the folders ``wanted`` is in, if this work has not seen them.
+    """``result`` with the rules of the folders ``wanted`` is in, if this work has not seen them,
+    and with how a screen is built here, if one of them is the first screen it has opened.
 
-    See `services/instructions` for what and how often. A refusal goes back untouched: a read
-    that failed has shown nothing, and the rules arrive with the next one that works.
+    See `services/instructions` and `services/design_guide` for what and how often. A refusal goes
+    back untouched: a read that failed has shown nothing, and the rules arrive with the next one
+    that works.
     """
     if isinstance(result, dict) and result.get("error"):
         return result
-    from kith.services import instructions
+    from kith.services import design_guide, instructions
 
     rules = instructions.attach(path, wanted)
+    rules = "\n\n".join(filter(None, (rules, design_guide.attach(path, wanted, rules))))
     if not rules:
         return result
     if isinstance(result, str):
