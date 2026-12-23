@@ -15,6 +15,11 @@ deploy is recognised (`domain/deploys`), and the two are compared at the two mom
 Quiet about what it cannot judge: a project with no tests, changes no test would notice, another
 project's changes.
 
+**What an agent built is part of it** (:func:`hand_up`). The one who deploys is often not the one who
+wrote the code, so a report brings the agent's changes and its runs into its handler's record, in the
+order they happened. Tests that passed in the agent's own copy count for its files, and not as the
+whole suite passing on the merged work: nothing has run that yet.
+
 **What he runs in the background is written down when somebody next asks**, not when it ends. The
 processes that run tests are kept here and looked at by :func:`settle`, which every question below
 starts with. A thread per run would be one more thing that outlives its turn.
@@ -38,7 +43,7 @@ from kith.engine.run import testing
 from kith.engine.run.processes import Background, processes
 from kith.infra import permissions
 from kith.infra import workspace as sandbox
-from kith.infra.workspace import git
+from kith.infra.workspace import git, worktrees
 from kith.kernel import session_context
 from kith.services import evidence
 
@@ -255,8 +260,24 @@ class _Changed:
 
 
 def _newest_edit(conversation_id: str) -> int:
-    last = evidence.last(conversation_id, "edit")
-    return int(last["id"]) if last else 0
+    return max((one["id"] for one in evidence.all_of(conversation_id, "edit", "built")), default=0)
+
+
+def _changes(conversation_id: str) -> list[dict]:
+    """His edits and his agents' work, oldest first. An agent's screens that nobody looked at are
+    handed up as edits too (`services/screens`), and here they are in what it built already."""
+    return [one for one in evidence.all_of(conversation_id, "edit", "built") if not _is_a_screen_of_his(one)]
+
+
+def _is_a_screen_of_his(one: dict) -> bool:
+    return one["kind"] == "edit" and bool(one.get("agent"))
+
+
+def _is_here(path: str, copy: dict) -> bool:
+    """Whether an agent's change to this file is in this folder yet. Asked of the content, as in
+    `services/screens`: however a branch is brought in, the file stops being what the agent began from."""
+    was = str(copy.get("was") or "")
+    return os.path.isfile(path) and (not was or worktrees.blob_of(Path(path)) != was)
 
 
 def _changed(conversation_id: str, projects: Iterable[str], upto: int | None = None) -> list[_Changed]:
@@ -265,11 +286,13 @@ def _changed(conversation_id: str, projects: Iterable[str], upto: int | None = N
     A project is "" when nothing says which one a deploy is for, and then every change counts.
     """
     newest: dict[str, int] = {}
-    for one in evidence.all_of(conversation_id, "edit"):
+    for one in _changes(conversation_id):
         if upto is not None and one["id"] > upto:
             break
+        copies = one.get("copies") or {}
         for path in one.get("paths") or []:
-            newest[str(path)] = one["id"]
+            if path not in copies or _is_here(path, copies[path]):
+                newest[str(path)] = one["id"]
     wanted = set(projects)
     runs = evidence.all_of(conversation_id, "tests")
     found: dict[str, _Changed] = {}
@@ -425,7 +448,7 @@ def _folders(changed: list[_Changed]) -> str:
 
 def _what_ran(runs: list[dict], conversation_id: str) -> str:
     going = [f"`{one.begun.command}` is still running" for one in _running(conversation_id)]
-    said = [f"`{run.get('command')}` ({_scope(run)}, {_result(run)})" for run in runs[-3:]]
+    said = [f"`{run.get('command')}` ({_scope(run)}, {_result(run)}{_by(run)})" for run in runs[-3:]]
     if not said and not going:
         return "Nothing has been tested since."
     ran = f"Tests run since: {', '.join(said)}." if said else ""
@@ -440,6 +463,10 @@ def _scope(run: dict) -> str:
 
 def _result(run: dict) -> str:
     return "passed" if run.get("ok") else "result not seen" if run.get("unclear") else "failed"
+
+
+def _by(run: dict) -> str:
+    return f", run by the agent {run['by']}" if run.get("by") else ""
 
 
 def _running(conversation_id: str) -> list[_Followed]:
@@ -460,7 +487,9 @@ def hold(conversation_id: str) -> Hold | None:
         return None
     last = went[-1]
     out = _changed(conversation_id, last.get("projects") or [""], upto=int(last.get("since", last["id"])))
-    runs = evidence.all_of(conversation_id, "tests")
+    # A run in an agent's own copy was of that agent's work alone.
+    every = evidence.all_of(conversation_id, "tests")
+    runs = [run for run in every if not run.get("copy")]
     left = [
         one
         for one in out
@@ -479,6 +508,8 @@ def hold(conversation_id: str) -> Hold | None:
         said = f"You deployed, and {fact}. Say so in your answer, with what failed."
     else:
         fact = f"the whole test suite has not passed since the last change to {where}"
+        if any(run.get("copy") and _is_whole_for(run, one) for run in every for one in left):
+            fact += " (it ran in an agent's own copy, which is not the merged work)"
         suites = " and ".join(f"`{one}`" for one in sorted({one.suite for one in left}))
         said = (
             f"You deployed, and {fact}. Start it in the background now (the tests of {suites}, all of "
@@ -487,6 +518,91 @@ def hold(conversation_id: str) -> Hold | None:
     # About the deploy, and not about how the suite went: whoever was asked to start it was asked in
     # the same breath to tell the result either way, and a second "say so" after they have is nagging.
     return Hold("tested", said, about=str(last["id"]), report=f"Deployed, and {fact}.")
+
+
+# ── what an agent built ───────────────────────────────────────────────────────
+
+
+def hand_up(agent: dict) -> None:
+    """Put what an agent changed, and the tests it ran, in its handler's record when it reports.
+
+    In the order they happened, because that is what says which change a run was of: the files
+    changed before it are one event, those after it another. ``agent`` is the agent's row. A second
+    report brings only what is new.
+    """
+    mine, handler = str(agent["id"]), str(agent.get("parent_id") or "")
+    if not handler:
+        return
+    settle(mine)
+    up = _GoingUp(agent, mine, handler)
+    here = [one for one in evidence.all_of(handler, "built", "tests") if one.get("agent") == mine]
+    up.placed = [(int(one["upto"]), one["id"]) for one in here if one["kind"] == "built"]
+    told = max((int(one["upto"]) for one in here), default=0)
+    new = [
+        one
+        for one in evidence.all_of(mine, "edit", "built", "tests", after=told)
+        if not _is_a_screen_of_his(one)
+    ]
+    starts = {_started(one) for one in new if one["kind"] == "tests"}
+    waiting: list[dict] = []
+    for one in new:
+        # A run is of what there was when it began, so what changed while it ran is kept apart.
+        if one["kind"] == "tests" or (waiting and any(waiting[-1]["id"] <= at < one["id"] for at in starts)):
+            up.changes(waiting)
+            waiting = []
+        if one["kind"] == "tests":
+            up.run(one)
+        else:
+            waiting.append(one)
+    up.changes(waiting)
+
+
+@dataclass
+class _GoingUp:
+    """One agent's work on its way into its handler's record."""
+
+    agent: dict
+    mine: str
+    handler: str
+    #: The last of the agent's own events in each group of changes, and the event it became.
+    placed: list[tuple[int, int]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        sources = [one for one in str(self.agent.get("agent_source") or "").splitlines() if one.strip()]
+        own = str(self.agent.get("agent_worktree") or "") if self.agent.get("agent_branch") else ""
+        self.copy = Path(own) if own and sources else None
+        self.source = Path(sources[-1]) if sources else Path()
+        self.name = str(self.agent.get("agent_name") or "agent")
+
+    def changes(self, edits: list[dict]) -> None:
+        paths: list[str] = []
+        copies: dict[str, dict] = {}
+        for path in dict.fromkeys(str(path) for one in edits for path in one.get("paths") or []):
+            if self.copy is None:
+                paths.append(path)
+                continue
+            home = str(worktrees.home_of(path, self.copy, self.source))
+            was = worktrees.blob_at(self.copy, str(self.agent.get("agent_base") or ""), Path(path))
+            if was and was == worktrees.blob_of(Path(path)):
+                continue  # put back as it was
+            paths.append(home)
+            copies[home] = {"copy": path, "was": was}
+        if paths:
+            upto = edits[-1]["id"]
+            self._note("built", {"paths": paths, "copies": copies, "upto": upto})
+            made = evidence.last(self.handler, "built")
+            self.placed.append((upto, made["id"] if made else 0))
+
+    def run(self, run: dict) -> None:
+        kept = {
+            key: run[key] for key in ("command", "scope", "ok", "areas", "runner", "unclear") if key in run
+        }
+        since = max((here for theirs, here in self.placed if theirs <= _started(run)), default=0)
+        alone = {"copy": True} if self.copy is not None or run.get("copy") else {}
+        self._note("tests", {**kept, **alone, "since": since, "upto": run["id"]})
+
+    def _note(self, kind: str, detail: dict) -> None:
+        evidence.note(self.handler, kind, {**detail, "by": self.name, "agent": self.mine})
 
 
 # ── whose files these are ─────────────────────────────────────────────────────

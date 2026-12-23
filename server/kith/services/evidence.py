@@ -12,6 +12,8 @@ Kinds, and what each carries:
 * ``look``       ``{"url", "pictures": [paths], "files": [absolute paths], "sizes": [labels]}``
 * ``critique``   ``{"pictures": [paths], "against": [paths], "worst": [sentences], "files": [paths]}``
 * ``tests``      ``{"command", "scope": "whole" | "area" | "narrow", "ok": bool, "areas": [folders]}``
+* ``built``      ``{"paths", "by": name, "agent": its id}``: code an agent changed, handed up with its
+                 report. Its ``tests`` come with it, with the same ``by``
 * ``deploy``     ``{"command"}``
 * ``correction`` ``{"words"}``, and ``"kept": path`` once it was written down as a rule
 * ``held``       ``{"key", "about"}``: what `finishing` has already said

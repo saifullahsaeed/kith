@@ -42,7 +42,7 @@ from kith.infra.workspace import worktrees
 from kith.infra.workspace.base import WorkspaceError
 from kith.infra.workspace.paths import base_dir, root
 from kith.kernel import changes, live_turns, session_context, turns
-from kith.services import conversations, finishing, screens, steering, touched, tuning
+from kith.services import conversations, finishing, screens, steering, tested, touched, tuning
 from kith.services.turn import stop as turn_stop
 from kith.settings import AGENT_DB_PATH
 
@@ -677,10 +677,11 @@ def _report(found: dict, *, stopped: bool, failed: str) -> None:
     # From the record, not from what it says of itself: what it left unsettled, for its handler to
     # settle. And before the post, since the mail can start the handler's turn at once.
     notes += finishing.for_report(conversation_id)
-    try:
-        screens.hand_up(found)
-    except Exception:
-        log.exception("could not hand up the screens agent %s never looked at", conversation_id)
+    for part in (screens, tested):
+        try:
+            part.hand_up(found)
+        except Exception:
+            log.exception("could not hand up what agent %s left to its handler", conversation_id)
     body = said or "(It ended its turn without saying anything.)"
     if notes:
         body += "\n\n---\n" + "\n".join(notes)
