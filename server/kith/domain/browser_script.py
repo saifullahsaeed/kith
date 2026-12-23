@@ -152,6 +152,7 @@ FUNCTIONS: dict[str, tuple[str, ...]] = {
         "baseline",
         "ignore",
         "update",
+        "files",
     ),
     "resize": ("size", "width", "height", "preset", "ratio"),
     "back": (),
@@ -399,6 +400,10 @@ class Picture:
     changed: str = ""
     #: Just kept as the one to hold later ones to: worth seeing once, even when all went well.
     kept: bool = False
+    #: The page it is of, the files that page says drew it, and the ones the script says it shows.
+    url: str = ""
+    drawn_by: list[str] = field(default_factory=list)
+    shows: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -1174,6 +1179,7 @@ class _Walker:
         baseline=None,
         ignore=None,
         update=False,
+        files=None,
     ):
         args: dict = {"whole": bool(whole), "labels": bool(labels), **({"full": True} if full else {})}
         named = ""
@@ -1203,6 +1209,11 @@ class _Walker:
             raise ScriptError(
                 line, 'ignore and update go with baseline: look(baseline="home", ignore=["#clock"])'
             )
+        shows = [files] if isinstance(files, str) else files or []
+        if not isinstance(shows, list) or not all(isinstance(one, str) for one in shows):
+            raise ScriptError(line, 'files is a list of the changed files it shows: ["src/Page.tsx"]')
+        if shows:
+            args["files"] = shows
         said_as = f"look{' at ' + _quote(named) if named else ''}{f' against {baseline}' if baseline else ''}"
         answer = self._act(line, "look", args, said_as)
         shots = answer.get("pictures")
@@ -1235,6 +1246,9 @@ class _Walker:
                     label=label,
                     changed=str(shot.get("changed") or ""),
                     kept=shot.get("baseline") == "kept",
+                    url=str(answer.get("url") or ""),
+                    drawn_by=[str(one) for one in shot.get("drawn_by") or answer.get("drawn_by") or []],
+                    shows=shows,
                 )
             )
             # What differs is what the script stops for, and is said there.

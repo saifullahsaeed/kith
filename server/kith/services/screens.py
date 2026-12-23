@@ -15,7 +15,10 @@ page about a look afterwards:
 * what no page ever names: the stylesheets and the `index.html` of the app that was looked at;
 * what he says it shows (`files` on the look), for a page that names nothing: a production build, a
   template a server filled in. Only files on the unseen list count, or one look could be said to
-  show anything.
+  show anything;
+* for a picture he opened by its path (:func:`opened`), the drawing it is named after; and when it
+  is named after none, a screenshot from a script of his own, every app screen changed before it was
+  taken. Nothing says which page that one is of.
 
 **An agent's unseen screens become its handler's** (:func:`hand_up`), under the paths they have in
 the handler's folder. Until its branch is merged the handler's own copy still has the old screen, so
@@ -33,6 +36,7 @@ import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
+from datetime import datetime
 from functools import cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -53,6 +57,11 @@ _SHELLS = frozenset({"index.html", "app.html"})
 #: What makes a package an app that is opened by itself, rather than a part of one that is.
 _SERVED = ("index.html", "public/index.html", "next.config.js", "next.config.mjs", "next.config.ts")
 
+#: Another drawing mounted in this one: `<dc-import name="legal">` is `legal.dc.html` beside it.
+_PART = re.compile(r"""<dc-import\b[^>]*\bname\s*=\s*["']([\w./-]+)["']""")
+#: Folders of pictures an app is made with, which are not pictures of it.
+_ASSETS = frozenset({"public", "static", "assets", "images", "img", "icons"})
+
 #: Any sign that a script file writes markup: a closing tag, a self-closed one, or the call itself.
 #: A `.tsx` with none of them is a hook, a type or a list of settings, and no page can show it.
 _MARKUP = re.compile(r"</|/>|\bcreateElement\b")
@@ -69,6 +78,8 @@ class _Change:
     #: The id of the last edit, and of the last look that covered it: 0 when there was none.
     edited: int
     seen: int
+    #: When the last edit was, as the record has it.
+    at: str
     #: The agent whose work it is, and its own copy of the file, when an agent handed it up.
     agent: str = ""
     copy: str = ""
@@ -152,7 +163,7 @@ def looked(
     shown = [one for one in changes if any(_is(name, one) for name in drawn)]
     named, wrong = _named(shows, changes)
     if page:
-        shown += [one for one in changes if _is_on(Path(page), one)]
+        shown += _on_page(Path(page), changes)
         here.append(page)
     elif not drawn and _is_local(url):
         shown += _served_as(url, changes)
@@ -178,6 +189,18 @@ def looked(
             f"`files` naming it: {_listed(pages)}."
         )
     return ""
+
+
+def opened(conversation_id: str, pictures: Iterable[str]) -> None:
+    """Record pictures he was shown from their files as looks at what they show, when they do."""
+    for picture in pictures:
+        file = Path(picture)
+        waiting = [one for one in _waiting(conversation_id) if _made_since(file, one)]
+        shown = _pictured(file, waiting)
+        if shown:
+            files = list(dict.fromkeys(one.path for one in shown))
+            detail = {"url": "", "pictures": [str(file)], "files": files, "sizes": []}
+            evidence.note(conversation_id, "look", detail)
 
 
 # --------------------------------------------------------------------------- #
@@ -207,7 +230,7 @@ def _changes(conversation_id: str) -> list[_Change]:
                 continue  # an agent's work that was thrown away, so what came before it stands
             edits.pop(key(path), None)
             edits[key(path)] = _Change(
-                path, file, one["id"], 0, str(one.get("agent") or ""), str(held.get("copy") or "")
+                path, file, one["id"], 0, one["at"], str(one.get("agent") or ""), str(held.get("copy") or "")
             )
     return [replace(one, seen=looks.get(same, 0)) for same, one in edits.items() if _draws(one.file)]
 
@@ -405,15 +428,47 @@ def _named(shows: Iterable[str], changes: list[_Change]) -> tuple[list[_Change],
     return found, " ".join(wrong)
 
 
-def _is_on(page: Path, change: _Change) -> bool:
-    """Whether a page opened from its file shows this: itself, or a file beside it that it names."""
-    if _key(change.file) == _key(page):
-        return True
+def _on_page(page: Path, changes: list[_Change]) -> list[_Change]:
+    """The changed files a page drawn from its file shows: itself, the parts it is made of, and the
+    files beside it that any of them names."""
+    parts: dict[str, str] = {}
+    left = [page]
+    while left and len(parts) < MAX_FILES:
+        file = left.pop()
+        if _key(file) in parts:
+            continue
+        try:
+            parts[_key(file)] = file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        left += [file.parent / f"{name}.dc.html" for name in _PART.findall(parts[_key(file)])]
+    beside = str(Path(_key(page)).parent) + os.sep
+    return [
+        one
+        for one in changes
+        if _key(one.file) in parts
+        or (_key(one.file).startswith(beside) and any(one.file.name in text for text in parts.values()))
+    ]
+
+
+def _pictured(picture: Path, waiting: list[_Change]) -> list[_Change]:
+    """The changed files a picture he opened by its path is of."""
+    checked = re.fullmatch(r"(.+)-\d+", picture.stem)  # check_design.py: `sign-in.dc-390.png`
+    if checked:
+        drawn = [one for one in waiting if one.file.suffix == ".html" and one.file.stem == checked[1]]
+        # Two boards of one name are told apart by the folder their pictures were put in.
+        drawn = [one for one in drawn if one.file.parent.name == picture.parent.name] or drawn
+        if drawn or checked[1].endswith(".dc"):
+            return [shown for one in drawn for shown in _on_page(one.file, waiting)]
+    if any(part in _ASSETS for part in picture.parts):
+        return []
+    return [one for one in waiting if not screen_files.is_artboard(one.path)]
+
+
+def _made_since(picture: Path, change: _Change) -> bool:
     try:
-        if not change.file.resolve().is_relative_to(page.resolve().parent):
-            return False
-        return change.file.name in page.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        return picture.stat().st_mtime >= datetime.fromisoformat(change.at).timestamp()
+    except (OSError, ValueError):
         return False
 
 

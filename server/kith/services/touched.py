@@ -37,7 +37,7 @@ from kith.infra import workspace
 from kith.infra.db import repositories as repo
 from kith.infra.workspace.git import project_of
 from kith.kernel import session_context
-from kith.services import evidence
+from kith.services import evidence, screens
 
 #: Which tools touch a file, and what to call what they did. `read` and `wrote` rather than
 #: the tool names: the manifest is read by a model deciding whether to open something again,
@@ -91,9 +91,25 @@ def record(path: Path, tool_name: str, arguments: dict, result: object = None) -
             continue
         if action != "read":
             changed.append(str(resolved))
+    if action == "read":
+        try:
+            screens.opened(conversation_id, _pictures(result))
+        except Exception:
+            pass  # as above: the read has happened, whatever could not be noted about it
     failed = result is None or (isinstance(result, dict) and result.get("error"))
     if changed and not failed:
         evidence.note(conversation_id, "edit", {"paths": changed, "lines": _lines(arguments or {})})
+
+
+def _pictures(result: object) -> list[str]:
+    """The files among what a read returned that he was shown as pictures. Not one the browser took:
+    the look that took it is on the record already, with the page it is of."""
+    if not isinstance(result, dict):
+        return []
+    several = result.get("images")
+    shown = several if isinstance(several, list) else [result] if result.get("image") else []
+    files = [workspace.resolve(str(one["path"])) for one in shown if one.get("path")]
+    return [one for one in files if not Path(one).is_relative_to(workspace.internal() / "browser")]
 
 
 def _lines(arguments: dict) -> int:
