@@ -233,6 +233,18 @@ TUNABLES: tuple[Tunable, ...] = (
         group="context",
         kind="text",
     ),
+    Tunable(
+        key="critic_model",
+        env="KITH_CRITIC_MODEL",
+        label="Model that judges screens",
+        help="Looks at pictures of a screen he has built and names the worst things about how it "
+        "looks, knowing nothing else about it. Blank means the conversation's own model. It has to "
+        "be one that can see pictures; name one here if the model he thinks with cannot, or his "
+        "screens go unjudged.",
+        default="",
+        group="context",
+        kind="text",
+    ),
     # `stop_after_delegating` stood here and is gone with the mechanism it drove — see the long
     # note in `services/agent_loop` where the `delegated` latch used to be. Short version: it
     # dated from when a conversation was an intake desk, it contradicted the chat directive

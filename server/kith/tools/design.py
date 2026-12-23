@@ -18,6 +18,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from kith.domain.tooling import many
+from kith.kernel import session_context
+from kith.services import critic
 from kith.services import design_system as systems
 from kith.tools import actions
 from kith.tools.params import BOOL, INT, LIST_STR, STR
@@ -165,7 +168,6 @@ def update_design_system(path: Path, args: dict):
 
 
 def find_icons(path: Path, args: dict) -> dict[str, Any]:
-    from kith.domain.tooling import many
     from kith.services import icons
 
     wanted = [one.strip() for one in many(args, "names", "name") if one and one.strip()]
@@ -201,10 +203,26 @@ def find_icons(path: Path, args: dict) -> dict[str, Any]:
     }
 
 
+def critique(path: Path, args: dict) -> dict[str, Any]:
+    """Finished screens, judged from their pictures by someone who has not seen the work.
+
+    An action here and not a skill, for the reason at the top of this file. What it does is in
+    `services/critic`, which also asks for it before the work is called done.
+    """
+    return critic.critique(
+        session_context.current(),
+        many(args, "pictures", "picture"),
+        many(args, "against", "compare"),
+        str(args["asked"]),
+        _project(path, args),
+    )
+
+
 _DS_ACTIONS = {
     "read": (read_design_system, ()),
     "update": (update_design_system, ()),
     "icons": (find_icons, ("names",)),
+    "critique": (critique, ("pictures", "asked")),
 }
 actions.MERGED.add("design")
 
@@ -216,7 +234,8 @@ _SHOW_NOTE = "`design` show is now `canvas` open — same job, so this ran as th
     "design",
     (
         "Designing screens. `read` / `update`: the project's design system. `icons`: finished "
-        "inline SVG icons for a screen, several at once by what each is for. The screens "
+        "inline SVG icons for a screen, several at once by what each is for. `critique`: fresh "
+        "eyes on a finished screen. The screens "
         "themselves go on a `canvas`, beside the chat.\n\n`read`: this project's design system — colours, type, spacing, "
         "radii, fonts, the inventory of components, and its conventions; read it before drawing "
         "a screen, and compose from the inventory. `update`: when a value or part belongs to the "
@@ -226,13 +245,30 @@ _SHOW_NOTE = "`design` show is now `canvas` open — same job, so this ran as th
         '"calendar", "inbox"] — and each comes back as the best match plus alternatives by '
         "name. One consistent set (Lucide), coloured by the surrounding text. Use these instead "
         "of Unicode symbols (⌂ ▦ ☰ ✚) or hand-written path data, which render in whatever font "
-        "the machine has and never match each other."
+        "the machine has and never match each other. `critique`: somebody who has not seen the "
+        "work, its code or this chat judges how screens look from `pictures` of them, an app's or "
+        "a canvas's, and names at most three things: where, what is wrong, what to change, and "
+        "whether it must be fixed. Use it once the screens are built and you have looked at them."
     ),
     {
         "action": actions.action(_DS_ACTIONS, "What to do."),
         "project": {
             **INT,
             "description": "read / update: which project. Leave it out for this conversation's.",
+        },
+        "pictures": {
+            **LIST_STR,
+            "description": "critique: paths of the pictures to judge, as they are now — the ones a "
+            "`browser` look gave you.",
+        },
+        "against": {
+            **LIST_STR,
+            "description": "critique: pictures of finished screens of the same product, to compare "
+            "with. Worth taking one: most of what is wrong with a new page is that it does not match.",
+        },
+        "asked": {
+            **STR,
+            "description": "critique: what your person asked for, in their own words, not yours.",
         },
         "name": {**STR, "description": "update: the system's name, usually the product's."},
         "colors": {
@@ -282,7 +318,7 @@ def _show_on_a_canvas(path: Path, args: dict):
     as a temporary canvas (`aliases.show_as_canvas`).
 
     Forwarded here rather than by `aliases.RETIRED`, which only redirects a name nothing is
-    registered under — and `design` still is, for `read`, `update` and `icons`.
+    registered under — and `design` still is, for everything in `_DS_ACTIONS`.
     """
     from kith.tools import aliases, registry
 

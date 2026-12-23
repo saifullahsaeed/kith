@@ -327,9 +327,9 @@ def _last_round(conversation_id: str) -> dict | None:
     """
     found: dict = {}
     for entry in conversations.read(conversation_id):
-        # A fold's call is billed and recorded like a round, but "the last round" on the meter
-        # means the last request the conversation itself made.
-        if entry.get("type") == "stats" and entry.get("purpose") != "fold":
+        # A fold's call, or a screen critic's, is billed and recorded like a round, but "the last
+        # round" on the meter means the last request the conversation itself made.
+        if entry.get("type") == "stats" and not entry.get("purpose"):
             found = entry.get("stats") or {}
     if not found:
         return None

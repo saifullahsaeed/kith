@@ -495,9 +495,10 @@ def full_messages(conversation_id: str) -> list[dict]:
             if answered:
                 out.append({"role": "assistant", "content": answered})
             out.append({"role": "system", "content": str(entry.get("text") or ""), "_directive": True})
-        elif kind == "stats" and entry.get("purpose") != "fold":
-            # A fold's own call is recorded as a `stats` line too, and it is not a round of this
-            # turn: nothing the turn said belongs to it.
+        elif kind == "stats" and not entry.get("purpose"):
+            # A fold's own call is recorded as a `stats` line too, and so is a screen critic's, which
+            # lands between a call and its answer. Neither is a round of this turn: nothing the turn
+            # said belongs to it.
             preamble, said = "".join(said).strip(), []
         elif kind == "tool_call":
             call_id = str(entry.get("id") or "")
