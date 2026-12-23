@@ -53,9 +53,8 @@ def _edit(chat: str, lines: int, *paths: str) -> None:
 
 
 def _judged(chat: str, *worst: str, **more) -> None:
-    evidence.note(
-        chat, "critique", {"pictures": [], "against": [], "worst": list(worst), "files": [], **more}
-    )
+    said = {"pictures": [], "against": [], "worst": list(worst), "must": len(worst), "files": []}
+    evidence.note(chat, "critique", {**said, **more})
 
 
 class TestWhenItIsAsked:
@@ -181,6 +180,14 @@ class TestAfterACritique:
         _edit(chat, 3)
         again = critic.hold(chat)
         assert again is not None and again.blocks and "asked for changes" in again.said
+
+    def test_small_things_are_not_worth_a_second_look(self, db, chat, seen):
+        """On a finished page it still found something each time, a date that wrapped, and every look
+        is a minute the person waits."""
+        _edit(chat, 60)
+        _judged(chat, "the Checked column: the date wraps. widen it.", must=0)
+        _edit(chat, 40)
+        assert critic.hold(chat) is None
 
     def test_the_second_ask_is_not_swallowed_as_the_first_one_again(self, db, chat, seen):
         _edit(chat, 60)

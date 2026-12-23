@@ -63,6 +63,12 @@ MOST_BYTES = 4_500_000
 #: `output_ceiling` adds what thinking needs on top.
 ANSWER_TOKENS = 8_000
 
+#: How hard it thinks, whatever the conversation is set to. Measured 2026-12-23 on the page this was
+#: built after: at `max` it named the missing padding in 4 of 4 tries, for 5 to 11 cents and one to two
+#: minutes each; at `low` it named the same fault first, for 1 cent in 9 seconds, and found one small
+#: thing on a finished page instead of three.
+EFFORT = "low"
+
 #: How a `stats` line in the transcript says it was the critic's and not one of the turn's rounds.
 PURPOSE = "critique"
 
@@ -105,6 +111,9 @@ What is not a fault:
 decoration, illustration, shadow, gradient or movement. The better change usually takes something away, \
 lines something up or gives it room.
 - Anything the person asked for, or the project's own rules call for. Those win over your view.
+- What every page of the product shares and this work did not touch: the navigation down the side, the \
+bar across the top, the way its tabs are drawn. Judge what is new on the screen.
+- A few pixels nobody would see without measuring.
 - Where a picture ends. It may be one part of a page or stop at the bottom of a window: content that \
 runs on past the edge of the picture itself is not cut off.
 - What the data says, and data that is plainly made up for a test. Judge how it is shown.
@@ -350,6 +359,7 @@ def critique(
             "pictures": paths,
             "against": [str(one["path"]) for one in compared],
             "worst": [one.sentence for one in verdict.worst],
+            "must": sum(one.must_fix for one in verdict.worst),
             "files": _files_shown(conversation_id, paths) or list(batch.files),
             # Kept with the failure, or a provider that is down would hold the work for as long as it is.
             **({"failed": verdict.failed} if verdict.failed else {}),
@@ -388,7 +398,7 @@ def _told(verdict: Verdict, paths: list[str], batch: _Batch) -> dict:
     out["verdict"] = f"{len(worst)} to change, {must or 'none'} of which must be fixed."
     then = (
         "This was the last look for this piece of work: open the fixed screen yourself, and finish."
-        if batch.over or batch.looks + 1 >= MOST_LOOKS
+        if batch.over or batch.looks + 1 >= MOST_LOOKS or not must
         else "Then look at the fixed screen and call this once more with the new pictures."
     )
     out["next"] = (
@@ -423,6 +433,7 @@ def _config(conversation_id: str) -> Config:
         model=model,
         system="",
         num_predict=ANSWER_TOKENS,
+        effort=EFFORT,
         session_id=frozen.install_session_id(),
     )
 
@@ -599,8 +610,11 @@ def _batch(conversation_id: str) -> _Batch:
         looks += 1
         # With nothing of his changed before it, it judged somebody else's screen, and there is no
         # fix of his to look at again.
-        asked = bool(event.get("worst")) and bool(lines)
-        if event.get("failed") or looks >= MOST_LOOKS:
+        # Nor for the small things: only what had to be fixed is worth showing again.
+        asked = bool(event.get("must")) and bool(lines)
+        # Small things only: he may fix them, and the fixes are not a new piece of work to judge.
+        small = bool(event.get("worst")) and not event.get("must")
+        if event.get("failed") or small or looks >= MOST_LOOKS:
             settled |= batch
             since, asked = at, False
         if not asked:

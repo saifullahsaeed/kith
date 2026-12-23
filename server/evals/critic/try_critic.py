@@ -9,7 +9,7 @@ evidence. Every run without `--dry-run` is a paid request, one for each `--times
         --picture new-page.png [--picture new-page-phone.png] [--against finished-page.png] \\
         [--conventions path/to/conventions.md] [--effort low] [--times 3] [--dry-run]
 
-LIVE_DATA is the data folder of a Kith that has a connection set up. The endpoint, key and effort are
+LIVE_DATA is the data folder of a Kith that has a connection set up. The endpoint and key are
 read from its `config.db`, and the key is never printed.
 
 What to look for, in this order: does it find the fault you can see; is "where" a place you can put a
@@ -41,7 +41,7 @@ def main() -> int:
     ask.add_argument("--against", action="append", default=[], type=Path, help="a finished screen beside it")
     ask.add_argument("--asked", required=True, help="what the person asked for, in their words")
     ask.add_argument("--conventions", type=Path, help="the project's conventions.md")
-    ask.add_argument("--effort", default=None, help="how hard to think; the settings' own when left out")
+    ask.add_argument("--effort", default=None, help="how hard to think; the critic's own when left out")
     ask.add_argument("--times", type=int, default=1, help="how many times to ask")
     ask.add_argument("--dry-run", action="store_true", help="print what would be sent, and send nothing")
     given = ask.parse_args()
@@ -78,7 +78,7 @@ def main() -> int:
         num_predict=critic.ANSWER_TOKENS,
         system="",
         think=bool(stored.get("think", True)),
-        effort=str(stored.get("effort") or "") if given.effort is None else given.effort,
+        effort=critic.EFFORT if given.effort is None else given.effort,
         base_url=str(stored.get("base_url") or "").rstrip("/"),
         api_key=str(stored.get("api_key") or ""),
         session_id="kith-critic-eval",

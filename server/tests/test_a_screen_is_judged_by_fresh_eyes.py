@@ -287,6 +287,11 @@ class TestTheVerdict:
         assert out["worst"][0]["picture"].endswith("logs.png")
         assert "once more" in out["next"], "a critique that asked for changes is followed by one more"
 
+    def test_small_things_alone_are_not_followed_by_another_look(self, db, chat, answers):
+        answers.text = json.dumps({"worst": [{**ONE, "must_fix": False}]})
+        out = _asked(chat, db)["result"]
+        assert "once more" not in out["next"] and "last look" in out["next"]
+
     def test_it_is_on_the_record(self, db, chat, answers, folder):
         evidence.note(chat, "edit", {"paths": ["/p/Logs.tsx", "/p/words.ts"], "lines": 80})
         evidence.note(
@@ -370,6 +375,13 @@ class TestWhoJudges:
         tuning.apply({"critic_model": "other/eye"})
         _asked(chat, db)
         assert answers.sent[-1]["config"].model == "other/eye"
+
+    def test_it_does_not_think_as_hard_as_the_conversation_is_set_to(self, db, chat, answers, monkeypatch):
+        """At `max` one look took one to two minutes and ten cents, and saw what `low` saw in nine
+        seconds."""
+        monkeypatch.setattr(critic, "default_config", lambda: _config(effort="max"))
+        _asked(chat, db)
+        assert answers.sent[-1]["config"].effort == "low"
 
     def test_a_named_critic_judges_for_a_model_that_cannot_see(self, db, chat, answers, monkeypatch):
         monkeypatch.setattr(critic, "model_capabilities", lambda: {"images": False})
