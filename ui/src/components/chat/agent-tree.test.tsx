@@ -181,7 +181,9 @@ describe("the fold under a chat in the sidebar", () => {
     const calls = server();
     render(<AgentsUnder item={chat} indent={8} open={false} onToggle={() => {}} activeId="" onOpen={() => {}} />);
 
-    expect(screen.getByRole("button", { expanded: false })).toHaveTextContent("3 agents · 2 working");
+    const count = screen.getByRole("button", { expanded: false });
+    expect(count).toHaveAccessibleName("3 agents · 2 working");
+    expect(count).toHaveTextContent(/^3$/);
     expect(calls).toEqual([]);
   });
 

@@ -2,8 +2,9 @@
  * The canvas, as the chat's column shows it: a thin chrome over the board.
  *
  * The chrome answers four questions, once each: which canvas this is (and the way to another),
- * which page, how far in, and how wide. Title and switcher are one control; page tabs show only
- * when there is more than one page; then the zoom, fit, and full width.
+ * which page, how far in, and how wide. Title and switcher are one control; the page's name is a
+ * second, shown only when there is more than one page (`page-picker.tsx`); then the zoom, fit,
+ * and full width.
  *
  * **Where the data comes from.** A saved canvas is read whole (`keys.canvas(slug)`), and read
  * again when Kith changes it (the `canvas` change kind), so nothing here polls. Its frames load
@@ -35,18 +36,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { CanvasBoard } from "@/components/canvas/canvas-board";
 import { CanvasSwitcher } from "@/components/canvas/canvas-switcher";
+import { PagePicker } from "@/components/canvas/page-picker";
 import { PlayView } from "@/components/canvas/play-view";
 import { ScreensList } from "@/components/canvas/screens-list";
 import { TweaksPanel, controlsOf, useDataProps } from "@/components/canvas/tweaks-panel";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
 import { IconButton } from "@/components/ui/icon-button";
-import { usePrompt } from "@/components/ui/prompt";
 import { activeComposer } from "@/lib/active-composer";
 import { appendNote, noteFor } from "@/lib/browser-pick";
 import {
@@ -57,11 +51,9 @@ import {
   presentIn,
   ticketFor,
   type CanvasIndex,
-  type CanvasOp,
-  type CanvasPage,
   type Ticket,
 } from "@/lib/canvas/api";
-import { isEmpty, newPage, useCanvasEdits } from "@/lib/canvas/edits";
+import { useCanvasEdits } from "@/lib/canvas/edits";
 import { startOf } from "@/lib/canvas/rows";
 import { useCanvas, useCanvasView, type Picked } from "@/lib/canvas/store";
 import { laidOut, remember, type Found } from "@/lib/canvas/found";
@@ -69,7 +61,6 @@ import { canvasGone, showingCanvas } from "@/lib/canvas/view";
 import { useColumnWiden } from "@/lib/column";
 import { canvasKey, useCanvasHost, useCanvasPanel, type AdhocCanvas, type CanvasFocus } from "@/lib/design/canvas-panel";
 import { keys } from "@/lib/query-keys";
-import { cn } from "@/lib/utils";
 
 export function CanvasPane({ host }: { host: string }) {
   const { canvas, asked, focus } = useCanvasHost(host);
@@ -326,18 +317,17 @@ function Shown({
         onFit={playing ? undefined : () => setFitAsk((n) => n + 1)}
       >
         {index.pages.length > 1 && !playing ? (
-          <div role="tablist" aria-label="Pages" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
-            {index.pages.map((one) => (
-              <PageTab
-                key={one.id}
-                page={one}
-                index={index}
-                front={one.id === page}
-                commit={slug ? commit : null}
-                onOpen={(id) => useCanvas.getState().setPage(host, id)}
-              />
-            ))}
-          </div>
+          <>
+            <span className="text-muted-foreground/50 text-ui-sm -mx-1.5 shrink-0" aria-hidden>
+              /
+            </span>
+            <PagePicker
+              index={index}
+              page={page}
+              commit={slug ? commit : null}
+              onOpen={(id) => useCanvas.getState().setPage(host, id)}
+            />
+          </>
         ) : null}
       </Chrome>
       <div ref={body} className="@container relative flex min-h-0 flex-1">
@@ -392,73 +382,6 @@ function Shown({
         ) : null}
       </div>
     </div>
-  );
-}
-
-/** One page's tab. A right-click is where a page is renamed, added, or removed once empty. */
-function PageTab({
-  page,
-  index,
-  front,
-  commit,
-  onOpen,
-}: {
-  page: CanvasPage;
-  index: CanvasIndex;
-  front: boolean;
-  /** Null on a temporary view, which has nowhere to keep a change. */
-  commit: ((ops: CanvasOp[]) => Promise<void>) | null;
-  /** Puts a page in front: this one, or one just added. */
-  onOpen: (id: string) => void;
-}) {
-  const prompt = usePrompt();
-  // Opened from the list or a link, it may be past the end of the strip.
-  const button = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => {
-    if (front) button.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [front]);
-  const tab = (
-    <button
-      ref={button}
-      type="button"
-      role="tab"
-      aria-selected={front}
-      onClick={() => onOpen(page.id)}
-      className={cn(
-        "text-ui-sm h-7 shrink-0 cursor-pointer rounded-md px-2 whitespace-nowrap transition-colors",
-        front ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {page.name}
-    </button>
-  );
-  if (!commit) return tab;
-  const rename = async () => {
-    const name = await prompt({ title: "Rename the page", initial: page.name });
-    if (name) await commit([{ op: "pages", do: "rename", page: { id: page.id, name } }]);
-  };
-  const add = async () => {
-    const name = await prompt({ title: "New page", placeholder: "Round 2", confirmLabel: "Add" });
-    if (!name) return;
-    const made = newPage(index, name);
-    await commit(made.ops);
-    onOpen(made.id);
-  };
-  return (
-    <ContextMenu>
-      <ContextMenuTrigger asChild>{tab}</ContextMenuTrigger>
-      <ContextMenuContent>
-        <ContextMenuItem onSelect={() => void rename()}>Rename…</ContextMenuItem>
-        <ContextMenuItem onSelect={() => void add()}>New page…</ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          disabled={!isEmpty(index, page.id)}
-          onSelect={() => void commit([{ op: "pages", do: "remove", page: { id: page.id } }])}
-        >
-          Remove
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
   );
 }
 

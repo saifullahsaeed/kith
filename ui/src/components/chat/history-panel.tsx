@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronRight, Plus, Search, X } from "lucide-react";
+import { Folder, FolderOpen, Network, Plus, Search, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { agentCount, permissionHolder } from "@/components/shell/chat-states";
@@ -487,12 +487,12 @@ export function HistoryPanel({
       <div className="px-3 pt-3 pb-2">
         <label
           className={cn(
-            "border-input bg-muted/50 flex h-[34px] cursor-text items-center gap-2 rounded-[10px] border px-3 text-ui transition-colors",
-            "focus-within:border-ring",
+            "bg-foreground/5 hover:bg-foreground/8 flex h-8 cursor-text items-center gap-2 rounded-[8px] border border-transparent px-2.5 text-ui transition-colors",
+            "focus-within:border-ring/70 focus-within:bg-transparent",
           )}
         >
           <Search
-            className="text-foreground/90 size-3.5 shrink-0"
+            className="text-muted-foreground size-3.5 shrink-0"
             aria-hidden
           />
           <input
@@ -620,7 +620,7 @@ export function HistoryPanel({
                     type="button"
                     onClick={() => navigate(pathForTab("projects"))}
                     className={cn(
-                      "hover:text-foreground rounded text-ui-xs font-normal tracking-normal normal-case transition-colors",
+                      "hover:text-foreground rounded text-ui-xs font-normal transition-colors",
                       FAINT,
                     )}
                   >
@@ -662,7 +662,7 @@ export function HistoryPanel({
                       className={cn("flex flex-col gap-0.5", !open && "hidden")}
                     >
                       {group.items.map((item) => (
-                        <li key={item.id}>
+                        <li key={item.id} className="relative">
                           <ProjectChatRow
                             item={item}
                             menu={rowMenu(item, group)}
@@ -701,15 +701,11 @@ export function HistoryPanel({
                       first={needCount === 0 && shownProjects.length === 0}
                     >
                       Chats
-                      <span className="flex-1" />
-                      <span className="text-ui-xs font-normal tracking-normal tabular-nums">
-                        {chats.items.length}
-                      </span>
                     </BandLabel>
                   </ItemMenu>
                   <ul className="flex flex-col gap-0.5">
                     {chats.items.map((item) => (
-                      <li key={item.id}>
+                      <li key={item.id} className="relative">
                         <ChatRow
                           item={item}
                           menu={rowMenu(item, chats)}
@@ -772,7 +768,8 @@ type MenuProps = Omit<React.ComponentProps<typeof ItemMenu>, "children">;
 const ROW =
   "flex w-full rounded-[8px] text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none";
 
-/** A band's label: 10px, tracked, uppercase — the one place the rail raises its voice. */
+/** A band's label: small, muted, in sentence case. It names what is under it and gets out of the
+ *  way — it was 10px tracked capitals, which shouted louder than the rows it was labelling. */
 function BandLabel({
   children,
   tone = "muted",
@@ -790,8 +787,8 @@ function BandLabel({
     <div
       {...rest}
       className={cn(
-        "flex items-center gap-1.5 px-2 pb-1.5 text-ui-2xs font-semibold tracking-[0.12em] uppercase",
-        first ? "pt-2.5" : "pt-3",
+        "flex items-center gap-1.5 px-2 pb-1 text-ui-xs font-medium",
+        first ? "pt-2" : "pt-4",
         tone === "kith" ? "text-kith" : FAINT,
         className,
       )}
@@ -987,9 +984,11 @@ function ProjectRow({
   onNewChat: () => void;
   onOpenProjects: () => void;
 }) {
-  /* The number on the right is how many conversations are in it. (Open, it used to become how far
-   * the project's board had got — "6/13" tasks done; the board went, and tasks are each
-   * conversation's own now.) */
+  /* A folder and a name. How many conversations it holds is in the tooltip: it was a number on
+   * every row, answering a question nobody opens the rail to ask. What stays on the row is what
+   * is live inside — waiting on you, or working. */
+  const Icon = open ? FolderOpen : Folder;
+  const holds = `${group.items.length} ${group.items.length === 1 ? "conversation" : "conversations"}`;
   return (
     // Sticky, so the project you are looking at is named while you are inside it. The rail's own
     // background under it, so the rows scrolling past do not show through.
@@ -1009,7 +1008,7 @@ function ProjectRow({
           onClick={onToggle}
           className={cn(
             ROW,
-            "hover:bg-accent/50 items-center gap-2 px-2 py-1.5 text-ui font-normal",
+            "hover:bg-accent/50 items-center gap-2 py-1.5 pr-7 pl-2 text-ui font-normal",
             open
               ? "text-foreground"
               : group.finished
@@ -1017,15 +1016,8 @@ function ProjectRow({
                 : "text-foreground/80",
           )}
         >
-          <ChevronRight
-            className={cn(
-              "size-3 shrink-0 transition-transform",
-              FAINT,
-              open && "rotate-90",
-            )}
-            aria-hidden
-          />
-          <span className="min-w-0 flex-1 truncate" title={group.label}>
+          <Icon className={cn("size-3.5 shrink-0", FAINT)} aria-hidden />
+          <span className="min-w-0 flex-1 truncate" title={`${group.label} · ${holds}`}>
             {group.label}
           </span>
           {/* A dot, not the word. "done" and "paused" spelled out beside a truncated name were
@@ -1060,20 +1052,11 @@ function ProjectRow({
               {working}
             </Badge>
           ) : null}
-          <span
-            className={cn(
-              "shrink-0 text-ui-xs tabular-nums transition-opacity group-focus-within/heading:opacity-0 group-hover/heading:opacity-0",
-              FAINT,
-            )}
-            title={`${group.items.length} ${group.items.length === 1 ? "conversation" : "conversations"}`}
-          >
-            {group.items.length}
-          </span>
         </button>
       </ItemMenu>
       {/* Start a chat in this project, from the project. A sibling of the toggle, not a control
-          inside it — a button cannot contain one — laid over the count so revealing it does not
-          shove the row sideways. Revealed on hover *and* on its own focus, because hover-only is
+          inside it — a button cannot contain one — laid over the row's end so revealing it does
+          not shove the row sideways. Revealed on hover *and* on its own focus, because hover-only is
           how a control becomes unreachable by keyboard. */}
       <button
         type="button"
@@ -1166,16 +1149,12 @@ function StateDot({
   );
 }
 
-/** A project row's second line: its present tense, and the colour that tense is said in.
- *
- * His last word is the default — where the conversation was left — and any live state replaces
- * it, because the question he is waiting on is what you need from the row more than what he said
- * last. Agents working under it do not: the fold beneath the row already counts them, and saying
- * it twice would cost the row the one line that says where the conversation itself was left. */
-function statusLine(
-  item: ConversationSummary,
-  state: RowState,
-): { text: string; tone: string } {
+/** A project row's second line, for the three states that have something to say: a question, a
+ *  permission, a turn in flight. A resting conversation is its title alone. It used to carry his
+ *  last word as well, which made every row in an open project two lines and the rail read as a
+ *  wall of text; that sentence is in the row's tooltip now. Agents working under it are the dot
+ *  and the count at the row's end. */
+function statusLine(state: RowState): { text: string; tone: string } {
   switch (state.kind) {
     case "waiting":
       return {
@@ -1189,11 +1168,37 @@ function statusLine(
     case "working":
       return { text: "Working", tone: "text-roam" };
     default:
-      return { text: item.lastSaid, tone: FAINT };
+      return { text: "", tone: FAINT };
   }
 }
 
-/** A conversation inside the open project: its state dot, what it is, and where it stands. */
+/** When a conversation last moved, and where it was left: the tooltip every row carries. */
+function rowTip(item: ConversationSummary): string {
+  const when = `${dayLabel(item.updatedAt)} ${time(item.updatedAt)}`;
+  return item.lastSaid ? `${when}\n${item.lastSaid}` : when;
+}
+
+/** The day a row last moved, shown while the pointer or the keyboard is on it. At rest a row is
+ *  its title, at full width: the list is already newest first, and a column of stamps beside
+ *  every title cut the titles short to say so again. */
+function Stamp({ item }: { item: ConversationSummary }) {
+  return (
+    <span
+      className={cn(
+        "hidden shrink-0 text-ui-xs tabular-nums group-hover/row:inline group-focus-visible/row:inline",
+        FAINT,
+      )}
+    >
+      {stamp(item.updatedAt)}
+    </span>
+  );
+}
+
+/** Room at a row's end for the count of its agents, which sits over it (`AgentsUnder`). */
+const AGENTS_ROOM = "pr-11";
+
+/** A conversation inside the open project: what it is, stepped in under the project's name. A
+ *  second line only while it is asking, waiting for a yes, or working. */
 function ProjectChatRow({
   item,
   menu,
@@ -1207,23 +1212,23 @@ function ProjectChatRow({
   active: boolean;
   onClick: () => void;
 }) {
-  const sub = statusLine(item, state);
+  const sub = statusLine(state);
   return (
     <ItemMenu {...menu}>
       <button
         type="button"
         onClick={onClick}
         aria-current={active ? "page" : undefined}
-        title={`${dayLabel(item.updatedAt)} ${time(item.updatedAt)}`}
+        title={rowTip(item)}
         className={cn(
           ROW,
-          "items-start gap-2 py-1.5 pr-2 pl-7",
+          "group/row items-baseline gap-2 py-1.5 pl-[30px]",
+          item.agents > 0 ? AGENTS_ROOM : "pr-2",
           active
             ? "bg-accent text-foreground"
             : "text-foreground/80 hover:bg-accent/50",
         )}
       >
-        <StateDot state={state} className="mt-[7px]" />
         <span className="flex min-w-0 flex-1 flex-col gap-px">
           <span className="truncate text-ui">{rowTitle(item.title)}</span>
           {sub.text ? (
@@ -1232,12 +1237,16 @@ function ProjectChatRow({
             </span>
           ) : null}
         </span>
+        {state.kind !== "idle" && state.kind !== "agents" ? (
+          <StateDot state={state} className="self-center" />
+        ) : null}
+        <Stamp item={item} />
       </button>
     </ItemMenu>
   );
 }
 
-/** A conversation in no project: one line, what it is and when it last moved. */
+/** A conversation in no project: one line, what it is. */
 function ChatRow({
   item,
   menu,
@@ -1257,9 +1266,11 @@ function ChatRow({
         type="button"
         onClick={onClick}
         aria-current={active ? "page" : undefined}
+        title={rowTip(item)}
         className={cn(
           ROW,
-          "items-baseline gap-2 px-2 py-1.5",
+          "group/row items-baseline gap-2 py-1.5 pl-2",
+          item.agents > 0 ? AGENTS_ROOM : "pr-2",
           active
             ? "bg-accent text-foreground"
             : "text-foreground/80 hover:bg-accent/50",
@@ -1268,17 +1279,13 @@ function ChatRow({
         <span className="min-w-0 flex-1 truncate text-ui">
           {rowTitle(item.title)}
         </span>
-        {/* The same states as a project's rows, as a dot beside the stamp — absent when there is
-          nothing to say, which is nearly always, so the row stays a title and a day. */}
-        {state.kind !== "idle" ? (
+        {/* The same states as a project's rows, as a dot at the row's end — absent when there is
+          nothing to say, which is nearly always, so the row stays a title. Agents at work are
+          said by their count turning teal, beside where this would be. */}
+        {state.kind !== "idle" && state.kind !== "agents" ? (
           <StateDot state={state} className="self-center" />
         ) : null}
-        <span
-          className={cn("shrink-0 text-ui-xs tabular-nums", FAINT)}
-          title={`${dayLabel(item.updatedAt)} ${time(item.updatedAt)}`}
-        >
-          {stamp(item.updatedAt)}
-        </span>
+        <Stamp item={item} />
       </button>
     </ItemMenu>
   );
@@ -1286,14 +1293,18 @@ function ChatRow({
 
 /* ── Agents under a chat ──────────────────────────────────────────────── */
 
-/** Where a row's text starts, so the fold under it lines up with it: a loose chat's title, and a
- *  project chat's state dot. */
+/** Where a row's title starts, so the agents folded out under it line up with it. */
 const CHAT_ROW_INDENT = 8;
-const PROJECT_ROW_INDENT = 28;
+const PROJECT_ROW_INDENT = 30;
 
 /**
- * The agents a chat started, folded under its row: "3 agents · 2 working", and the tree when
- * opened.
+ * The agents a chat started: a count at the end of its row, and the tree under the row when that
+ * is pressed.
+ *
+ * The count used to be a line of its own under the chat ("› 3 agents"), which put a second,
+ * smaller row under every chat that had ever started one and broke the list's rhythm. It sits
+ * over the row's end now, so its parent has to be `relative` and the row has to leave it room
+ * (`AGENTS_ROOM`). What it says in full, "3 agents · 2 working", is its name and its tooltip.
  *
  * Under the row rather than as rows, because an agent is not a conversation you have — you never
  * type into one — but it is one you will want to read, and the chat that started it is where you
@@ -1317,38 +1328,32 @@ export function AgentsUnder({
   activeId: string;
   onOpen: (id: string) => void;
 }) {
+  const said =
+    item.agentsWorking > 0
+      ? `${agentCount(item.agents)} · ${item.agentsWorking} working`
+      : agentCount(item.agents);
   return (
-    <div className="flex flex-col">
+    <>
       <button
         type="button"
         aria-expanded={open}
+        aria-label={said}
         onClick={onToggle}
-        title={open ? "Fold its agents away" : "Show the agents this chat started"}
+        title={open ? `${said}. Fold them away` : `${said}. Show them`}
         className={cn(
-          ROW,
-          "hover:bg-accent/40 hover:text-foreground items-center gap-1.5 py-0.5 pr-2 text-ui-xs",
-          FAINT,
+          "absolute top-[3px] right-1 flex h-[22px] items-center gap-1 rounded-[6px] px-1.5 text-ui-xs tabular-nums transition-colors",
+          "hover:bg-accent hover:text-foreground focus-visible:ring-ring/50 focus-visible:ring-2 focus-visible:outline-none",
+          // Teal while any of them is working: the one place the row says so.
+          item.agentsWorking > 0 ? TEAL : open ? "text-foreground" : FAINT,
         )}
-        style={{ paddingInlineStart: indent }}
       >
-        <ChevronRight
-          className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")}
-          aria-hidden
-        />
-        <span className="truncate tabular-nums">
-          {agentCount(item.agents)}
-          {item.agentsWorking > 0 ? (
-            <>
-              {" · "}
-              <span className={TEAL}>{item.agentsWorking} working</span>
-            </>
-          ) : null}
-        </span>
+        <Network className="size-3 shrink-0" aria-hidden />
+        {item.agents}
       </button>
       {open ? (
         <AgentList root={item.id} indent={indent} activeId={activeId} onOpen={onOpen} />
       ) : null}
-    </div>
+    </>
   );
 }
 

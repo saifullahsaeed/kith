@@ -34,7 +34,7 @@ export interface AdhocCanvas {
 
 export type CanvasRef = { slug: string } | { adhoc: AdhocCanvas };
 
-/** Where to put his view when the canvas opens: a page tab, or one artboard (`play` is Play's). */
+/** Where to put his view when the canvas opens: a page, or one artboard (`play` is Play's). */
 export type CanvasFocus = { page: string } | { file: string; play?: boolean };
 
 export type CanvasHost = {

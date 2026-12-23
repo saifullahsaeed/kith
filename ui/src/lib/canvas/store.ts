@@ -38,7 +38,7 @@ export interface FrameLink {
 }
 
 export interface CanvasView {
-  /** The page tab, by id; "" for the canvas's own first (or launch) page. */
+  /** The page in front, by id; "" for the canvas's own first (or launch) page. */
   page: string;
   selected: string[];
   picked?: Picked;

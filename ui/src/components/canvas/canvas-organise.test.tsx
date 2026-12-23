@@ -88,6 +88,11 @@ const list = () => screen.getByRole("complementary", { name: "Screens" });
 const openList = () => fireEvent.click(screen.getByRole("button", { name: "Screens" }));
 const ops = () => vi.mocked(patchCanvas).mock.calls.at(-1)?.[2];
 
+/** Opens the list of pages from the name of the one in front. */
+async function pages(front = "Round 1") {
+  fireEvent.keyDown(await screen.findByRole("button", { name: `Page: ${front}` }), { key: "Enter" });
+  await screen.findAllByRole("menuitemradio");
+}
 async function choose(...path: string[]) {
   for (const [i, name] of path.entries()) {
     const item = await screen.findByRole("menuitem", { name });
@@ -284,9 +289,20 @@ describe("putting screens where they belong", () => {
     expect(view()!.page).not.toBe("p3"); // he sent one there, and is still working here
   });
 
+  it("names the page in front, and lists every page with how many screens it holds", async () => {
+    await open();
+    await pages();
+    const items = screen.getAllByRole("menuitemradio");
+    expect(items.map((one) => one.textContent)).toEqual(["Round 13", "Round 21"]);
+    expect(items.map((one) => one.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Round 2" }));
+    await waitFor(() => expect(view()!.page).toBe("p2"));
+    expect(screen.getByRole("button", { name: "Page: Round 2" })).toBeInTheDocument();
+  });
+
   it("opens an empty page he adds", async () => {
     await open();
-    fireEvent.contextMenu(screen.getByRole("tab", { name: "Round 1" }));
+    await pages();
     await choose("New page…");
     await answer("Round 3");
     await waitFor(() => expect(view()!.page).toBe("p3"));
@@ -302,18 +318,22 @@ describe("putting screens where they belong", () => {
     expect(ops()).toEqual([{ op: "notes", notes: [{ id: "n1", page: "p2" }] }]);
   });
 
-  it("renames a page from its tab, and only offers to remove an empty one", async () => {
+  it("renames the page in front from the list of pages, and only offers to remove an empty one", async () => {
     const empty = { ...INDEX, pages: [...INDEX.pages, { id: "p3", name: "Parked" }] };
     vi.mocked(fetchCanvas).mockResolvedValue(data(empty));
     vi.mocked(patchCanvas).mockResolvedValue({ index: empty, version: "v2" });
     await open();
-    fireEvent.contextMenu(screen.getByRole("tab", { name: "Round 2" }));
-    expect(await screen.findByRole("menuitem", { name: "Remove" })).toHaveAttribute("data-disabled");
-    await choose("Rename…");
+    await pages();
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Round 2" }));
+    await pages("Round 2");
+    expect(await screen.findByRole("menuitem", { name: "Remove this page" })).toHaveAttribute("data-disabled");
+    await choose("Rename this page…");
     await answer("Final");
     await waitFor(() => expect(ops()).toEqual([{ op: "pages", do: "rename", page: { id: "p2", name: "Final" } }]));
-    fireEvent.contextMenu(await screen.findByRole("tab", { name: "Parked" }));
-    await choose("Remove");
+    await pages("Round 2");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Parked" }));
+    await pages("Parked");
+    await choose("Remove this page");
     await waitFor(() => expect(ops()).toEqual([{ op: "pages", do: "remove", page: { id: "p3" } }]));
   });
 });
