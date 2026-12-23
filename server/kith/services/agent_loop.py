@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import re
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -28,12 +27,11 @@ from kith.domain.chat import Config
 from kith.domain.tool_markup import ToolMarkupFilter
 from kith.domain.tooling import ToolHost, itself
 from kith.kernel import live_turns, session_context, tool_output
-from kith.llm import ledger, ollama, openai_compat
+from kith.llm import ledger, ollama, openai_compat, waiting
 from kith.llm.budget import ContextBudget, conversation_chars
 from kith.services import brief, compaction, conversations, history, touched, tuning
 from kith.services.turn import frozen
 from kith.services.turn.history import (
-    _CHARS_PER_TOKEN,
     _MAX_FUTILE_FOLDS,
     _compact_call_arguments,
     _compact_images,
@@ -120,68 +118,7 @@ _ROUND_ATTEMPTS = 3
 #: connection, an upstream briefly out of instances — and a long wait on a turn someone is
 #: watching is indistinguishable from a hang.
 def _backoff(attempt: int) -> float:
-    return min(_BACKOFF_CEILING, 1.0 * (2 ** (attempt - 1)))
-
-
-#: Extra attempts a pinned host gets before the pin is released, once the prompt is big enough
-#: that leaving it is the expensive move. Three attempts is ~3s of patience, and a busy flex host
-#: is not always busy for 3s: measured Oct 1-4, five rounds of 190k-205k tokens ran out of
-#: patience, fell through to Azure (no cache, no flex rate) and billed $0.43-0.52 each against
-#: ~$0.012 cached — $2.47 for five rounds. Waiting a further ~30s costs nothing but the wait.
-_PATIENT_EXTRA_ATTEMPTS = 4
-
-#: How large a prompt has to be, in tokens, before the pin is worth waiting for. Under it a cold
-#: round costs cents and the short wait is the bigger price.
-_PATIENT_PROMPT_TOKENS = 50_000
-
-#: Longest single wait between attempts, so the patient schedule is 1, 2, 4, 8, 8, 8 seconds.
-_BACKOFF_CEILING = 8.0
-
-
-#: A failure worth sending the same request into again. Matched on the message because that is
-#: what the transport gives us: `_stream_once` flattens every provider failure into
-#: `{"type": "error", "message": str}`, and re-plumbing a code through both providers to serve
-#: one decision is a larger change than the decision is worth.
-#:
-#: Transport failures and 5xx/429 are the whole retryable set. A 400 or a 401 is the server
-#: saying the request is wrong or unpaid, and it will say it again — only slower. Context
-#: overflow has its own path (`kind == "context_overflow"`), which compacts and is not this.
-_RETRYABLE = re.compile(
-    r"could not reach|connection aborted|connection reset|timed out|timeout"
-    r"|\b(429|500|502|503|504)\b",
-    re.I,
-)
-
-
-def _worth_retrying(event: dict) -> bool:
-    if event.get("kind") == "context_overflow":
-        return False
-    return bool(_RETRYABLE.search(str(event.get("message") or "")))
-
-
-#: The machine has no route to the provider at all — DNS did not resolve, the connection was
-#: refused, the interface is down. Distinguished from the rest of `_RETRYABLE` because it is the
-#: one class of failure where *landing* is pointless: landing is itself a model call, so with the
-#: network down it cannot do anything but fail three more times. A timeout or a 502 is the
-#: opposite case — the network is up and the provider is merely unwell, so the reserve is worth
-#: spending on writing down what was found.
-#:
-#: These fail *instantly*, which is the thing to know about them. `getaddrinfo` with no network
-#: returns EAI_NONAME in 0.02s — measured — rather than waiting out a timeout, so the whole
-#: six-attempt sequence takes about six seconds and nearly all of it is our own backoff. Half of
-#: those six are the doomed landing round, which is what this saves; the other half is why the
-#: retry has to leave a written record, since three seconds of a status line is not something a
-#: person can be expected to have seen.
-_NETWORK_DOWN = re.compile(
-    r"nameresolutionerror|failed to resolve|name or service not known"
-    r"|nodename nor servname|temporary failure in name resolution"
-    r"|connection refused|network is unreachable|no route to host",
-    re.I,
-)
-
-
-def _unreachable(event: dict) -> bool:
-    return bool(_NETWORK_DOWN.search(str(event.get("message") or "")))
+    return 1.0 * (2 ** (attempt - 1))
 
 
 def _gave_up(event: dict, attempts: int, since: float) -> str:
@@ -505,7 +442,13 @@ def _summarise(
     """
     capped = replace(config, num_predict=brief.tokens(config.context_window))
     try:
-        return brief.read(_stream_once(messages, capped, host, tools=schemas, routing=routing))
+        return brief.read(
+            waiting.for_the_pin(
+                lambda how: _stream_once(messages, capped, host, tools=schemas, routing=how),
+                routing,
+                waiting.FOLD_HOLD_SECONDS,
+            )
+        )
     except Exception as exc:  # a fold must never be what ends the turn
         return brief.Reply("", None, f"failed: {exc}")
 
@@ -570,19 +513,17 @@ def _send_round(
     failure: dict | None = None
     spoken = ""
 
-    attempts = _ROUND_ATTEMPTS
-    if routing is not None and routing.pinned:
-        if conversation_chars(convo, schemas) / _CHARS_PER_TOKEN >= _PATIENT_PROMPT_TOKENS:
-            attempts += _PATIENT_EXTRA_ATTEMPTS
+    def send(how) -> Iterator[dict]:
+        return _stream_once(convo, config, host, tools=schemas, tool_choice=tool_choice, routing=how)
 
-    for attempt in range(1, attempts + 1):
+    for attempt in range(1, _ROUND_ATTEMPTS + 1):
         failure = None
         spoke = False
         content, tool_calls, stats, spoken = "", [], None, ""
-        # The pin is held as a lock until the last attempt, then released — see `Routing.strict`.
-        locked = attempt < attempts and routing is not None and bool(routing.pinned)
-        sent = replace(routing, strict=True) if locked and routing is not None else routing
-        for event in _stream_once(convo, config, host, tools=schemas, tool_choice=tool_choice, routing=sent):
+        # A pinned host that is full is waited for, for as long as it takes (`llm/waiting`). One that
+        # refuses is asked again, and only the last attempt lets another host have the round.
+        locked = attempt < _ROUND_ATTEMPTS and routing is not None and bool(routing.pinned)
+        for event in waiting.for_the_pin(send, routing) if locked else send(routing):
             kind = event["type"]
             if kind == "delta":
                 spoke = True
@@ -597,6 +538,9 @@ def _send_round(
                 # ask for the same page twice.
                 spoke = True
                 yield event
+            elif kind == "retrying":
+                retries.lost()
+                yield {**event, "attempt": retries.attempts}  # counted across the turn: see `_Retries`
             elif kind == "error":
                 failure = event
                 break
@@ -618,8 +562,9 @@ def _send_round(
         # A locked attempt that failed for a reason not worth repeating may only be the lock —
         # OpenRouter answers "no endpoints" for a pinned host that is down — so it still earns
         # the unlocked last attempt rather than ending the round.
-        released = locked and failure.get("kind") != "context_overflow" and not _unreachable(failure)
-        if spoke or attempt == attempts or not (_worth_retrying(failure) or released):
+        final = failure.get("kind") in ("context_overflow", waiting.STILL_FULL)
+        released = locked and not final and not waiting.unreachable(failure)
+        if spoke or attempt == _ROUND_ATTEMPTS or not (waiting.worth_retrying(failure) or released):
             break
         yield {
             "type": "retrying",
@@ -1068,7 +1013,7 @@ def _run_turn(
             # Not at all when the machine has no route to the provider: every recovery below is
             # a model call and there is nothing to make one on — more failures and more backoff,
             # spent proving what the last three already established.
-            if _unreachable(failure):
+            if waiting.unreachable(failure):
                 yield {**failure, "message": _gave_up(failure, retries.attempts, retries.first_failed_at)}
                 return
 
@@ -1086,7 +1031,7 @@ def _run_turn(
             # A 400 or a 401 is the opposite: the server calling the request itself wrong or
             # unpaid, and it will say so again — so that, like a second dead round in a row, ends
             # the turn with the provider's own words rather than another try.
-            if _worth_retrying(failure) and failed_rounds <= _FAILED_ROUNDS_BEFORE_GIVING_UP:
+            if waiting.worth_retrying(failure) and failed_rounds <= _FAILED_ROUNDS_BEFORE_GIVING_UP:
                 yield _directive(convo, _ROUND_FAILED_DIRECTIVE)
                 continue
             yield {**failure, "message": _gave_up(failure, retries.attempts, retries.first_failed_at)}
@@ -1559,7 +1504,9 @@ def _final_answer(
     # point, so the markup is pure noise — and it would otherwise be stored as if it
     # were his answer. Stateful because a tag can straddle two deltas.
     scrub = ToolMarkupFilter()
-    for event in _stream_once(convo, config, host, tools=schemas, tool_choice="none", routing=routing):
+    for event in waiting.for_the_pin(
+        lambda how: _stream_once(convo, config, host, tools=schemas, tool_choice="none", routing=how), routing
+    ):
         kind = event["type"]
         if kind == "delta":
             if event.get("role") == "text":
@@ -1567,6 +1514,8 @@ def _final_answer(
                 if not text:
                     continue
                 event = {**event, "text": text}
+            yield event
+        elif kind == "retrying":
             yield event
         elif kind == "error":
             yield event

@@ -92,7 +92,9 @@ export type BackendEvent =
   /* A round failed in a way worth trying again — a dropped connection, a 502, a rate limit —
    * and the loop is waiting before it does. Shown because the wait is otherwise a pause with
    * nothing in it, which is indistinguishable from the hang it is recovering from. */
-  | { type: "retrying"; attempt: number; message: string }
+  /** The round failed and is being sent again. With `host`, that pinned host is full and is being
+   *  waited for, which can take minutes. */
+  | { type: "retrying"; attempt: number; message: string; host?: string }
   /** A tool call still being written, throttled by the transport. Live only — the completed
    *  `tool_call` carries the same thing in full, so this is never recorded. */
   | { type: "writing"; name: string; path?: string; chars: number }

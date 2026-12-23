@@ -1105,7 +1105,8 @@ class _Recorder:
             # and ten times over for a large one.
             return
         if kind == "retrying":
-            self.retried += 1
+            if not event.get("host"):  # a wait for a full host is not a round that failed
+                self.retried += 1
             return
         if kind == "directive":
             # What the harness told the turn, mid-turn. Kept because it is the only record that
@@ -1367,7 +1368,9 @@ class _MindFeed:
             # because name resolution fails in hundredths rather than timing out. So "is the
             # retry working" was unanswerable from the screen while the loop was, in fact,
             # trying six times. Here it is timestamped and it stays.
-            self._publish("retrying", f"reconnecting — attempt {int(event.get('attempt') or 0) + 1}")
+            full = event.get("host")
+            again = f"reconnecting — attempt {int(event.get('attempt') or 0) + 1}"
+            self._publish("retrying", f"waiting for {full}, which is full" if full else again)
         elif kind == "error":
             self.error = event.get("message")
             self._publish("error", str(self.error))
@@ -1452,7 +1455,7 @@ class _MindFeed:
         "client that ignores them shows a turn that appears to stall:\n"
         '- `{"type":"compacting","used":N,"window":N}` — the context is being folded\n'
         '- `{"type":"retrying","attempt":N,"message":"..."}` — the round failed and is being '
-        "tried again\n"
+        "tried again; with `host`, that pinned host is full and is being waited for\n"
         '- `{"type":"steered","text":"..."}` — something you sent mid-turn was delivered at a '
         "round boundary\n"
         '- `{"type":"directive","text":"..."}` — the loop told itself something (a round that '

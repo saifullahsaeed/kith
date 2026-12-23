@@ -27,7 +27,7 @@ export interface TurnUsage {
   /** Set while a failed round is waiting to be tried again. A dropped connection used to
    *  end the whole turn; it now costs a pause, and a pause with nothing in it looks exactly
    *  like the hang it is recovering from. */
-  retrying?: { attempt: number; message: string };
+  retrying?: { attempt: number; message: string; host?: string };
   /** Set while the window is getting back to this turn after its own connection dropped — the
    *  laptop woke, or the browser restarted its network service. Not the turn's trouble: it is
    *  still running on the server, and this says so rather than "Didn't finish". */
@@ -179,6 +179,19 @@ export function TurnStatus({ usage }: { usage: TurnUsage }) {
         <Spin tone="kith" className="size-3" />
         <span className="text-kith font-semibold">Reconnecting</span>
         <span className="text-muted-foreground truncate">— he is still working</span>
+      </div>
+    );
+  }
+  if (usage.retrying?.host) {
+    return (
+      <div
+        data-slot="kith_turn-status"
+        className={cn(pill, "border-kith/30 bg-kith-soft/50")}
+        title={`${usage.retrying.message}\n\nHe tries again every few seconds. Another host would read this whole conversation again at the full price, so he waits for the one you picked. Stop ends the wait.`}
+      >
+        <Spin tone="kith" className="size-3" />
+        <span className="text-kith font-semibold">Waiting</span>
+        <span className="text-muted-foreground truncate">— {usage.retrying.host} is full</span>
       </div>
     );
   }

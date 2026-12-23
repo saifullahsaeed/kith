@@ -319,13 +319,17 @@ def _summarize(messages: list[dict[str, Any]], config, host: str, *, tools=None,
     miss on the prompt costs far more than the reasoning does. Uses the same transport the turn
     itself would (cloud when a key and endpoint are set, else local Ollama).
     """
-    from kith.llm import ollama, openai_compat
+    from kith.llm import ollama, openai_compat, waiting
 
     window = int(getattr(config, "context_window", 0) or 0)
     capped = replace(config, num_predict=brief.tokens(window))
     try:
         if capped.api_key and capped.base_url:
-            stream = openai_compat.stream_once(messages, capped, host, tools=tools, routing=routing)
+            stream = waiting.for_the_pin(
+                lambda how: openai_compat.stream_once(messages, capped, host, tools=tools, routing=how),
+                routing,
+                waiting.FOLD_HOLD_SECONDS,
+            )
         else:
             stream = ollama.stream_once(messages, capped, host, tools=tools)
         return brief.read(stream)

@@ -393,7 +393,7 @@ async function* readTurn(
 let foldedChars: { from: number; to: number } | undefined;
 /** The round being retried, while it is being retried. Cleared the moment anything else
  *  arrives, because by then the retry has plainly worked. */
-let retrying: { attempt: number; message: string } | undefined;
+let retrying: { attempt: number; message: string; host?: string } | undefined;
       /* A tool call being written right now.
        *
        * Tool-call arguments stream in silently and a big one takes a while: a 21,591-character
@@ -505,8 +505,13 @@ let retried = 0;
             if (event.type === "error") throw new TurnFailed(event.message);
 
             if (event.type === "retrying") {
-              retrying = { attempt: event.attempt, message: event.message };
-              retried += 1;
+              retrying = {
+                attempt: event.attempt,
+                message: event.message,
+                ...(event.host ? { host: event.host } : {}),
+              };
+              // A wait for a full host is not a round that failed, and it can say so for minutes.
+              if (!event.host) retried += 1;
               yield update(snapshot());
               continue;
             }

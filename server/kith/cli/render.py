@@ -71,6 +71,8 @@ def _aside(kind: str, event: dict) -> str:
     if kind == "compacting":
         used, window = event.get("used") or 0, event.get("window") or 0
         return f"folding context ({used:,} of {window:,})" if window else "folding context"
+    if kind == "retrying" and event.get("host"):
+        return f"waiting for {event['host']}, which is full"
     if kind == "retrying":
         why = " ".join(str(event.get("message") or "").split())[:60]
         return f"retrying (attempt {event.get('attempt')}){': ' + why if why else ''}"
@@ -153,6 +155,7 @@ def human(
     wrote_prose = False
     finished = False
     in_reasoning = False
+    last_aside = ""
     tokens_in = tokens_out = 0
     tools = 0
     context_note = ""
@@ -244,7 +247,10 @@ def human(
             if in_reasoning:
                 aside.write("\n")
                 in_reasoning = False
-            note(style.dim("  " + _aside(kind, event)))
+            line = _aside(kind, event)
+            if line != last_aside:  # a wait for a full host says the same thing every few seconds
+                note(style.dim("  " + line))
+            last_aside = line
 
         elif kind == "context":
             # Fired once, before the first token, carrying what is already in the window. Kept

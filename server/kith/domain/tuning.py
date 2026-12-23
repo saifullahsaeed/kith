@@ -431,7 +431,8 @@ TUNABLES: tuple[Tunable, ...] = (
         "on OpenRouter the same model at the same name can be a different set of weights at "
         "fifty times the price. Blank routes by the preference below instead, which is the "
         "right answer until you have a reason: a pin is one host's uptime, and it does not "
-        "move with you when you change model.",
+        "move with you when you change model. While it is full, Kith waits for it, up to half "
+        "an hour, because any other host reads the whole conversation again at full price.",
         default="",
         group="connections",
         kind="text",

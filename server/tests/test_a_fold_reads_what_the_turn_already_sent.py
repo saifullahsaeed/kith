@@ -20,7 +20,7 @@ from dataclasses import replace
 from typing import Any
 
 from kith import settings
-from kith.domain.chat import Config
+from kith.domain.chat import Config, Routing
 from kith.llm import ledger
 from kith.services import agent_loop, brief, conversations, history
 from kith.services.activity import feed
@@ -30,6 +30,8 @@ from kith.services.activity import feed
 _WINDOW = 3_550
 
 _SCHEMAS = [{"type": "function", "function": {"name": "read_file", "description": "reads a file"}}]
+#: What the turn routes by, which a fold inside it has to use as well.
+THE_TURNS = Routing(prefer_by="throughput")
 
 
 def _cfg(**overrides) -> Config:
@@ -229,7 +231,7 @@ def _make_room(convo, schemas, room, folds: int = 0, config: Config | None = Non
         take_reading=lambda: ledger.take(convo, schemas, window=config.context_window),
         config=config,
         host="",
-        routing="the-turns-routing",
+        routing=THE_TURNS,
         folds=folds,
     )
 
@@ -284,7 +286,7 @@ class TestWithinATurn:
         assert request[-1]["role"] == "user" and request[-1]["content"].startswith("Stop here.")
         assert sent["config"].session_id == "the-conversations-own", "it used to be blanked"
         assert sent["tools"] == schemas and sent["choice"] == "auto"
-        assert sent["routing"] == "the-turns-routing"
+        assert sent["routing"] == THE_TURNS
 
     def test_it_says_how_much_of_what_it_reads_stays(self, monkeypatch):
         """The model is shown the recent stretch and it is kept whole after the brief, so it is told
