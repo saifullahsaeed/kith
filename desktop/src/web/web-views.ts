@@ -3267,9 +3267,11 @@ async function drawnIn(one: Held, area: Parameters<typeof drawnBy>[0]): Promise<
       delay(LIST_MS).then(() => null),
     ])) as Drawn | null;
     if (!got) return { unnamed: true };
-    const found = Object.values(await sourcesFor(Object.fromEntries(got.places.entries()), DRAWN_WAIT_MS));
-    const files = [...new Set(found.map((file) => file.replace(/:\d+$/, "")))];
-    return { ...(files.length ? { drawn_by: files } : {}), ...(got.unnamed ? { unnamed: true as const } : {}) };
+    const found = await sourcesFor(Object.fromEntries(got.places.entries()), DRAWN_WAIT_MS);
+    const files = [...new Set(Object.values(found).map((file) => file.replace(/:\d+$/, "")))];
+    // A server in a container names a chunk that is not on this disk.
+    const unnamed = got.unnamed || got.places.some((one, index) => "url" in one && one.url.startsWith("file:") && !found[index]);
+    return { ...(files.length ? { drawn_by: files } : {}), ...(unnamed ? { unnamed: true as const } : {}) };
   } catch {
     return {};
   }

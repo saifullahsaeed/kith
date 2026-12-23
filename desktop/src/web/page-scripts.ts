@@ -295,11 +295,17 @@ const SOURCES = `
     const userFrame = (stack) => {
       for (const line of String(stack).split("\\n").slice(1)) {
         if (IGNORED_FRAME.test(line)) continue;
+        /* Turbopack serves a module that was edited by itself, with its path in the address. */
+        const hot = /\\?id=%(?:25)?5Bproject%(?:25)?5D\\/([^\\s?+]+)\\+/.exec(line);
+        if (hot) return { file: decodeURIComponent(decodeURIComponent(hot[1])) };
         const m = /(https?:\\/\\/[^\\s()]+?):(\\d+):(\\d+)\\)?\\s*$/.exec(line);
         if (m) return { url: m[1], line: Number(m[2]), col: Number(m[3]) };
         /* webpack evaluates each module under its own name, so the file is said and the line is not. */
         const packed = /webpack-internal:\\/\\/\\/(?:\\([^)]*\\)\\/)?\\.\\/([^\\s():?]+)/.exec(line);
         if (packed) return { file: packed[1] };
+        /* A server component's frame is the chunk on the server's disk, which is this one. */
+        const server = /about:\\/\\/React\\/[^/]+\\/(file:\\/\\/\\/[^\\s?]+)(?:\\?[^:\\s]*)?:(\\d+):(\\d+)\\)?\\s*$/.exec(line);
+        if (server) return { url: server[1], line: Number(server[2]), col: Number(server[3]) };
       }
       return null;
     };
@@ -533,7 +539,7 @@ export function drawnBy(area: "view" | { down: number } | { x: number; y: number
       if (said && said.fileName) return { file: said.fileName };
       const stack = fiber._debugStack && fiber._debugStack.stack;
       const place = stack ? userFrame(stack) : null;
-      if (stack && !place && /(about|rsc):\\/\\/React\\//.test(stack)) unnamed = true;
+      if (stack && !place && stack.split("\\n").some((line) => /(about|rsc):\\/\\/React\\//.test(line) && !IGNORED_FRAME.test(line))) unnamed = true;
       return place;
     };
     const started = performance.now();

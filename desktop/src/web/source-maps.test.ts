@@ -1,6 +1,11 @@
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
 import { describe, expect, it } from "vitest";
 
-import { compile, decode, fetchable, mapReference } from "./source-maps";
+import { compile, decode, fetchable, mapReference, sourcesFor } from "./source-maps";
 
 /**
  * The last step of "which file and line drew this button": a served line, through the module's
@@ -73,6 +78,29 @@ describe("a source map, read", () => {
   it("finds the map comment at the end of a module, not one a dependency left inside it", () => {
     const code = "a();\n//# sourceMappingURL=dep.js.map\nb();\n//# sourceMappingURL=data:application/json;base64,e30=";
     expect(mapReference(code)).toBe("data:application/json;base64,e30=");
+  });
+
+  it("reads the map beside a chunk a Next server drew from, and no other file a page names", async () => {
+    // A server component's stack names the compiled chunk on the server's disk, which is this one.
+    const root = mkdtempSync(join(tmpdir(), "kith-maps-"));
+    try {
+      const map = (source: string) =>
+        JSON.stringify({ version: 3, sections: [{ offset: { line: 3, column: 0 }, map: { version: 3, sources: [source], mappings: segment(0, 0, 6, 0) } }] });
+      const chunks = join(root, ".next/dev/server/chunks/ssr");
+      mkdirSync(chunks, { recursive: true });
+      writeFileSync(join(chunks, "[root]_a._.js.map"), map("file:///Users/x/app/app/page.tsx"));
+      writeFileSync(join(root, "other.js.map"), map("file:///Users/x/app/other.tsx"));
+      const at = (file: string) => ({ url: pathToFileURL(join(root, file)).href, line: 4, col: 9 });
+      const first = await sourcesFor({ 0: at(".next/dev/server/chunks/ssr/[root]_a._.js"), 1: at("other.js"), 2: at(".next/gone.js"), 3: at(".next/../other.js") });
+      expect(first).toEqual({ 0: "/Users/x/app/app/page.tsx:7" });
+
+      // The next build of a chunk has the same name, so what was read of the last one is not kept.
+      writeFileSync(join(chunks, "[root]_a._.js.map"), map("file:///Users/x/app/app/reports/page.tsx"));
+      utimesSync(join(chunks, "[root]_a._.js.map"), new Date(), new Date(Date.now() + 5_000));
+      expect(await sourcesFor({ 0: at(".next/dev/server/chunks/ssr/[root]_a._.js") })).toEqual({ 0: "/Users/x/app/app/reports/page.tsx:7" });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("fetches only from this machine, and never from Kith's own ports", () => {

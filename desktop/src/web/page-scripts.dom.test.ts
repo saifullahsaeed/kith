@@ -135,6 +135,7 @@ const DRAWN = `<!doctype html><html><head><style data-vite-dev-id="/Users/x/app/
 <p id="svelte">Svelte</p>
 <p id="astro" data-astro-source-file="/Users/x/app/src/Hero.astro">Hero</p>
 <p id="webpack">Old bundler</p>
+<p id="hot">Edited while it was open</p>
 <div id="server"></div>
 <div style="height:3000px"></div>
 <p id="footer">Footer</p>
@@ -148,12 +149,13 @@ const DRAWN = `<!doctype html><html><head><style data-vite-dev-id="/Users/x/app/
   fiber("gone", { _debugStack: stack(served("Gone.tsx")), return: layout });
   fiber("lib", { _debugStack: stack("http://127.0.0.1:5173/node_modules/.vite/deps/@mui_material.js?v=1:900:3"), return: { _debugSource: { fileName: "/Users/x/app/src/Old.jsx", lineNumber: 9 }, return: layout } });
   fiber("webpack", { _debugStack: stack("webpack-internal:///(app-pages-browser)/./app/Chart.tsx:12:87"), return: null });
+  fiber("hot", { _debugStack: stack("http://127.0.0.1:3000/_next/static/chunks/_1sw7._.js?id=%255Bproject%255D/ui/Tip.tsx+%255Bapp-client%255D+(ecmascript):10:219"), return: null });
   fiber("footer", { _debugStack: stack(served("Footer.tsx")), return: layout });
   document.getElementById("vue").__vueParentComponent = { type: { __file: "/Users/x/app/src/Search.vue" }, parent: { type: { __file: "/Users/x/app/src/App.vue" }, parent: null } };
   document.getElementById("svelte").__svelte_meta = { loc: { file: "src/Row.svelte" }, parent: { file: "src/App.svelte", parent: null } };
-  window.fromTheServer = () => {
+  window.fromTheServer = (where) => {
     document.getElementById("server").textContent = "Drawn on a server";
-    fiber("server", { _debugStack: stack("about://React/Server/file:///Users/x/app/.next/server/chunks/ssr/page.js?3:9:2"), return: null });
+    fiber("server", { _debugStack: stack("about://React/Server/" + where), return: null });
   };
 </script></body></html>`;
 
@@ -180,9 +182,13 @@ const CASES: Record<string, { html: string; run: string }> = {
       await run("scrollTo(0, 0)", false);
       const box = await run('(() => { const r = document.getElementById("vue").getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()', false);
       const part = await run(scripts.drawnBy(box), false);
-      await run("fromTheServer()", false);
-      const server = await run(scripts.drawnBy("view"), false);
-      return { view: names(view), page: names(page), cut: names(cut), part: names(part), unnamed: [view.unnamed, server.unnamed], places: view.places };`,
+      const server = [];
+      for (const where of ["file:///Users/x/app/.next/server/chunks/ssr/page.js?3:9:2", "webpack-internal:///(rsc)/./app/page.tsx?3:9:2", "Page", "file:///Users/x/app/.next/server/chunks/ssr/node_modules_next_dist.js?3:9:2", "file:///Users/x/app/.next/dev/server/chunks/ssr/%255Broot%255D__1._.js?id=%255Bproject%255D/app/%255Bslug%255D/page.tsx+%255Bapp-rsc%255D+(ecmascript)?4:11:263"]) {
+        await run("fromTheServer(" + JSON.stringify(where) + ")", false);
+        const got = await run(scripts.drawnBy("view"), false);
+        server.push({ unnamed: got.unnamed, more: got.places.filter((one) => !JSON.stringify(view.places).includes(JSON.stringify(one))) });
+      }
+      return { view: names(view), page: names(page), cut: names(cut), part: names(part), unnamed: view.unnamed, server, places: view.places };`,
   },
   readingSaysWhatFieldsHold: {
     html: LIST,
@@ -670,8 +676,8 @@ describe.skipIf(!electron || !existsSync(electron))("the page scripts, in real C
     });
 
     it("says every file that drew something in a picture, and none that only is in the document", () => {
-      const got = result<{ view: string[]; page: string[]; cut: string[]; part: string[]; unnamed: boolean[]; places: unknown[] }>("drawnInAPicture");
-      const view = ["App.svelte", "App.tsx", "App.vue", "Chart.tsx", "Frame.tsx", "Hero.astro", "Logs.tsx", "Old.jsx", "Row.svelte", "Search.vue", "theme.css"];
+      const got = result<{ view: string[]; page: string[]; cut: string[]; part: string[]; unnamed: boolean; server: unknown[]; places: unknown[] }>("drawnInAPicture");
+      const view = ["App.svelte", "App.tsx", "App.vue", "Chart.tsx", "Frame.tsx", "Hero.astro", "Logs.tsx", "Old.jsx", "Row.svelte", "Search.vue", "Tip.tsx", "theme.css"];
       expect(got.view).toEqual(view);
       expect(got.places).toContainEqual({ file: "/Users/x/app/src/theme.css" });
       // The whole page has the footer in it, and still not the dialog nobody opened.
@@ -680,8 +686,18 @@ describe.skipIf(!electron || !existsSync(electron))("the page scripts, in real C
       expect(got.cut).toEqual(view);
       // A picture of one thing shows that thing, and the stylesheets the page has.
       expect(got.part).toEqual(["App.vue", "Search.vue", "theme.css"]);
-      // What a server drew has no file the page can name, and that is said rather than left out.
-      expect(got.unnamed).toEqual([false, true]);
+      expect(got.unnamed).toBe(false);
+      // What a server drew is named by the chunk on its disk, or by the module; and when it is by
+      // neither, that is said rather than left out.
+      expect(got.server).toEqual([
+        { unnamed: false, more: [{ url: "file:///Users/x/app/.next/server/chunks/ssr/page.js", line: 9, col: 2 }] },
+        { unnamed: false, more: [{ file: "app/page.tsx" }] },
+        { unnamed: true, more: [] },
+        // The framework's own, which is nobody's screen.
+        { unnamed: false, more: [] },
+        // One edited while the page was open is served by itself, and its address says which it is.
+        { unnamed: false, more: [{ file: "app/[slug]/page.tsx" }] },
+      ]);
     });
 
     it("reads what the fields hold, which innerText leaves out, a password as dots", () => {
