@@ -125,6 +125,53 @@ describe("the card", () => {
   });
 });
 
+describe("a step that ended without being done", () => {
+  const settled = [
+    { id: "1", title: "The settings page", status: "not_done", steps: [
+      step("1.1", "build it", "done"),
+      { ...step("1.2", "save to the server", "not_done"), reason: "the server has no route for it" },
+    ] },
+    { id: "2", title: "The audit page", status: "needs_you", question: "Who may read it?", steps: [] },
+    { id: "3", title: "The sign-in page", status: "done", steps: [] },
+  ];
+
+  it("says why, or what it is waiting to hear, and strikes neither out", async () => {
+    serve(settled);
+    render(<TaskList conversationId="c-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show the task list" }));
+
+    expect(screen.getByText("Not done: the server has no route for it")).toBeInTheDocument();
+    expect(screen.getByText("Waiting on you: Who may read it?")).toBeInTheDocument();
+    expect(screen.getAllByRole("img", { name: "not done" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("img", { name: "waiting on you" })).toBeInTheDocument();
+    expect(screen.getByText("save to the server")).not.toHaveClass("line-through");
+    expect(screen.getByText("The sign-in page")).toHaveClass("line-through");
+  });
+
+  it("is never counted as done, and folds to what is waiting on you", async () => {
+    serve(settled);
+    render(<TaskList conversationId="c-1" />);
+
+    expect(await screen.findByText("1 of 3 done")).toBeInTheDocument();
+    expect(screen.getByText(/waiting on you · Who may read it\?/)).toBeInTheDocument();
+    expect(screen.queryByText("save to the server")).not.toBeInTheDocument();
+  });
+
+  it("folds to what was not done when nothing is waiting", async () => {
+    serve([settled[0], settled[2]]);
+    render(<TaskList conversationId="c-1" />);
+    expect(await screen.findByText(/not done · save to the server/)).toBeInTheDocument();
+  });
+
+  it("is not what comes next while there is still work", async () => {
+    serve([...settled, ...long]);
+    render(<TaskList conversationId="c-1" />);
+
+    expect(await screen.findByText(/now · step one/)).toBeInTheDocument();
+    expect(screen.getByText(/1 waiting on you/)).toBeInTheDocument();
+  });
+});
+
 describe("an agent beside a task", () => {
   it("shows its name and state, and opens its conversation", async () => {
     serve(short);

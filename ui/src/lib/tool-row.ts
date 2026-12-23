@@ -362,8 +362,11 @@ export function digestOf(name: string, args: Args, wrapped: unknown): string {
       // "3 tasks, 2 done" — the list as it stands after the call, which is what the result is.
       const list = Array.isArray(r.tasks) ? (r.tasks as unknown[]).filter(isObj) : [];
       if (!list.length) return "list cleared";
-      const done = list.filter((one) => one.status === "done").length;
-      return `${plural(list.length, "task")}, ${done} done`;
+      const at = (status: string) => list.filter((one) => one.status === status).length;
+      // The two ways a task ends without being done are said only when there are some.
+      const undone = at("not_done") ? `, ${at("not_done")} not done` : "";
+      const waiting = at("needs_you") ? `, ${at("needs_you")} waiting on you` : "";
+      return `${plural(list.length, "task")}, ${at("done")} done${undone}${waiting}`;
     }
     // The board's tools, retired with it; their digests stay for the transcripts that hold them.
     case "add_task":
