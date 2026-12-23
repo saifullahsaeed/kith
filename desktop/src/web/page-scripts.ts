@@ -249,6 +249,10 @@ const MAX_ELEMENTS = 60;
 /** Headings ride in the list for orientation — which "Edit" is under "Billing" — and are capped
  *  separately so a long article's headings do not crowd out the buttons. */
 const MAX_HEADINGS = 12;
+/** How long `drawnBy` may go through a page, in milliseconds, and how many places it hands back. A
+ *  page of ten thousand elements takes a few dozen. */
+const DRAWN_MS = 500;
+const MAX_DRAWN = 400;
 /** How much of the view a canvas covers before it is listed: a game, not an icon. */
 const CANVAS_SHARE = 0.2;
 
@@ -293,6 +297,9 @@ const SOURCES = `
         if (IGNORED_FRAME.test(line)) continue;
         const m = /(https?:\\/\\/[^\\s()]+?):(\\d+):(\\d+)\\)?\\s*$/.exec(line);
         if (m) return { url: m[1], line: Number(m[2]), col: Number(m[3]) };
+        /* webpack evaluates each module under its own name, so the file is said and the line is not. */
+        const packed = /webpack-internal:\\/\\/\\/(?:\\([^)]*\\)\\/)?\\.\\/([^\\s():?]+)/.exec(line);
+        if (packed) return { file: packed[1] };
       }
       return null;
     };
@@ -469,6 +476,89 @@ export function elements(base: number, sources = false): string {
     if (Object.keys(where).length) out.where = where;
     if (canvases.length) out.drawn = true;
     return out;
+  })()`;
+}
+
+/** What drew the part of a page that is in a picture. `unnamed` when some of it was drawn by code
+ *  the page has no name for: a server's, or more of it than there was time to ask. */
+export interface Drawn {
+  places: RawSource[];
+  unnamed: boolean;
+}
+
+/**
+ * Every file that drew something in a picture — for the record of which screens were looked at.
+ *
+ * **Not the sources in the element list.** That list is what can be clicked, each said by the one
+ * place most worth opening, and a screen with nothing to click on it is in no line of it. Whoever
+ * asks this wants the opposite: not where to look, but everything that was seen. So it is every
+ * element with a box in the picture, and for each one everything it is inside: the page, the layout
+ * round the page, the provider round that.
+ *
+ * And only what is in the picture. A closed dialog that is kept in the document, a section below the
+ * fold: their files were loaded and nobody has seen what they draw. A picture of the whole page is
+ * `down` to where it ends, counted from the top of the page and not from what is scrolled into view.
+ */
+export function drawnBy(area: "view" | { down: number } | { x: number; y: number; width: number; height: number }): string {
+  return `(() => {
+    ${SOURCES}
+    const asked = ${JSON.stringify(area)};
+    const area = asked === "view" ? { x: 0, y: 0, width: innerWidth, height: innerHeight }
+      : asked.down ? { x: -scrollX, y: -scrollY, width: Infinity, height: asked.down } : asked;
+    const inPicture = (el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return false;
+      if (r.right <= area.x || r.bottom <= area.y || r.left >= area.x + area.width || r.top >= area.y + area.height) return false;
+      return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    };
+    const places = new Map();
+    let unnamed = false;
+    const add = (place) => {
+      if (/node_modules/.test(place.file || place.url)) return;
+      /* A module served by itself is one file whatever the line; a bundle is a file for each. */
+      const url = (place.url || "").split("?")[0];
+      const key = place.file || (/\\.(tsx?|jsx|vue|svelte|astro|mdx)$/.test(url) ? url : url + ":" + place.line + ":" + place.col);
+      if (!places.has(key)) places.set(key, place.file ? { file: String(place.file) } : place);
+    };
+    const met = new Set();
+    const upFrom = (one, up, placeOf) => {
+      for (; one && !met.has(one); one = up(one)) {
+        met.add(one);
+        const place = placeOf(one);
+        if (place) add(place);
+      }
+    };
+    const ofFiber = (fiber) => {
+      const said = fiber._debugSource;
+      if (said && said.fileName) return { file: said.fileName };
+      const stack = fiber._debugStack && fiber._debugStack.stack;
+      const place = stack ? userFrame(stack) : null;
+      if (stack && !place && /(about|rsc):\\/\\/React\\//.test(stack)) unnamed = true;
+      return place;
+    };
+    const started = performance.now();
+    for (const el of document.body ? document.body.querySelectorAll("*") : []) {
+      if (performance.now() - started > ${DRAWN_MS}) {
+        unnamed = true;
+        break;
+      }
+      if (!inPicture(el)) continue;
+      try {
+        const key = Object.keys(el).find((one) => one.startsWith("__reactFiber$"));
+        if (key) upFrom(el[key], (one) => one.return, ofFiber);
+        upFrom(el.__vueParentComponent, (one) => one.parent, (one) => one.type && one.type.__file && { file: one.type.__file });
+        const svelte = el.__svelte_meta;
+        if (svelte && svelte.loc && svelte.loc.file) add({ file: svelte.loc.file });
+        upFrom(svelte && svelte.parent, (one) => one.parent, (one) => one.file && { file: one.file });
+        const astro = el.getAttribute("data-astro-source-file");
+        if (astro) add({ file: astro });
+      } catch (_) {
+        /* a framework's internals are not a contract; the next element may still say */
+      }
+    }
+    /* Vite says which stylesheet each of its style tags is. */
+    for (const el of document.querySelectorAll("style[data-vite-dev-id]")) add({ file: el.getAttribute("data-vite-dev-id").split("?")[0] });
+    return { places: [...places.values()].slice(0, ${MAX_DRAWN}), unnamed: unnamed || places.size > ${MAX_DRAWN} };
   })()`;
 }
 

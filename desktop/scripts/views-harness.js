@@ -164,6 +164,11 @@ const PAGES = {
     <button>Fine button with a name</button>
     <div><button style="width:16px;height:16px;padding:0" aria-label="Previous">‹</button><button style="width:16px;height:16px;padding:0" aria-label="Next">›</button></div>
     </body></html>`,
+  // An app being built: a page at the top, a section below the fold, and which file drew each.
+  "/drawn": `<!doctype html><title>Drawn</title><body style="margin:0"><p id="top">Logs</p><div style="height:4000px"></div><p id="end">Footer</p><script>
+    const by = (id, file) => { document.getElementById(id)["__reactFiber$a"] = { _debugSource: { fileName: file, lineNumber: 3 }, return: null }; };
+    by("top", "/Users/x/app/src/Logs.tsx"); by("end", "/Users/x/app/src/Footer.tsx");
+    </script></body>`,
   // Files a page hands over: one to keep, one that is an installer.
   "/files": `<!doctype html><title>Files</title><body><a href="/report.csv">Report</a> <a href="/setup.dmg">Installer</a></body>`,
   "/report.csv": "name,total\nA,1\n",

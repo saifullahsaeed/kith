@@ -400,6 +400,21 @@ const CASES: Record<string, string> = {
       viewport: got.viewport,
       refused,
     };`,
+  aLookSaysWhatDrewIt: `
+    const at = "c";
+    await browse("open", { url: page("/drawn") }, at);
+    const of = (got) => (got.pictures || [got]).map((one) => (one.drawn_by || []).map((file) => file.split("/").pop()));
+    return {
+      plain: of(await browse("look", {}, at)),
+      sizes: of(await browse("look", { sizes: ["phone", "desktop"] }, at)),
+      same: of(await browse("look", { turn: "T" }, at)).concat(of(await browse("look", { turn: "T" }, at))),
+      full: of(await browse("look", { full: true }, at)),
+      labels: of(await browse("look", { labels: true }, at)),
+      moments: of(await browse("look", { frames: 2, over: 100 }, at)),
+      kept: of(await browse("look", { against: {} }, at)),
+      part: of(await browse("look", { selector: "#end" }, at)),
+      elsewhere: of(await (async () => { await browse("open", { url: page("/two") }, at); return browse("look", {}, at); })()),
+    };`,
   anEditTheAppPickedUp: `
     const at = { owner: "c" };
     await views.navigate(at, page("/hot"));
@@ -850,6 +865,20 @@ describe.skipIf(!electron)("the browser's tabs, in real Electron", () => {
       expect(got.widths).toEqual([390, 1440]);
       expect(got.viewport).toBeNull();
       expect(got.refused).toContain("watch is not a size I know");
+    });
+
+    it("says with every picture which files drew what is in it, for the record of what was looked at", () => {
+      const got = result<Record<string, string[][]>>("aLookSaysWhatDrewIt");
+      expect(got.plain).toEqual([["Logs.tsx"]]);
+      expect(got.sizes).toEqual([["Logs.tsx"], ["Logs.tsx"]]);
+      // Nothing changed, so no picture is sent: it is still the same page he has the picture of.
+      expect(got.same).toEqual([["Logs.tsx"], ["Logs.tsx"]]);
+      expect(got.full).toEqual([["Logs.tsx", "Footer.tsx"]]);
+      expect(got.labels).toEqual([["Logs.tsx"]]);
+      expect(got.moments).toEqual([["Logs.tsx"]]);
+      expect(got.kept).toEqual([["Logs.tsx"]]);
+      expect(got.part).toEqual([["Footer.tsx"]]);
+      expect(got.elsewhere).toEqual([[]]);
     });
 
     it("says what an edit did to the app in the tab, once the page has taken it", () => {
