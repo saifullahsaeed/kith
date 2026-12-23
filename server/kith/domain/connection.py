@@ -116,7 +116,18 @@ def refuses_reasoning(body: str) -> bool:
     own chat payload — and `infra` reaching sideways into `llm` to ask a question about a
     string is the peer edge the layering forbids.
     """
-    return "reasoning" in (body or "").lower()
+    return "reasoning" in (body or "").lower() and not sealed_elsewhere(body)
+
+
+def sealed_elsewhere(body: str) -> bool:
+    """Is this 400 about hidden thinking in the request that only the host that wrote it can read?
+
+    Gemini and others hand their thinking over encrypted, to be sent back with the round. Sent to
+    another host of the same model it is refused: "encrypted reasoning … can only be processed by
+    the provider that created it". Nothing is wrong with how much thinking was asked for.
+    """
+    said = (body or "").lower()
+    return "encrypted" in said and "provider that created it" in said
 
 
 @dataclass(frozen=True)

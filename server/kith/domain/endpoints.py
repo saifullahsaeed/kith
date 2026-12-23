@@ -293,6 +293,11 @@ def _host(text: str) -> str:
     return "".join(ch for ch in text.lower() if ch.isalnum())
 
 
+def is_pinned(provider: str, pinned: str) -> bool:
+    """Whether the host that served a round, by the name the round reports, is the pinned one."""
+    return _host(provider) == _host(pinned.split("/")[0])
+
+
 def _bill_for(endpoint: Endpoint, by_host: dict[str, Bill]) -> Bill | None:
     """This row's bill, matched on the table's display name first — the same field a round's
     `provider` is read from — and on the slug's host part when the row has no name.

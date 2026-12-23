@@ -24,7 +24,7 @@ from typing import Any
 
 import requests
 
-from kith.domain import connection
+from kith.domain import connection, endpoints
 from kith.domain.chat import Config, Routing
 from kith.domain.enums import REASONING_EFFORTS
 from kith.kernel import session_context, stopping
@@ -483,6 +483,18 @@ def stream_once(
         }
         return
 
+    # Thinking another host sealed, from a round the pin did not serve or from before the pin was
+    # changed. Every request locked to the pin would be refused for it, for the rest of the chat.
+    if response.status_code == 400 and connection.sealed_elsewhere(failed_body):
+        response.close()
+        payload["messages"] = _without_sealed(payload["messages"])
+        try:
+            response = _post(url, payload, headers)
+        except requests.exceptions.RequestException as exc:
+            yield {"type": "error", "message": f"Could not reach the cloud model at {url}: {exc}"}
+            return
+        failed_body = _body(response) if response.status_code != 200 else ""
+
     if response.status_code == 400 and "reasoning" in payload and _refuses_reasoning(response):
         response.close()
         # Said out loud. The match is wide — any 400 that mentions reasoning — so it would also
@@ -645,6 +657,11 @@ def stream_once(
         return
     finally:
         response.close()
+
+    # The next round goes to the pinned host again, which cannot read what another one sealed.
+    pinned = routing.pinned if routing is not None else ""
+    if pinned and served_by and not endpoints.is_pinned(served_by, pinned):
+        signatures, first_signature = {}, None
 
     tool_calls = []
     for position, (_, slot) in enumerate(sorted(calls.items())):
@@ -851,6 +868,20 @@ def _to_openai(messages: list[dict[str, Any]], model: str = "") -> list[dict[str
             if thought and (not model or message.get("reasoning_model") == model):
                 entry["reasoning_details"] = [dict(d) for d in thought if isinstance(d, dict)]
             out.append(entry)
+    return out
+
+
+def _without_sealed(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The same messages without the thinking only one host can read. What is in plain words stays."""
+    out = []
+    for message in messages:
+        details = message.get("reasoning_details")
+        if details:
+            kept = [one for one in details if one.get("type") != "reasoning.encrypted"]
+            message = {key: value for key, value in message.items() if key != "reasoning_details"}
+            if kept:
+                message["reasoning_details"] = kept
+        out.append(message)
     return out
 
 
