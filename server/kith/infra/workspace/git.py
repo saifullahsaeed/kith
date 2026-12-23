@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import subprocess
 import time
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from kith.infra import executables, permissions
 
@@ -153,6 +153,18 @@ def project_of(file: Path | str) -> Path | None:
         return None
     folder = home / here.relative_to(home).parts[0]
     return folder if folder.is_dir() else None
+
+
+def in_project(target: Path | str) -> PurePath:
+    """``target`` as its own project sees it. What a file is called for is judged from inside: a
+    project kept under `~/build/` or `~/testing/` is not made of built output, or of tests."""
+    project = project_of(target)
+    if project is None:
+        return PurePath(target)
+    try:
+        return Path(target).resolve().relative_to(project)
+    except (OSError, ValueError):
+        return PurePath(target)
 
 
 def ensure_repo() -> bool:

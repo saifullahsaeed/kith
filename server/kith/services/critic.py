@@ -32,6 +32,7 @@ from kith.domain.finishing import Hold
 from kith.domain.screen_files import is_screen
 from kith.infra import workspace as sandbox
 from kith.infra.db import repositories as repo
+from kith.infra.workspace.git import in_project
 from kith.kernel import live_turns, stopping
 from kith.llm import ollama, openai_compat
 from kith.services import agents, conversations, design_system, evidence, host_costs, screens, tuning
@@ -594,7 +595,7 @@ def _batch(conversation_id: str) -> _Batch:
             if any(since < one <= at for one in spoke):
                 settled = set()
         if event["kind"] == "edit":
-            changed = [str(one) for one in event.get("paths") or [] if is_screen(str(one))]
+            changed = [str(one) for one in event.get("paths") or [] if is_screen(in_project(str(one)))]
             changed = [one for one in changed if one not in settled]
             if not changed:
                 continue

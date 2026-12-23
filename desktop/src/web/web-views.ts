@@ -63,6 +63,7 @@ import {
   boxOf,
   chooseOption,
   dispatchClick,
+  drawnBy,
   elements,
   focusField,
   keyState,
@@ -78,6 +79,7 @@ import {
   unlabelRefs,
   pageState,
   watchedValues,
+  type Drawn,
   type Elements,
   type FieldBy,
   type Focused,
@@ -2876,7 +2878,7 @@ export async function lookWhole(at: Target): Promise<{ pictures: Picture[] } & V
     return { png: shot.data, width, height, full };
   };
   const got = onScreen(one) ? await take().catch(() => onStage(one, take)) : await onStage(one, take);
-  const picture: Picture = { png: got.png, width: got.width, height: got.height };
+  const picture: Picture = { png: got.png, width: got.width, height: got.height, ...(await drawnIn(one, { down: got.height })) };
   if (got.full > got.height) picture.note = `the page is ${got.full}px tall; this picture stops at ${got.height}px`;
   return { pictures: [picture], ...statusOf(one) };
 }
@@ -3240,6 +3242,39 @@ export interface Picture {
   baseline?: "kept" | "same" | "different";
   /** What to keep it under: the size it is of and how sharp the display was. */
   key?: string;
+  /** The files that drew what is in it, on a page served from this machine — see `drawnIn`. */
+  drawn_by?: string[];
+  /** Some of it was drawn by code the page could not name. */
+  unnamed?: true;
+}
+
+/** How long the files are waited for. The first look at a bundled app fetches the bundle's map. */
+const DRAWN_WAIT_MS = 2_500;
+
+/**
+ * The files that drew what a picture shows, to go with the picture.
+ *
+ * The server keeps them, and asks before a turn ends whether every screen that was changed has been
+ * seen since. So it is asked at the moment of the picture, of what is in it, and says when there is
+ * more than it could name: a screen left out of this for good would be asked about for ever.
+ */
+async function drawnIn(one: Held, area: Parameters<typeof drawnBy>[0]): Promise<Pick<Picture, "drawn_by" | "unnamed">> {
+  const contents = one.contents.webContents;
+  if (!servedHere(contents.getURL())) return {};
+  try {
+    const got = (await Promise.race([
+      contents.executeJavaScript(drawnBy(area), false),
+      delay(LIST_MS).then(() => null),
+    ])) as Drawn | null;
+    if (!got) return { unnamed: true };
+    const found = await sourcesFor(Object.fromEntries(got.places.entries()), DRAWN_WAIT_MS);
+    const files = [...new Set(Object.values(found).map((file) => file.replace(/:\d+$/, "")))];
+    // A server in a container names a chunk that is not on this disk.
+    const unnamed = got.unnamed || got.places.some((one, index) => "url" in one && one.url.startsWith("file:") && !found[index]);
+    return { ...(files.length ? { drawn_by: files } : {}), ...(unnamed ? { unnamed: true as const } : {}) };
+  } catch {
+    return {};
+  }
 }
 
 /** The most sizes one `look` takes. Each is a picture he reads; four is a phone, a tablet, a
@@ -3263,7 +3298,7 @@ export async function lookAt(
   if (how.labels) return labelledLook(one);
   const sizes = (how.sizes ?? []).filter(Boolean);
   if (sizes.length > MAX_LOOK_SIZES) throw new Error(`A look takes up to ${MAX_LOOK_SIZES} sizes at once.`);
-  if (!sizes.length) return { pictures: [await pictureOf(one, how)], ...statusOf(one) };
+  if (!sizes.length) return { pictures: [{ ...(await pictureOf(one, how)), ...(await drawnIn(one, "view")) }], ...statusOf(one) };
   const wanted = sizes.map((size) => ({ size, viewport: viewportNamed(size) }));
   const was = one.viewport;
   const pictures: Picture[] = [];
@@ -3272,7 +3307,7 @@ export async function lookAt(
       setViewport(one, viewport);
       await laidOut(one);
       const label = VIEWPORT_PRESETS[size.trim().toLowerCase()] ? `${size.trim().toLowerCase()} ${viewport.width}×${viewport.height}` : `${viewport.width}×${viewport.height}`;
-      pictures.push({ ...(await pictureOf(one, how)), size: label });
+      pictures.push({ ...(await pictureOf(one, how)), size: label, ...(await drawnIn(one, "view")) });
     }
   } finally {
     setViewport(one, was);
@@ -3301,6 +3336,7 @@ export async function lookOver(
   await settle(one);
   const none = { columns: 0, cell: { width: 0, height: 0 } };
   let crop: Rect | null = null;
+  let area: Rect | "view" = "view";
   if (where.selector || where.text || where.ref) {
     const { found } = await byWordsOrSelector<Rect | { options: string[] } | { invalid: string } | Stale>(one, where, boxOf);
     if ("stale" in found) throw await staleRef(one, found);
@@ -3308,6 +3344,7 @@ export async function lookOver(
     if ("options" in found) return { pictures: [], ...none, options: found.options, ...statusOf(one) };
     await one.contents.webContents.executeJavaScript(NEXT_FRAME, false);
     crop = padded(found, clampPad(where.pad));
+    area = found;
   }
   const count = Math.max(2, Math.min(MAX_MOMENTS, Math.round(how.frames)));
   const over = Math.max(100, Math.min(MAX_FILM_MS, how.over));
@@ -3319,6 +3356,7 @@ export async function lookOver(
     const { image } = await grab(one, crop);
     taken.push({ image, at: Date.now() - started });
   }
+  const drawn = await drawnIn(one, area);
   const first = taken[0]!.image;
   const size = first.getSize();
   const columns = columnsFor(count, size.width, size.height);
@@ -3336,7 +3374,7 @@ export async function lookOver(
     .filter((box) => !!box && box.pixels > BLINK_PIXELS) as Rect[];
   if (!moved.length) {
     const note = `nothing moved in ${span}, so this is one picture of it`;
-    return { pictures: [{ png: first.toPNG().toString("base64"), ...size, note }], columns: 1, cell: size, ...statusOf(one) };
+    return { pictures: [{ png: first.toPNG().toString("base64"), ...size, note, ...drawn }], columns: 1, cell: size, ...statusOf(one) };
   }
   const made = sheet(cells, columns);
   const png = nativeImage.createFromBitmap(made.bitmap, { width: made.width, height: made.height }).toPNG().toString("base64");
@@ -3349,7 +3387,7 @@ export async function lookOver(
   const note =
     `${count} moments over ${span}, left to right${count > columns ? " and then down" : ""}, each under its time. ` +
     `Moving: the ${Math.round(right - left)}×${Math.round(bottom - top)} at ${Math.round(left)},${Math.round(top)} of the page`;
-  return { pictures: [{ png, width: made.width, height: made.height, note }], columns, cell, ...statusOf(one) };
+  return { pictures: [{ png, width: made.width, height: made.height, note, ...drawn }], columns, cell, ...statusOf(one) };
 }
 
 /** The size a kept picture is taken at when nobody names one: what a tab in no pane has. */
@@ -3392,7 +3430,11 @@ export async function lookAgainst(
       const { image, sharpness } = await atItsOwnSize(one, viewport);
       const key = keptAs(viewport.width, viewport.height, sharpness);
       const kept = how.update ? "" : (how.against[key] ?? "");
-      const picture: Picture = { ...(kept ? heldTo(image, kept, viewport, boxes) : toKeep(image, viewport)), key };
+      const picture: Picture = {
+        ...(kept ? heldTo(image, kept, viewport, boxes) : toKeep(image, viewport)),
+        key,
+        ...(await drawnIn(one, "view")),
+      };
       if (picture.baseline === "kept") {
         const elsewhere = Object.keys(how.against).some((one) => one.startsWith(`${viewport.width}x${viewport.height}@`));
         picture.note = how.update
@@ -3482,7 +3524,9 @@ async function labelledLook(one: Held): Promise<{ pictures: Picture[] } & ViewSt
     await delay(60);
     const { image, width, height } = await grab(one, null);
     return {
-      pictures: [{ png: image.toPNG().toString("base64"), width, height, note: `${drawn} elements marked with their refs` }],
+      pictures: [
+        { png: image.toPNG().toString("base64"), width, height, note: `${drawn} elements marked with their refs`, ...(await drawnIn(one, "view")) },
+      ],
       ...statusOf(one),
     };
   } finally {
@@ -3890,7 +3934,7 @@ export async function snap(
     pad?: number | undefined;
   },
 ): Promise<
-  { png: string; width: number; height: number; selector: string; label: string; options: string[] } & ViewStatus
+  { png: string; width: number; height: number; selector: string; label: string; options: string[] } & Pick<Picture, "drawn_by" | "unnamed"> & ViewStatus
 > {
   const one = required(at);
   await settle(one);
@@ -3930,6 +3974,7 @@ export async function snap(
     selector: found.selector,
     label: found.label,
     options: [],
+    ...(await drawnIn(one, found)),
     ...statusOf(one),
   };
 }

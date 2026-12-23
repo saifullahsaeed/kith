@@ -274,9 +274,9 @@ def instead_of(command: str) -> str:
         "act: open (url; new_tab, private, login), read, "
         "click (ref|text|selector|x,y; button, count), hover, drag (to: {ref|text|x,y|by_x,by_y}), "
         "type (text; into|ref; slowly), press (key or chord, hold ms), scroll (by), wait "
-        "(text|selector|url; gone), look (ref|text|selector crop; sizes, full, labels, whole), "
-        "resize, back, forward, reload, js (code; ref — to read or inspect; test flows by "
-        "clicking), dialog (accept, text — answers the next one), upload (files), emulate "
+        "(text|selector|url; gone), look (ref|text|selector crop; sizes, full, labels, whole; files shown), "
+        "resize, back, forward, reload, js (code; ref; to read or inspect; test flows by "
+        "clicking), dialog (accept, text; answers the next one), upload (files), emulate "
         "(color_scheme, reduced_motion, network, cpu, geolocation, locale, timezone, reset), "
         "errors, console, network (ref: one body), pdf (path), downloads (id, path), storage "
         "(action list|set|clear|save|load), mock (url, status, text; action), audit, perf, "
@@ -373,8 +373,10 @@ def browser(path: Path, args: dict):
         if done.get("storage"):
             done["storage"] = _fenced(str(done.get("url") or ""), done["storage"])
         return done
+    files = args.get("files") if act in ("look", "playwright") else None
+    shows = [str(one) for one in files] if isinstance(files, list) else [str(files)] if files else []
     if act == "playwright":
-        return _playwright(wanted)
+        return _playwright(wanted, shows)
 
     answer = _held_look(wanted) if act == "look" and wanted.get("baseline") else _browse(act, wanted)
     if answer is None:
@@ -388,7 +390,7 @@ def browser(path: Path, args: dict):
             answer[key] = (
                 f"{answer[key][:MAX_TEXT_CHARS]}… [{len(answer[key]) - MAX_TEXT_CHARS:,} more characters]"
             )
-    return _trimmed(act, answer)
+    return _trimmed(act, {**answer, "shows": shows} if shows else answer)
 
 
 #: The acts that act *as the person* on a site: what each one does, for the question asked.
@@ -536,6 +538,7 @@ def _walk(script: str, turn: str, start: str = "", typed: list[str] | None = Non
             return {"error": "a check runs out of sight, so there is nothing to show — leave this line out"}
         if act == "look" and args.get("baseline"):
             return _held_look(args, turn) or {"error": NO_WINDOW}
+        shows = args.pop("files", []) if act == "look" else []
         if act in _FINISHED_HERE or act == "upload":
             # What this side does for these — resolving a path, asking about it, saving what came
             # back — is done for a script by the same functions, so a script is no way round it.
@@ -548,6 +551,10 @@ def _walk(script: str, turn: str, start: str = "", typed: list[str] | None = Non
         answer = _browse(act, args, turn)
         if answer is None:
             return {"error": NO_WINDOW}
+        if act == "look":
+            # Here, because a look that says "nothing has changed" leaves no picture in the outcome.
+            answer["shows"] = shows
+            _looked([one for one in _shots_in(answer) if one.get("same")])
         if act == "type" and typed is not None:
             steps = (_browse_raw("steps") or {}).get("steps") or []
             typed.extend(act for one in steps if isinstance(one, dict) and one.get("secret"))
@@ -744,7 +751,17 @@ def _run_check(
         seen = _browse("look", {"whole": True}, turn) or {}
         shot = next((one for one in seen.get("pictures") or [seen] if isinstance(one, dict)), {})
         if shot.get("png"):
-            outcome.pictures.append(browser_script.Picture(str(shot["png"]), 0, 0, label="as it stopped"))
+            outcome.pictures.append(
+                browser_script.Picture(
+                    str(shot["png"]),
+                    0,
+                    0,
+                    label="as it stopped",
+                    url=str(seen.get("url") or ""),
+                    drawn_by=list(shot.get("drawn_by") or []),
+                    unnamed=bool(shot.get("unnamed")),
+                )
+            )
     out = {**_outcome(outcome, turn), "ran": f"FAILED: {name} — stopped after {took}"}
     if isinstance(out.get("elements"), str):
         # Without the refs: that page is gone, and `e12` is something else on his own.
@@ -783,7 +800,7 @@ def _run_all() -> dict:
         failed.append(one.name)
         lines.append(f"FAILED {one.name}{took}: {out.get('failure') or out.get('error')} ({one.path})")
         if outcome and outcome.pictures and len(shots) < MAX_FAILED_PICTURES:
-            shots.append({"png": outcome.pictures[-1].png, "size": one.name})
+            shots.append({**_shots_of(outcome)[-1], "size": one.name})
     return {
         "ran": f"{passed} of {len(found)} checks passed in {time.monotonic() - began:.1f}s",
         "checks": "\n".join(lines),
@@ -851,7 +868,18 @@ def _held_look(args: dict, turn: str = "") -> dict | None:
 
 
 def _shots_of(outcome: Outcome) -> list[dict]:
-    return [{"png": one.png, "size": one.label, "changed": one.changed} for one in outcome.pictures]
+    return [
+        {
+            "png": one.png,
+            "size": one.label,
+            "changed": one.changed,
+            "url": one.url,
+            "drawn_by": one.drawn_by,
+            "unnamed": one.unnamed,
+            "shows": one.shows,
+        }
+        for one in outcome.pictures
+    ]
 
 
 def after_edit(paths: list[str], since: float) -> str:
@@ -1451,7 +1479,7 @@ if (!pw) { out({ error: "Playwright is not installed here — npm i -D @playwrig
 """
 
 
-def _playwright(wanted: dict) -> dict:
+def _playwright(wanted: dict, shows: list[str]) -> dict:
     """Run Playwright — code against the tab's page as it stands, or a test file.
 
     **Not against the tab itself.** That needs the app's remote-debugging port open, and the port
@@ -1528,7 +1556,24 @@ def _playwright(wanted: dict) -> dict:
         out["logs"] = _fenced(out["url"], "\n".join(said["logs"])[:MAX_TEXT_CHARS])
     if said.get("shot"):
         out.update(_picture(said["shot"]))
+        if "image" in out:
+            told = _looked_by_himself(out["shot"], out["url"], shows)
+            out.update({"note": told} if told else {})
     return out
+
+
+def _looked_by_himself(shot: str, url: str, shows: list[str]) -> str:
+    """Record the picture a Playwright run ended on. That browser is not the shell's, so nothing
+    says what drew the page: it is a look at what he names, or, on an app here, a screenshot like
+    any other he takes with a script of his own."""
+    from kith.infra import permissions
+    from kith.services import screens
+
+    if shows:
+        return _looked([{"url": url, "path": shot, "shows": shows}])
+    if permissions.is_local_host(_host(url)):
+        screens.opened(session_context.current(), [shot])
+    return ""
 
 
 def shlex_quote(text: str) -> str:
@@ -1714,7 +1759,7 @@ def _trimmed(act: str, answer: dict) -> dict:
             or ["no tabs are open"],
         }
     if act == "look" and isinstance(answer.get("pictures"), list):
-        shots = [one for one in answer["pictures"] if isinstance(one, dict)]
+        shots = _shots_in(answer)
         if len(shots) == 1 and not shots[0].get("size"):
             # One picture, said the way one always was — the shape the chat's card reads.
             only = shots[0]
@@ -1726,15 +1771,17 @@ def _trimmed(act: str, answer: dict) -> dict:
                     if only.get(key)
                 },
             }
-            if only.get("png"):
-                kept = _picture(str(only["png"]))
-                # What the shell says of the picture (six moments, what moved), and why there is none.
-                said = " ".join(str(one["note"]) for one in (only, kept) if one.get("note"))
-                answer = {**answer, **kept, **({"note": said} if said else {})}
+            kept = _picture(str(only["png"])) if only.get("png") else {}
+            told = _looked([{**only, "path": kept.get("shot")}] if "image" in kept or _still(only) else [])
+            # What the shell says of the picture (six moments, what moved), and why there is none.
+            said = " ".join([*(str(one["note"]) for one in (only, kept) if one.get("note")), told]).strip()
+            answer = {**answer, **kept, **({"note": said} if said else {})}
         else:
             answer = {**answer, **_pictures(shots)}
     elif act == "look" and isinstance(answer.get("png"), str) and answer["png"]:
-        answer = {**answer, **_picture(answer["png"])}
+        kept = _picture(answer["png"])
+        told = _looked([{**answer, "path": kept["shot"]}]) if "image" in kept else ""
+        answer = {**answer, **kept, **({"note": told} if told else {})}
     if isinstance(answer.get("elements"), str):
         answer = {**answer, "elements": _sourced(answer["elements"])}
     if isinstance(answer.get("options"), list):
@@ -1770,16 +1817,10 @@ def _picture(png: str) -> dict:
     A model that cannot see pictures, or a picture too large to send, gets the path and a
     sentence saying why there is no picture with it.
     """
-    from kith.config import model_capabilities
-
     target = _keep(png)
     out: dict = {"shot": target}
-    try:
-        sees = bool(model_capabilities().get("images"))
-    except Exception:
-        sees = False
     size = Path(target).stat().st_size
-    if not sees:
+    if not _sees():
         out["note"] = (
             "This model cannot see pictures, so the screenshot is only kept as a file. `read` the page."
         )
@@ -1796,18 +1837,16 @@ def _picture(png: str) -> dict:
 def _pictures(shots: list[dict]) -> dict:
     """Several pictures from one call — a `look` at several sizes, or a script's looks — as the
     image channel takes them, with one line each saying which is which, in order."""
-    from kith.config import model_capabilities
-
-    try:
-        sees = bool(model_capabilities().get("images"))
-    except Exception:
-        sees = False
+    sees = _sees()
     images: list[dict] = []
     lines: list[str] = []
+    given: list[dict] = []
     for index, shot in enumerate(shots, start=1):
         label = str(shot.get("size") or f"picture {index}")
         if shot.get("same"):
             lines.append(f"{label}: {shot['same']}")
+            if _still(shot):
+                given.append(shot)
             continue
         png = str(shot.get("png") or "")
         if not png:
@@ -1818,6 +1857,7 @@ def _pictures(shots: list[dict]) -> dict:
         note = f" — {said}" if said else ""
         if sees and size <= MAX_PICTURE_BYTES:
             images.append({"path": target, "image": f"data:image/png;base64,{png}"})
+            given.append({**shot, "path": target})
             lines.append(f"{label}: picture {len(images)} below{note} ({target})")
         else:
             why = "too large to show" if sees else "kept as a file; this model cannot see pictures"
@@ -1825,7 +1865,68 @@ def _pictures(shots: list[dict]) -> dict:
     out: dict = {"shots": "\n".join(lines)} if lines else {}
     if images:
         out["images"] = images
+    told = _looked(given)
+    if told:
+        out["note"] = told
     return out
+
+
+def _sees() -> bool:
+    """Whether the model can be shown a picture at all."""
+    from kith.config import model_capabilities
+
+    try:
+        return bool(model_capabilities().get("images"))
+    except Exception:
+        return False
+
+
+def _shots_in(answer: dict) -> list[dict]:
+    """A look's pictures, each with the page it is of and what he says that page shows."""
+    of = {"url": answer.get("url"), "shows": answer.get("shows")}
+    return [{**one, **of} for one in answer.get("pictures") or [] if isinstance(one, dict)]
+
+
+def _still(shot: dict) -> bool:
+    """Was he told that a page is as the picture he has of it? Not one held to a picture kept of it:
+    that may have been kept in another conversation, and he is only told that the two are alike."""
+    return bool(shot.get("same")) and not shot.get("baseline")
+
+
+def _looked(given: list[dict]) -> str:
+    """Write down the pictures he was given, a look for each page, with the files that page was
+    drawn by: what `services/screens` asks before his work is called done. Returns what to tell him
+    about it, or "". Never raises: the look has happened, and this is a remark on it."""
+    from kith.infra import local_pages
+    from kith.services import screens
+
+    if not given or not _sees():
+        return ""
+    pages: dict[str, list[dict]] = {}
+    for one in given:
+        pages.setdefault(str(one.get("url") or ""), []).append(one)
+    told: list[str] = []
+    for url, shots in pages.items():
+        try:
+            told.append(
+                screens.looked(
+                    session_context.current(),
+                    local_pages.as_file(url),
+                    pictures=[str(one["path"]) for one in shots if one.get("path")],
+                    drawn_by=[name for one in shots for name in one.get("drawn_by") or []],
+                    page=str(local_pages.file_of(url) or ""),
+                    sizes=[str(one["size"]) for one in shots if one.get("size")],
+                    shows=dict.fromkeys(name for one in shots for name in one.get("shows") or []),
+                    unnamed=any(one.get("unnamed") for one in shots),
+                )
+            )
+        except Exception:
+            continue
+    # Each thing once a turn: a build that names nothing would say so on every look at it.
+    said = session_context.turn_notes().setdefault("look_said", set())
+    new = [one for one in dict.fromkeys(told) if one and one not in said]
+    said.update(new)
+    return " ".join(new)
 
 
 #: A source a listed element was drawn by, as the shell writes it on the end of its line.

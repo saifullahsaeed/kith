@@ -21,11 +21,11 @@ on one result, which the two share; and never an error, because the read it hang
 
 from __future__ import annotations
 
-from pathlib import Path, PurePath
+from pathlib import Path
 
 from kith.domain import screen_files
 from kith.infra import workspace
-from kith.infra.workspace.git import project_of
+from kith.infra.workspace.git import in_project
 from kith.kernel import session_context
 from kith.services import instructions, skills, touched
 
@@ -45,18 +45,6 @@ _HEAD = (
     "first screen file you open; you do not need to open the skill. Where the project's own "
     "conventions are below it, they win.]"
 )
-
-
-def in_project(target: Path | str) -> PurePath:
-    """``target`` as its own project sees it. What a file is called for is judged from inside: a
-    project kept under `~/build/` or `~/testing/` is not made of built output, or of tests."""
-    project = project_of(target)
-    if project is None:
-        return PurePath(target)
-    try:
-        return Path(target).resolve().relative_to(project)
-    except (OSError, ValueError):
-        return PurePath(target)
 
 
 def is_real_screen(target: Path | str) -> bool:

@@ -37,7 +37,7 @@ from pathlib import Path
 from kith.domain import screen_files
 from kith.domain.finishing import Hold
 from kith.engine.code.search import is_test
-from kith.infra.workspace.git import project_of
+from kith.infra.workspace.git import in_project, project_of
 from kith.infra.workspace.paths import base_dir
 from kith.services import design_guide, evidence, instructions
 
@@ -76,7 +76,7 @@ def heard(conversation_id: str, text: str, extra: dict | None = None) -> None:
 def _screen_changed_last(conversation_id: str) -> bool:
     """Whether "it" can be a screen: the last thing changed here was one, in an app or drawn."""
     changed = evidence.last(conversation_id, "edit") or {}
-    return any(screen_files.is_screen(design_guide.in_project(one)) for one in changed.get("paths") or [])
+    return any(screen_files.is_screen(in_project(one)) for one in changed.get("paths") or [])
 
 
 def _span(name: str) -> str:
@@ -346,7 +346,7 @@ def _asked_before(conversation_id: str, newest: int) -> int:
 def _is_rule(path: str) -> bool:
     """Whether writing this file is writing something down for next time: a test, or a file of
     rules. Not `.kith/memory.md`, which is written for every kind of reason."""
-    here = design_guide.in_project(path)
+    here = in_project(path)
     if is_test(here.as_posix()) or here.name in (*instructions.NAMES, ".cursorrules"):
         return True
     if here.suffix.lower() not in (".md", ".mdc"):

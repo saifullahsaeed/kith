@@ -26,6 +26,7 @@ checks need — all ignored, so none of them can end up on the branch.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import threading
@@ -212,6 +213,31 @@ def _settled(folder: Path) -> Path:
         return folder.expanduser().resolve()
     except OSError:
         return folder.expanduser().absolute()
+
+
+def blob_of(file: Path) -> str:
+    """The name git has for this content, or "" when there is no file to read."""
+    try:
+        body = file.read_bytes()
+    except OSError:
+        return ""
+    return hashlib.sha1(b"blob %d\0" % len(body) + body, usedforsecurity=False).hexdigest()
+
+
+def blob_at(copy: Path, commit: str, file: Path) -> str:
+    """The same name for ``file`` as it was in ``commit``, or "" when it was not in it."""
+    inside = _within(_settled(copy), _settled(file))
+    if inside is None or not commit:
+        return ""
+    found = _git("rev-parse", "--verify", "-q", f"{commit}:{inside.as_posix()}", cwd=copy, timeout=_TIMEOUT)
+    return found.output.strip() if found.exit_code == 0 else ""
+
+
+def home_of(file: Path | str, copy: Path, source: Path) -> Path:
+    """Where a file of an agent's worktree is in the checkout it was made from — the way back from
+    what `paths.resolve` does to a path that names the original. Unchanged when it is not in the copy."""
+    inside = _within(_settled(copy), _settled(Path(file)))
+    return Path(file) if inside is None else source / inside
 
 
 def _within(source: Path, work: Path) -> Path | None:

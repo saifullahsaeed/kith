@@ -18,6 +18,9 @@
  * is an element listed without its source, never a list held up or failed.
  */
 
+import { readFile, stat } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+
 import { KITH_PORTS } from "../config";
 
 import type { RawSource } from "./page-scripts";
@@ -57,6 +60,10 @@ async function place(where: RawSource): Promise<string> {
     if (!file || file.includes("node_modules/")) return "";
     return where.line ? `${file}:${where.line}` : file;
   }
+  if (where.url.startsWith("file:")) {
+    const hit = (await chunkLookup(where.url))?.(where.line, where.col);
+    return hit && !hit.file.includes("node_modules/") ? `${hit.file}:${hit.line}` : "";
+  }
   if (!fetchable(where.url)) return "";
   const lookup = await lookupFor(where.url);
   const hit = lookup?.(where.line, where.col);
@@ -82,10 +89,26 @@ export function fetchable(raw: string): boolean {
   return loopback && !KITH_PORTS.has(port);
 }
 
-function lookupFor(url: string): Promise<Lookup | null> {
+/**
+ * The map of a chunk a Next server drew from, read from beside it on this disk.
+ *
+ * A server component is on the page with no address to fetch it from: its stack names the compiled
+ * chunk where the server has it. The page wrote that too, so nothing is read but a `.js.map` inside
+ * a `.next` folder, and nothing of it is kept but the names of its sources. A chunk keeps its name
+ * from one build to the next, so it is remembered by when it was written.
+ */
+async function chunkLookup(url: string): Promise<Lookup | null> {
+  const file = `${fileURLToPath(url)}.map`;
+  if (!/[\\/]\.next[\\/].*\.js\.map$/.test(file)) return null;
+  const { mtimeMs, size } = await stat(file);
+  if (size > MAX_BYTES) return null;
+  return lookupFor(`${url}?${mtimeMs}`, async () => compile(JSON.parse(await readFile(file, "utf8")) as RawMap, url));
+}
+
+function lookupFor(url: string, read = () => load(url)): Promise<Lookup | null> {
   const known = held.get(url);
   if (known) return known;
-  const made = load(url).catch(() => null);
+  const made = read().catch(() => null);
   held.set(url, made);
   if (held.size > MAX_HELD) {
     const oldest = held.keys().next().value;
