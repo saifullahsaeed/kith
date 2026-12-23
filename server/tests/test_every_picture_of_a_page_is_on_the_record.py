@@ -104,6 +104,16 @@ class TestALook:
         assert left(chat) == ["Users"]
         assert "drawn_by" not in answer, "for the record: he has the element list for this"
 
+    def test_a_page_that_could_not_name_all_of_itself_is_asked_about(self, chat, shell, pages):
+        """The shell says so on the picture, whichever way the picture was taken."""
+        shell.picture["unnamed"] = True
+        script = 'open("http://localhost:5173/logs")\nlook()'
+        for args in ({"act": "look"}, {"act": "look", "ref": "e4"}, {"act": "script", "script": script}):
+            with session_context.a_turn():
+                answer = ask(**args)
+            assert "Users.tsx" in str(answer) and "`files`" in str(answer), args
+            assert "unnamed" not in str(answer), "for the record, like the files"
+
     def test_several_sizes_are_one_look_at_one_page(self, chat, shell, pages):
         ask("look", sizes=["phone", "desktop"])
         looks = evidence.all_of(chat, "look")

@@ -751,11 +751,15 @@ def _run_check(
         seen = _browse("look", {"whole": True}, turn) or {}
         shot = next((one for one in seen.get("pictures") or [seen] if isinstance(one, dict)), {})
         if shot.get("png"):
-            drawn_by = list(shot.get("drawn_by") or [])
-            url = str(seen.get("url") or "")
             outcome.pictures.append(
                 browser_script.Picture(
-                    str(shot["png"]), 0, 0, label="as it stopped", url=url, drawn_by=drawn_by
+                    str(shot["png"]),
+                    0,
+                    0,
+                    label="as it stopped",
+                    url=str(seen.get("url") or ""),
+                    drawn_by=list(shot.get("drawn_by") or []),
+                    unnamed=bool(shot.get("unnamed")),
                 )
             )
     out = {**_outcome(outcome, turn), "ran": f"FAILED: {name} — stopped after {took}"}
@@ -871,6 +875,7 @@ def _shots_of(outcome: Outcome) -> list[dict]:
             "changed": one.changed,
             "url": one.url,
             "drawn_by": one.drawn_by,
+            "unnamed": one.unnamed,
             "shows": one.shows,
         }
         for one in outcome.pictures
@@ -1912,6 +1917,7 @@ def _looked(given: list[dict]) -> str:
                     page=str(local_pages.file_of(url) or ""),
                     sizes=[str(one["size"]) for one in shots if one.get("size")],
                     shows=dict.fromkeys(name for one in shots for name in one.get("shows") or []),
+                    unnamed=any(one.get("unnamed") for one in shots),
                 )
             )
         except Exception:

@@ -400,9 +400,11 @@ class Picture:
     changed: str = ""
     #: Just kept as the one to hold later ones to: worth seeing once, even when all went well.
     kept: bool = False
-    #: The page it is of, the files that page says drew it, and the ones the script says it shows.
+    #: The page it is of, the files that page says drew it and whether that is not all of them, and
+    #: the ones the script says it shows.
     url: str = ""
     drawn_by: list[str] = field(default_factory=list)
+    unnamed: bool = False
     shows: list[str] = field(default_factory=list)
 
 
@@ -1248,6 +1250,7 @@ class _Walker:
                     kept=shot.get("baseline") == "kept",
                     url=str(answer.get("url") or ""),
                     drawn_by=[str(one) for one in shot.get("drawn_by") or answer.get("drawn_by") or []],
+                    unnamed=bool(shot.get("unnamed") or answer.get("unnamed")),
                     shows=shows,
                 )
             )

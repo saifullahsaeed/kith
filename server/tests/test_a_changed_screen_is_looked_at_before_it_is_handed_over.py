@@ -188,6 +188,59 @@ class TestWhichFilesALookCovers:
         assert names(screens.unseen(chat)) == ["Logs.tsx"]
         assert looked(chat, url="https://example.com/") == "", "a website is not his app"
 
+    def test_a_page_that_names_part_of_itself_asks_about_the_rest(self, db, chat, app):
+        """What a server drew carries no file, beside a button that does. Without this the button's
+        name stood for the whole page, and the screen round it was asked about for ever."""
+        logs, users = app / "src/pages/Logs.tsx", app / "src/pages/Users.tsx"
+        edited(chat, logs, users)
+        assert looked(chat, logs, unnamed=True) == (
+            "This page does not say every file that drew it. If it shows a screen you changed, look "
+            "with `files` naming it: `admin/src/pages/Users.tsx`."
+        )
+        assert looked(chat, logs) == "", "it named all it was drawn by, and Users.tsx is not in it"
+        assert looked(chat, logs, shows=["Users.tsx"], unnamed=True) == ""
+        assert screens.unseen(chat) == []
+
+    def test_names_from_the_root_of_the_app_are_names(self, db, chat, app):
+        """React 19 under Vite says `/src/pages/Users.tsx`, which is no path on this disk. It was
+        taken for a page that names nothing, and he was asked to claim a screen he was not on."""
+        edited(chat, app / "src/pages/Logs.tsx", app / "index.html", app / "src/theme.css")
+        assert looked(chat, "/src/pages/Users.tsx") == ""
+        assert names(screens.unseen(chat)) == ["Logs.tsx"], "the app's shell and styles were on it"
+        edited(chat, app / "index.html")
+        looked(chat, "/src/of/another/App.tsx")
+        assert names(screens.unseen(chat)) == ["Logs.tsx", "index.html"]
+
+    def test_a_plain_site_is_the_page_at_that_address(self, db, chat, tmp_path):
+        """Its dev server names the stylesheet and nothing else, for no component drew it."""
+        site = tmp_path / "site"
+        site.mkdir()
+        for page in ("index.html", "about.html"):
+            (site / page).write_text("<p>Hello")
+        (site / "look.css").write_text("p {}")
+        edited(chat, site / "index.html", site / "about.html")
+        assert looked(chat, site / "look.css") == ""
+        assert names(screens.unseen(chat)) == ["about.html"]
+        assert "about.html" in looked(chat, site / "look.css", url="http://localhost:5173/about")
+
+    def test_a_built_app_whose_shell_was_changed_too_still_asks(self, db, chat, app):
+        """`/` is its `index.html`, which says nothing of the pages that were put in it."""
+        edited(chat, app / "index.html", app / "src/pages/Logs.tsx")
+        said = looked(chat)
+        assert "Logs.tsx" in said and "index.html" not in said
+        assert names(screens.unseen(chat)) == ["Logs.tsx"]
+
+    def test_an_app_that_is_in_no_repository_has_one_shell_and_its_styles(self, db, chat, tmp_path):
+        """Not every folder he builds in has git, and there each folder was an app of its own: the
+        stylesheet in one was never on the page in another."""
+        here = tmp_path / "loose"
+        for name in ("package.json", "index.html", "src/pages/Home.jsx", "src/styles/look.css"):
+            (here / name).parent.mkdir(parents=True, exist_ok=True)
+            (here / name).write_text("export const Home = () => <p>Hi</p>;\n")
+        edited(chat, here / "index.html", here / "src/styles/look.css", here / "src/pages/Home.jsx")
+        looked(chat, here / "src/pages/Home.jsx")
+        assert screens.unseen(chat) == []
+
     def test_a_page_opened_from_its_file_shows_itself_and_what_it_names(self, db, chat, tmp_path):
         site = tmp_path / "site"
         site.mkdir()

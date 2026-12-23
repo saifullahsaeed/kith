@@ -54,6 +54,8 @@ MAX_NAMED = 8
 
 #: The page an app is put in. No element on it was written there, so nothing ever names it.
 _SHELLS = frozenset({"index.html", "app.html"})
+#: A file that can be the page at an address by itself.
+_PAGES = (".html", ".htm")
 #: What makes a package an app that is opened by itself, rather than a part of one that is.
 _SERVED = ("index.html", "public/index.html", "next.config.js", "next.config.mjs", "next.config.ts")
 
@@ -148,11 +150,13 @@ def looked(
     page: str = "",
     sizes: Iterable[str] = (),
     shows: Iterable[str] = (),
+    unnamed: bool = False,
 ) -> str:
     """Record that a picture reached him, with the files it shows. Returns what to tell him, or "".
 
-    ``drawn_by`` is what the page says drew it, ``page`` the file it was opened from, ``shows`` what
-    he says it shows. Call it only for a picture he was really given.
+    ``drawn_by`` is what the page says drew it, ``unnamed`` that it could not say all of it, ``page``
+    the file it was opened from, ``shows`` what he says it shows. Call it only for a picture he was
+    really given.
     """
     if not conversation_id:
         return ""
@@ -165,9 +169,12 @@ def looked(
     if page:
         shown += _on_page(Path(page), changes)
         here.append(page)
-    elif not drawn and _is_local(url):
-        shown += _served_as(url, changes)
+    # A dev server names the stylesheets of a page even when no component drew it.
+    silent = all(map(screen_files.is_style, [*drawn, *here, *(one.path for one in named)]))
+    served = _served_as(url, changes) if silent and _is_local(url) else []
+    shown += served
     apps = {_app_of(Path(one)) for one in [*here, *(str(one.file) for one in [*shown, *named])]}
+    apps |= _apps_rooted_at(drawn, changes)
     shown += named + [one for one in changes if _comes_with(one, apps)]
 
     evidence.note(
@@ -182,11 +189,20 @@ def looked(
     )
     if wrong:
         return wrong
-    pages = [one for one in changes if one.unseen and not screen_files.is_artboard(one.path)]
-    if pages and not shown and not here and _is_local(url):
+    # At an address that is a page of its own, the other pages are at other addresses. What may still
+    # be on it is what a build put there.
+    pages = [
+        one
+        for one in changes
+        if one.unseen
+        and one not in shown
+        and not screen_files.is_artboard(one.path)
+        and not (served and one.file.suffix.lower() in _PAGES)
+    ]
+    if pages and (unnamed or silent) and _is_local(url):
         return (
-            "This page does not say which files drew it. If it shows a screen you changed, look with "
-            f"`files` naming it: {_listed(pages)}."
+            f"This page does not say {'which files' if silent else 'every file that'} drew it. If it "
+            f"shows a screen you changed, look with `files` naming it: {_listed(pages)}."
         )
     return ""
 
@@ -476,7 +492,7 @@ def _served_as(url: str, changes: list[_Change]) -> list[_Change]:
     """The changed page an address names by itself: `/about.html`, or `/` for an `index.html`."""
     path = unquote(urlsplit(url).path)
     path = f"{path}index.html" if path.endswith("/") or not path else path
-    if not path.lower().endswith((".html", ".htm")):
+    if not path.lower().endswith(_PAGES):
         return []
     alike = [one for one in changes if _ends_alike(path, one.file, 99)]
     return alike if len(alike) == 1 else []
@@ -486,6 +502,14 @@ def _is_local(url: str) -> bool:
     from kith.infra import permissions
 
     return permissions.is_local_host(urlsplit(url).hostname or "")
+
+
+def _apps_rooted_at(drawn: list[str], changes: list[_Change]) -> set[Path]:
+    """The apps a page's names are written from the root of: `/src/App.tsx` is in the app that has
+    one. Only of the apps something was changed in, which are the ones that are asked about."""
+    apps = {_app_of(one.file) for one in changes if one.merged}
+    rooted = [one.lstrip("/") for one in drawn if not _on_this_disk(one)]
+    return {app for app in apps if any((app / one).is_file() for one in rooted if one)}
 
 
 def _comes_with(change: _Change, apps: set[Path]) -> bool:
@@ -511,14 +535,12 @@ def _app_of(file: Path) -> Path:
         at = max((index for index, one in enumerate(parts[:-2]) if one == "canvases"), default=None)
         return Path(*parts[: at + 2]) if at is not None else file.parent
     project = _project(file.parent)
-    if project is None:
-        return file.parent
     for folder in file.parents:
         if (folder / "package.json").is_file():
             return folder
         if folder == project:
             break
-    return project
+    return project or file.parent
 
 
 def _project(folder: Path) -> Path | None:
