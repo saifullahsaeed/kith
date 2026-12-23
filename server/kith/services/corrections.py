@@ -32,12 +32,14 @@ the record then says where (``kept``).
 from __future__ import annotations
 
 import re
-from pathlib import PurePath
+from pathlib import Path, PurePath
 
 from kith.domain import screen_files
 from kith.domain.finishing import Hold
 from kith.engine.code.search import is_test
-from kith.services import evidence, instructions
+from kith.infra.workspace.git import project_of
+from kith.infra.workspace.paths import base_dir
+from kith.services import design_guide, evidence, instructions
 
 #: The most of what they said that is kept, and the most of each that is quoted back.
 _KEPT_CHARS = 300
@@ -250,15 +252,17 @@ def hold(conversation_id: str) -> Hold | None:
     if not waiting:
         return None
     edits = evidence.all_of(conversation_id, "edit", after=waiting[0]["id"])
-    due = []
+    due: list[dict] = []
+    screens: list[str] = []
     for one in waiting:
-        since = [(edit, path) for edit in edits if edit["id"] > one["id"] for path in edit.get("paths") or []]
-        rule = next((path for _, path in since if _is_rule(path)), "")
+        since = [str(path) for edit in edits if edit["id"] > one["id"] for path in edit.get("paths") or []]
+        rule = next(filter(_is_rule, since), "")
         if rule:
             kept = {"words": one["words"], "kept": rule, "of": one["id"]}
             evidence.note(conversation_id, "correction", kept)
-        elif any(screen_files.is_screen(path) for _, path in since):
+        elif changed := [path for path in since if screen_files.is_screen(path)]:
             due.append(one)
+            screens = changed
     if not due:
         return None
 
@@ -270,14 +274,44 @@ def hold(conversation_id: str) -> Hold | None:
         said=(
             f"Your person corrected how this looks ({', '.join(quoted[-_QUOTED:])}), you changed "
             "screens after that, and no rule was written, so the next screen can go wrong the same "
-            "way. Add one line for it to the project's design conventions: "
-            '`design(action="update", conventions="<all that `design` read gives now, with the new '
-            'line added>")`. That replaces the whole file, so send every line of it. Where a test '
-            "can catch it, add the test too. If it is about this screen only, say that in one "
-            "sentence of your answer instead."
+            f"way. Add one line for it to the project's design conventions: {_the_call(screens)}. "
+            "Where a test can catch it, add the test too. If it is about this screen only, say that "
+            "in one sentence of your answer instead."
         ),
         about=str(newest),
     )
+
+
+def _the_call(screens: list[str]) -> str:
+    """The call that writes the line, ready to send.
+
+    To the file rather than through `design` update. That is refused in a project with no design
+    system, which wants a colour first and is what most real apps are; where there is one it
+    replaces the whole file, so one line sent to it is every other line lost.
+    """
+    rules = _conventions(screens)
+    if rules.is_file():
+        lines = '"old": "<its last line>", "new": "<its last line, then the new one>"'
+        return f'`edit_files(edits=[{{"path": "{rules}", {lines}}}])`'
+    return f'`write_file(path="{rules}", content="- <the rule>")`'
+
+
+def _conventions(screens: list[str]) -> Path:
+    """Where the design conventions of the project these screens are in are, or would go.
+
+    The newest screen decides. An artboard is in no project's folder, so it is the one this
+    conversation works in. The workspace is a repository of its own, so what is found by walking up
+    may be its conventions, which every product there reads: only one inside the project counts.
+    """
+    places = [base_dir() / one for one in design_guide.CONVENTIONS]
+    for one in reversed(screens):
+        project = None if screen_files.is_artboard(one) else project_of(one)
+        if project is not None and Path(one).parent.is_dir():
+            written = design_guide.conventions(Path(one))
+            if written is not None and written.resolve().is_relative_to(project):
+                return written
+            return project / design_guide.CONVENTIONS[0]
+    return next((one for one in places if one.is_file()), places[0])
 
 
 def _unkept(conversation_id: str) -> list[dict]:

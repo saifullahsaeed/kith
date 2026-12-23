@@ -208,8 +208,7 @@ class TestAskingForTheRule:
 
         assert one is not None and one.key == "corrections"
         assert "There is no padding inside this card" in one.said
-        assert 'design(action="update", conventions=' in one.said
-        assert "replaces the whole file" in one.said, "or he writes one line over all of them"
+        assert "conventions" in one.said
         assert "test" in one.said and "this screen only" in one.said
         assert not one.blocks and not one.report
 
@@ -252,9 +251,55 @@ class TestAskingForTheRule:
         _edited(chat, "/p/src/Page.tsx")
         assert corrections.hold(chat) is not None
 
-    def test_the_call_it_asks_for_settles_it(self, db, chat, tmp_path, monkeypatch):
+    def test_the_call_it_asks_for_works_where_nothing_is_written_yet(self, db, chat, tmp_path, monkeypatch):
+        """A `design` update is refused in a project with no design system, which is most real apps:
+        it wants a colour first. So the call is the file itself, where the next screen finds it."""
+        monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path))
+        rules = tmp_path / "app" / ".kith" / "design" / "conventions.md"
+        with session_context.a_turn(), session_context.working_in(chat):
+            _say(chat, "There is no padding inside this card")
+            assert run_tool("write_file", {"path": "app/src/Page.tsx", "content": "<p/>\n"}, db)["ok"]
+            one = corrections.hold(chat)
+            assert one is not None and f'write_file(path="{rules}"' in one.said
+
+            line = "- a card draws no padding of its own: fill it through its body\n"
+            assert run_tool("write_file", {"path": str(rules), "content": line}, db)["ok"]
+
+            assert corrections.hold(chat) is None
+        with session_context.a_turn(), session_context.working_in(f"{chat}-next"):
+            read = run_tool("read_file", {"paths": ["app/src/Page.tsx"]}, db)
+        assert line.strip() in read["result"], "and it comes with the next screen anyone opens"
+
+    def test_it_adds_to_what_is_written_and_never_over_it(self, db, chat, tmp_path, monkeypatch):
+        monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path))
+        rules = tmp_path / "app" / ".kith" / "design" / "conventions.md"
+        rules.parent.mkdir(parents=True)
+        rules.write_text("- one primary button\n")
+        with session_context.a_turn(), session_context.working_in(chat):
+            _say(chat, "There is no padding inside this card")
+            assert run_tool("write_file", {"path": "app/src/Page.tsx", "content": "<p/>\n"}, db)["ok"]
+            one = corrections.hold(chat)
+        assert one is not None
+        assert f'edit_files(edits=[{{"path": "{rules}"' in one.said
+        assert "write_file" not in one.said
+
+    def test_the_rules_of_the_whole_workspace_are_not_this_projects(self, db, chat, tmp_path, monkeypatch):
+        """The workspace is a repository too, so walking up from a screen reaches its conventions,
+        which every product there reads."""
+        monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path))
+        (tmp_path / ".git").mkdir()
+        (tmp_path / ".kith" / "design").mkdir(parents=True)
+        (tmp_path / ".kith" / "design" / "conventions.md").write_text("- for everything\n")
+        with session_context.a_turn(), session_context.working_in(chat):
+            _say(chat, "There is no padding inside this card")
+            assert run_tool("write_file", {"path": "app/src/Page.tsx", "content": "<p/>\n"}, db)["ok"]
+            one = corrections.hold(chat)
+        assert one is not None
+        assert f'write_file(path="{tmp_path / "app" / ".kith" / "design" / "conventions.md"}"' in one.said
+
+    def test_a_design_update_settles_it_too(self, db, chat, tmp_path, monkeypatch):
         """Through the real tool. `design` writes the file itself, so nothing about it looked like
-        an edit in the record, and he would have been asked again for the line he had just written."""
+        an edit in the record, and he would have been asked for the line he had just written."""
         monkeypatch.setattr(workspace.paths.settings, "WORKSPACE_DIR", str(tmp_path))
         with session_context.a_turn(), session_context.working_in(chat):
             _say(chat, "There is no padding inside this card")
