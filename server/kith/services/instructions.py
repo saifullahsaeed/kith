@@ -50,26 +50,30 @@ _MOST_LEVELS = 40
 _SHOWN = "instructions_shown"
 
 
-def chain(target: Path) -> list[Path]:
-    """Every instruction file that governs ``target``, from the repository's top down to it.
+def folders(target: Path) -> list[Path]:
+    """The folders ``target`` is in, nearest first, up to the repository's top.
 
     The walk stops at the first folder holding `.git` — a file in a worktree copy, a folder in a
     clone — which is the repository's top. Outside any repository it stops below the home
     folder: `~/CLAUDE.md` is not anybody's rules for `~/Downloads`.
     """
-    start = target if target.is_dir() else target.parent
     home = Path.home()
-    folders: list[Path] = []
-    here = start
+    found: list[Path] = []
+    here = target if target.is_dir() else target.parent
     for _ in range(_MOST_LEVELS):
         if here == home:
             break
-        folders.append(here)
+        found.append(here)
         if (here / ".git").exists() or here.parent == here:
             break
         here = here.parent
+    return found
+
+
+def chain(target: Path) -> list[Path]:
+    """Every instruction file that governs ``target``, from the repository's top down to it."""
     found: list[Path] = []
-    for folder in reversed(folders):
+    for folder in reversed(folders(target)):
         for name in NAMES:
             candidate = folder / name
             if candidate.is_file():
