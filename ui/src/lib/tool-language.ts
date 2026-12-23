@@ -303,6 +303,14 @@ const BROWSER_VERB: Record<string, { verb: string; of?: string }> = {
   webmcp: { verb: "used the page's own tools" },
 };
 
+/** `script` runs one, keeps one as a check, or runs the checks it kept. */
+function scriptVerb(args: Record<string, unknown>): { verb: string; of?: string } {
+  if (args.action === "list") return { verb: "looked at the saved checks" };
+  if (args.all === true) return { verb: "ran every saved check" };
+  if (!args.name) return BROWSER_VERB.script!;
+  return { verb: args.script || args.action === "save" ? "saved a check" : "ran the check", of: "name" };
+}
+
 const PLUGIN_VERB: Record<string, Record<string, { verb: string; of?: string }>> = {
   browser: BROWSER_VERB,
 };
@@ -368,7 +376,7 @@ export function describeCall(
 ): DescribedCall {
   // The Browser tab: its words come from the act it was asked for.
   if (name === "browser") {
-    const known = BROWSER_VERB[String(args?.act ?? "")];
+    const known = args?.act === "script" ? scriptVerb(args) : BROWSER_VERB[String(args?.act ?? "")];
     const verb = known?.verb ?? "used the browser";
     return {
       verb,

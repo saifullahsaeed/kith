@@ -82,20 +82,23 @@ look(sizes=["phone", "desktop"])
 It is Python's syntax and a small piece of it: variables, `if`/`elif`/`else`, `for … in` a list
 or `range(n)` (50 times at most), `break`, `continue`, `assert`, f-strings, `in`, comparisons.
 No `while`, `def`, `import`, `try` or `.method()` — the script is checked before anything runs,
-and a mistake comes back with its line and nothing done.
+and a mistake comes back with its line and nothing done. A `js` answer that is an object is read with
+`state.hp` or `state["hp"]`.
 
 | call | does |
 | --- | --- |
-| `open(url, new_tab=False, private=False, login=None)` | as the act |
-| `click(target)` · `click(selector=".x")` | a ref (`"e7"`) or the words on it |
+| `open(url, new_tab=False, private=False, login=None)` | an address, or a page's own file: `open("game/index.html")` |
+| `click(target)` · `click(x=40, y=60)` | a ref (`"e7"`), the words on it, a selector (`"#play"`), or a point |
 | `fill(field, text)` | a field by label, placeholder, selector or ref; replaces what is in it |
 | `click(target, button="right", count=2)` · `hover(target)` | a right or double click; the pointer left on it |
-| `drag(target, to)` · `drag(target, by_x=120)` | drop it on something, or move it by an offset (sliders) |
+| `drag(target, to)` · `drag(target, by_x=120)` · `drag(x=1, y=2, to={"x": 9, "y": 9})` | onto something, by an offset, between points |
 | `type(text, slowly=False)` · `press(key, hold=ms)` · `scroll(by)` · `back()` · `forward()` · `reload()` | as the acts |
+| `hold(key)` … `release(key)` | keys kept down across the acts between; `press("w+Space", hold=800)` holds two at once |
 | `js(code, target=None)` | runs JavaScript in the page and returns the value: `js("DS.sim.frames")` |
+| `watch(name, code)` · `unwatch(name)` | says a value on every line where it moved: `watch("wave", "GAME.wave")` |
 | `dialog(accept, text=None)` | how the **next** dialog is answered — call it before the act that opens one |
 | `emulate(color_scheme="dark")` · `emulate(reset=True)` · `console(level=None)` | as the acts; `console()` returns the new lines |
-| `wait(seconds=1.5)` | a plain pause, for a page that changes by itself — a game, an animation |
+| `wait(1.5)` | a plain pause, for a page that changes by itself |
 | `mock(url, status=200, text="", delay=0)` · `unmock(id=None)` | fake an API's answer; `status=0` fails it |
 | `audit()` · `perf(reload=True)` | the accessibility and performance reports, as text |
 | `resize(size)` | `"phone"`, `"desktop"`, `"390x844"`, `"reset"` |
@@ -104,13 +107,16 @@ and a mistake comes back with its line and nothing done.
 | `visible(text)` · `visible(selector=)` | True or False right now, no waiting |
 | `read()` | the page's text; on a line of its own it goes in the answer's `notes` |
 | `look(target=None, sizes=None, whole=False)` | the pictures come back with the answer, six at most |
+| `look(frames=6, over=3)` | six moments across three seconds, in one picture |
+| `look(baseline="home", ignore=["#clock"])` | holds the page to the picture kept as "home"; stops the script when it differs |
 | `url()` · `title()` · `errors()` | where it is, and the errors seen so far |
 | `note(...)` · `fail(message)` | add to the answer; stop with a failure |
 | `len` · `str` · `int` · `float` · `round` · `abs` · `min` · `max` · `range` | the usual |
-| `lower` · `upper` · `strip` · `split(text, sep)` · `join(sep, list)` · `replace(text, old, new)` | text, by name — there is no `.` in a script |
+| `lower` · `upper` · `strip` · `split(text, sep)` · `join(sep, list)` · `replace(text, old, new)` | text, by name: `lower(x)`, not `x.lower()` |
 
-A script is not JavaScript. `document.querySelector(…)` and `x.split()` are refused before anything
-runs; the page's own state is read with `js("…")`, and text with the functions above.
+Every other act is a function too, with the arguments it has on its own (`upload`, `network`,
+`storage`, `tabs`, `switch`, `record`, `save_test`…); only `playwright` is not. A script is not
+JavaScript: the page's own state is read with `js("…")`.
 
 The answer: `ran` (how many acts, how long), an `acts` line for each act it ran, `failure` with the line
 it stopped on when one failed or an `expect` missed, `notes`, `errors` from the whole run, any
@@ -124,6 +130,16 @@ pictures, and `elements` — the page as the script left it, against the last li
 - **`expect` what should happen**, so the script stops where the flow broke instead of carrying
   on against the wrong page.
 - A script stops at 60 acts or two minutes, and says where.
+
+**A script worth running twice is a check.** Give it a `name` and it is kept in the project once it
+passes; `script(name: "orders")` runs it again for a line of answer, and `script(all: true)` runs
+every one, which is the thing to do after an edit that could have broken more than you looked at.
+`script(name: "orders", action: "save")` keeps the last script that passed, without sending it again.
+
+**A page that draws itself** — a game, a chart, a scene — has almost nothing in `elements`. The list
+says so with a `page state:` line naming what the page keeps (`GAME {wave, player}`). `watch` those
+values instead of asking for them after every act, and use `look(frames=6, over=3)` instead of a
+row of pauses and pictures. Checks, kept pictures and this are in `references/checks-and-games.md`.
 
 ## Look when looking is the question
 
@@ -229,13 +245,13 @@ submits, a key's repeat fires while it is held, a click counts as a user gesture
 fullscreen and file pickers open).
 
 - **`click`** also takes `button: "right"`, `count: 2` (double), and `x`, `y` — a point on the
-  page, for a canvas or a game with nothing to name.
+  page.
 - **`hover`** leaves the pointer on something: menus that open on hover, tooltips, hover states.
 - **`drag`** with `to: {text}` / `{ref}` / `{x, y}`, or `{by_x, by_y}` for a slider or a resize
   handle. Native drag-and-drop (`draggable`) and pointer-based libraries both work.
 - **`press`** takes any key or chord — `"ArrowLeft"`, `"Space"`, `"a"`, `"F5"`,
   `"Control+A"`, `"Meta+Shift+Z"`, `"Shift+Tab"` — and `hold` in ms (up to 10s) for a game's
-  "accelerate for two seconds". The answer says what the key changed: focus, a field, the address,
+  "accelerate for two seconds"; `"w+Space"` holds both. The answer says what the key changed: focus, a field, the address,
   the scroll; a page that draws on a canvas may react without any of those — `look`.
 - **`type(slowly: true)`** sends a key at a time, for search-as-you-type, masked fields and
   autocompletes that act on each keystroke.
@@ -286,7 +302,7 @@ fullscreen and file pickers open).
 
 ## Keep a check as a test
 
-When you have walked through a flow and `wait`ed for its outcome, **`save_test(name, path)`**
+A named script (above) is yours to run again. For a test the project runs without you: when you have walked through a flow and `wait`ed for its outcome, **`save_test(name, path)`**
 writes what you did since the last `open` as a Playwright test in the project —
 `tests/e2e/checkout.spec.ts`, wherever the project keeps them. It finds each thing the way you
 did: a button by its role and name, a field by its label. Then the check runs on every commit
@@ -377,13 +393,10 @@ this look like on a phone", and to check the layout they are building.
 - `resize(ratio: "16:9")` reshapes around the width already in force, and a ratio given
   alongside one dimension settles the other: `resize(width: 1440, ratio: "16:10")` is 1440×900
   without you doing the arithmetic. `"21:9"`, `"9:16"`, `"4:3"`, `"1:1"` all read.
-- **The pane's size does not change the layout any more, and `scale` is how you know.** The
+- **The pane's size does not change the layout, and `scale` is how you know.** The
   page is laid out at exactly the size you asked for whatever the pane can hold, and painted
   smaller when it will not fit — so `resize(preset: "desktop")` in a narrow pane really is the
-  desktop breakpoint, and the answer's `scale` (0.6, say) tells you the picture is at 60%. That
-  used to be a lie: the viewport was quietly cut down to the pane and reported as the size you
-  asked for, so a "desktop" check in a narrow pane was a look at the mobile layout. If you are
-  reading old notes that treat a small pane as a constraint on `resize`, they are out of date.
+  desktop breakpoint, and the answer's `scale` (0.6, say) tells you the picture is at 60%.
 - **Read or look afterwards.** Resizing changes nothing a person would call content; the
   answer tells you the size that now holds, and `read` or `look` is how you see what it did
   to the page. A `look` at a phone viewport is the cheap way to answer "does the nav
@@ -458,8 +471,6 @@ panel at that browser's folder; pressing Open there is the permission.
 - **A sign-in popup is not a tab.** "Continue with Google" and its kind open a small window
   and wait for it, so those do open — as a window over Kith that the person uses. You cannot see
   into it or drive it. Say it has opened, ask them to finish there, and carry on once it closes.
-- **Files are not downloaded.** An address or a link that turns out to be a file says so
-  (`failure`), and nothing is saved. If they need the file, give them the link.
 - **`scroll` scrolls what actually scrolls** — the page, or the panel inside an app that keeps its
   page still — and `moved` says how far. `0` is the end of it.
 - **The person can see everything you do.** Every navigation, every click. That is a feature —

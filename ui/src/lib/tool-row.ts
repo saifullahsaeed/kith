@@ -145,11 +145,14 @@ function browserDigest(command: string, r: Obj, args?: Args): string {
       if (r.clicked) return args?.ref && !args?.text ? short(r.clicked) : "";
       return "nothing to click";
     case "look":
+      if (r.baseline === "same") return short(r.same);
+      if (r.baseline === "different") return short(r.note) || "not as it was kept";
       if (r.same) return "unchanged since the last look";
       if (Array.isArray(r.images)) return plural(r.images.length, "picture");
       if (r.changed) return `part changed · ${s(r.width)}×${s(r.height)}`;
       return r.width ? `screenshot ${s(r.width)}×${s(r.height)}` : "looked";
     case "script":
+      if (r.checks) return short(r.ran) || plural(lineCount(s(r.checks)), "check");
       return r.failure ? `stopped · ${short(r.failure)}` : short(r.ran);
     case "resize":
       return r.width ? `${s(r.width)} × ${s(r.height)}` : "";

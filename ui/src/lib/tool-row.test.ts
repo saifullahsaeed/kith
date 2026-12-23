@@ -240,6 +240,13 @@ describe("the built-in browser", () => {
     expect(digestOf("browser", { act: "script" }, ok({ ran: "7 acts in 2.1s" }))).toBe("7 acts in 2.1s");
     expect(digestOf("browser", { act: "script" }, ok({ ran: "x", failure: 'line 3: expected "Done"' }))).toMatch(/^stopped · line 3/);
     expect(describeCall("browser", { act: "script" }).verb).toBe("drove the browser through a script");
+    // A saved check run by its name, all of them, and a page held to the picture kept of it.
+    expect(describeCall("browser", { act: "script", name: "Orders" })).toMatchObject({ verb: "ran the check", subject: "Orders" });
+    expect(describeCall("browser", { act: "script", all: true }).verb).toBe("ran every saved check");
+    expect(describeCall("browser", { act: "script", action: "list" }).verb).toBe("looked at the saved checks");
+    expect(digestOf("browser", { act: "script", all: true }, ok({ ran: "1 of 3 checks passed in 9.1s", checks: "…", failure: "one, two" }))).toBe("1 of 3 checks passed in 9.1s");
+    expect(digestOf("browser", { act: "look", name: "home" }, ok({ baseline: "same", same: "the same as the picture kept of it" }))).toBe("the same as the picture kept of it");
+    expect(digestOf("browser", { act: "look", name: "home" }, ok({ baseline: "different", width: 640, height: 220, note: "0.4% of it differs, all of it in the 9×12 at 309,262: as it was kept, and now" }))).toMatch(/^0\.4% of it differs/);
   });
 
   it("sees a page that did not load, though the call answered", () => {

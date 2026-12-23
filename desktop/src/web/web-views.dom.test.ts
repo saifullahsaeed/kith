@@ -1,10 +1,6 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
 
-import ts from "typescript";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { electron, runInElectron } from "./in-electron.testing";
 
 /**
  * The browser's tabs, run for real: `web-views.ts` itself, in Electron, against pages served on
@@ -16,15 +12,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
  * views and click real links. One Electron launch through `scripts/views-harness.js`; skipped
  * where there is no Electron binary to launch.
  */
-
-const root = join(__dirname, "../..");
-const electron = (() => {
-  try {
-    return join(root, "node_modules/electron/dist", readFileSync(join(root, "node_modules/electron/path.txt"), "utf8"));
-  } catch {
-    return "";
-  }
-})();
 
 const CASES: Record<string, string> = {
   aClickThatLoadsNothingAnswersAtOnce: `
@@ -481,45 +468,11 @@ const CASES: Record<string, string> = {
 };
 
 let results: Record<string, unknown> = {};
-let scratch = "";
 
-describe.skipIf(!electron || !existsSync(electron))("the browser's tabs, in real Electron", () => {
+describe.skipIf(!electron)("the browser's tabs, in real Electron", () => {
   beforeAll(() => {
-    scratch = mkdtempSync(join(tmpdir(), "kith-views-"));
-    const built = join(scratch, "src");
-    // The three modules `web-views` needs, as CommonJS, and a placeholder where the app's window
-    // module sits — the harness answers for it, but the path has to resolve.
-    for (const [from, to] of [
-      ["web/web-views.ts", "web/web-views.js"],
-      ["web/cdp.ts", "web/cdp.js"],
-      ["web/page-scripts.ts", "web/page-scripts.js"],
-      ["web/sign-ins.ts", "web/sign-ins.js"],
-      ["web/source-maps.ts", "web/source-maps.js"],
-      ["config.ts", "config.js"],
-    ] as const) {
-      const source = readFileSync(join(root, "src", from), "utf8");
-      const out = ts.transpileModule(source, {
-        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-      });
-      mkdirSync(join(built, to, ".."), { recursive: true });
-      writeFileSync(join(built, to), out.outputText);
-    }
-    mkdirSync(join(built, "window"), { recursive: true });
-    writeFileSync(join(built, "window", "window.js"), "exports.getMainWindow = () => null;");
-    writeFileSync(join(scratch, "job.json"), JSON.stringify({ dir: built, cases: CASES }));
-    const env = { ...process.env };
-    delete env.ELECTRON_RUN_AS_NODE;
-    execFileSync(
-      electron,
-      [join(root, "scripts/views-harness.js"), join(scratch, "job.json"), join(scratch, "results.json")],
-      { env, timeout: 240_000, stdio: "ignore" },
-    );
-    results = JSON.parse(readFileSync(join(scratch, "results.json"), "utf8")) as Record<string, unknown>;
+    results = runInElectron(CASES);
   }, 270_000);
-
-  afterAll(() => {
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
-  });
 
   const result = <T,>(name: string): T => {
     const got = results[name] as { harnessError?: string } | undefined;

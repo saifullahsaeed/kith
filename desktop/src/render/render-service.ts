@@ -146,7 +146,7 @@ async function handle(request: http.IncomingMessage, response: http.ServerRespon
  */
 /** Acts that read only what the shell already holds, so a dialog open on the page does not stop
  *  them — and the one that answers it. */
-const DIALOG_SAFE = new Set(["dialog", "tabs", "switch", "close", "errors", "console", "network", "steps", "status", "downloads"]);
+const DIALOG_SAFE = new Set(["dialog", "tabs", "switch", "close", "errors", "console", "network", "steps", "status", "downloads", "forget"]);
 /** Acts that leave the page — going is allowed with a dialog open; the navigation closes it. */
 const LEAVING = new Set(["open", "back", "forward", "reload"]);
 /** Kith's acts on the page: a dialog that opens during one is answered in the page, not on screen. */
@@ -158,7 +158,8 @@ async function browse(
 ): Promise<void> {
   let asked: { act?: string; owner?: string; [key: string]: unknown };
   try {
-    asked = JSON.parse(await readBody(request, 64_000)) as typeof asked;
+    // Room for the pictures a `look` is held to: four sizes of them, as text.
+    asked = JSON.parse(await readBody(request, 24_000_000)) as typeof asked;
   } catch (error) {
     return reply(400, { error: `bad request: ${(error as Error).message}` });
   }
@@ -195,6 +196,9 @@ async function browse(
       ...("dialog" in (body as object) ? [String((body as { dialog?: unknown }).dialog)] : []),
     ];
     const got = views.newDownloads(at);
+    // What he asked to be kept told about, as it is after this act — or, for a script's acts, only
+    // what the act moved: the script's log is where it is read.
+    const watched = blocking ? "" : await views.watchedNow(at, turn, quiet || act === "watched").catch(() => "");
     if (RECORDED.has(act)) await views.recordFrame(at, captionOf(act, asked));
     return reply(200, {
       ...body,
@@ -202,6 +206,7 @@ async function browse(
       ...(fresh.length ? { errors: fresh } : {}),
       ...(said.length ? { dialog: said.join("; ") } : {}),
       ...(got.length ? { downloaded: got } : {}),
+      ...(watched ? { watched } : {}),
     });
   };
   const ref = typeof asked.ref === "string" ? asked.ref : undefined;
@@ -257,7 +262,15 @@ async function browse(
         return reply(200, { ...(views.status(at) ?? {}), ...views.steps(at) });
       case "tabs": {
         const now = views.status(at);
-        return reply(200, now ?? { tab: "", tabs: [] });
+        const watching = views.watching(at);
+        return reply(200, now ? { ...now, ...(watching ? { watching } : {}) } : { tab: "", tabs: [] });
+      }
+      // The browser a saved check ran in, shut now that it is over. Never a conversation's own: what
+      // is in that is the person's as well.
+      case "forget": {
+        if (!at.owner.endsWith("#check")) return reply(400, { error: "only a check's browser is shut this way" });
+        views.forgetOwner(at.owner);
+        return reply(200, { forgotten: true });
       }
       case "switch":
         return answer(views.switchTab(at, String(asked.tab ?? "")), "changed");
@@ -298,8 +311,17 @@ async function browse(
       case "type":
         return answer(await views.type(at, String(asked.text ?? ""), String(asked.into ?? ""), ref ?? "", asked.slowly === true));
       case "press":
-        return answer(await views.press(at, String(asked.key ?? "Enter"), num("hold") ?? 0), "changed");
+        return answer(
+          await views.press(at, String(asked.key ?? "Enter"), num("hold") ?? 0, asked.phase === "down" || asked.phase === "up" ? asked.phase : ""),
+          "changed",
+        );
+      // The watched values on their own: what a script asks after a pause.
+      case "watched":
+        return answer(views.status(at) ?? {});
       case "js":
+        // With a name, the code is a value to be kept told about; `clear` stops one, or all.
+        if (str("action") === "clear") return answer(views.unwatch(at, str("name")));
+        if (str("name")) return answer(await views.watchValue(at, str("name") ?? "", String(asked.code ?? "")));
         return answer(await views.evaluate(at, String(asked.code ?? ""), ref ?? ""), "changed");
       case "dialog":
         return answer(await views.answerDialog(at, asked.accept !== false, str("text")), "changed");
@@ -382,6 +404,18 @@ async function browse(
           (typeof asked.selector === "string" && asked.selector) ||
           (typeof asked.text === "string" && asked.text) ||
           ref;
+        if (asked.against && typeof asked.against === "object") {
+          return answer(
+            await views.lookAgainst(at, {
+              against: asked.against as Record<string, string>,
+              sizes: Array.isArray(asked.sizes) ? asked.sizes.map(String) : undefined,
+              ignore: Array.isArray(asked.ignore) ? asked.ignore.map(String) : undefined,
+              update: asked.update === true,
+            }),
+          );
+        }
+        const frames = num("frames");
+        if (frames) return answer(await views.lookOver(at, { ...where(), pad: num("pad") }, { frames, over: num("over") ?? 3_000 }));
         if (!named && asked.full === true) return answer(await views.lookWhole(at));
         if (!named && asked.labels === true) return answer(await views.lookAt(at, { labels: true, turn }), "always");
         if (!named) {

@@ -43,11 +43,18 @@ import re
 import secrets
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from kith.kernel import session_context
+from kith.kernel import session_context, stopping
 from kith.tools.params import INT, STR
 from kith.tools.registry import tool
+
+if TYPE_CHECKING:
+    from kith.domain.browser_script import Outcome
 
 ACTS = (
     "open",
@@ -90,12 +97,6 @@ ACTS = (
 #: Named for the skill and the old six-key path; `press` now takes any key or chord.
 KEYS = ("Enter", "Tab", "Escape", "Backspace", "ArrowDown", "ArrowUp")
 NETWORKS = ("none", "offline", "slow-3g", "fast-3g")
-#: Files a page is never handed, whatever folder they are in: somebody's keys and secrets.
-SECRET_FILES = re.compile(
-    r"(^|/)(\.env(\..*)?|\.npmrc|\.netrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|"
-    r".*\.(pem|key|p12|pfx|keystore|jks))$|(^|/)\.(ssh|aws|gnupg|kube)/",
-    re.IGNORECASE,
-)
 #: The named sizes. The desktop side holds the pixels behind them (`VIEWPORT_PRESETS`), and its
 #: test holds that table against this tuple, so the two cannot offer different sizes.
 PRESETS = ("reset", "phone", "phone-landscape", "tablet", "tablet-landscape", "laptop", "desktop", "square")
@@ -113,14 +114,14 @@ MAX_TEXT_CHARS = 8_200
 #: Which fields each act's answer keeps, beyond the page's `url`, `title` and any `failure`.
 #: `elements` is on the acts that can change what is on the page — see `elementsFor` in the shell.
 KEEP = {
-    "open": ("signed_in", "dialog", "elements"),
+    "open": ("file", "signed_in", "dialog", "elements"),
     "read": ("text", "elements"),
     "click": ("clicked", "options", "signed_in", "dialog", "elements"),
     "hover": ("hovered", "dialog", "elements"),
     "drag": ("dragged", "dialog", "elements"),
     "type": ("into", "dialog"),
     "press": ("did", "signed_in", "dialog", "elements"),
-    "js": ("value", "dialog", "elements"),
+    "js": ("value", "watching", "dialog", "elements"),
     "dialog": ("answered", "elements"),
     "upload": ("uploaded", "dialog", "elements"),
     "emulate": ("emulating",),
@@ -141,6 +142,7 @@ KEEP = {
         "same",
         "changed",
         "note",
+        "baseline",
         "selector",
         "options",
         "width",
@@ -350,7 +352,7 @@ def browser(path: Path, args: dict):
         if isinstance(args.get(key), list) and len(args[key]) > most:
             return {"error": f"{key} takes at most {most}."}
     for key, (low, high) in {
-        "count": (1, 3),
+        "count": (2, 12) if act == "look" else (1, 3),
         "hold": (0, 10_000),
         "cpu": (1, 20),
         "status": (0, 599),
@@ -364,24 +366,17 @@ def browser(path: Path, args: dict):
     wanted = _arguments(act, args)
     if isinstance(wanted, str):
         return {"error": wanted}
-    if act == "show":
-        return _show()
-    if act == "save_test":
-        return _save_test(args)
     if act == "script":
-        return _run(str(args.get("script") or ""))
-    if act == "pdf":
-        return _pdf(wanted)
-    if act == "downloads":
-        return _downloads(wanted)
-    if act == "storage":
-        return _storage(wanted)
-    if act == "record":
-        return _record(wanted)
+        return _script(args)
+    if act in _FINISHED_HERE:
+        done = _FINISHED_HERE[act](args if act == "save_test" else wanted)
+        if done.get("storage"):
+            done["storage"] = _fenced(str(done.get("url") or ""), done["storage"])
+        return done
     if act == "playwright":
         return _playwright(wanted)
 
-    answer = _browse(act, wanted)
+    answer = _held_look(wanted) if act == "look" and wanted.get("baseline") else _browse(act, wanted)
     if answer is None:
         return {"error": NO_WINDOW}
     if answer.get("error"):
@@ -459,9 +454,24 @@ def _fenced(url: str, text: str) -> str:
 
 
 def _browse(act: str, args: dict | None = None, turn: str = "") -> dict | None:
-    """`_browse_raw`, behind the site gate for the acts that act as the person."""
+    """`_browse_raw`, behind the site gate for the acts that act as the person — and with a file
+    named to `open` made the address it is served at (`local_pages`)."""
     _gate(act, args)
-    return _browse_raw(act, args, turn)
+    if act != "open" or not args:
+        return _browse_raw(act, args, turn)
+    from kith.infra import local_pages
+
+    said = str(args.get("url") or "")
+    try:
+        served = local_pages.address(said)
+    except local_pages.NotOpened as why:
+        return {"error": str(why)}
+    if not served:
+        return _browse_raw(act, args, turn)
+    answer = _browse_raw(act, {**args, "url": served}, turn)
+    if answer and not answer.get("error"):
+        answer = {**answer, "file": f"{said} — shown from the file; it loads only what is in its own folder"}
+    return answer
 
 
 def _browse_raw(act: str, args: dict | None = None, turn: str = "") -> dict | None:
@@ -474,7 +484,35 @@ def _browse_raw(act: str, args: dict | None = None, turn: str = "") -> dict | No
     """
     from kith.infra import renderer
 
-    return renderer.browse(act, session_context.current(), args={**(args or {}), "turn": turn or _turn()})
+    return renderer.browse(act, _owner(), args={**(args or {}), "turn": turn or _turn()})
+
+
+#: Set while a saved check runs: its pages are in a browser of its own, hidden, with the same logins.
+_checking: ContextVar[bool] = ContextVar("kith_browser_checking", default=False)
+#: What that browser is called: the conversation's own name with this on the end. The shell shuts a
+#: browser called so when it is told to `forget` it, and no other.
+CHECK = "#check"
+
+
+def _owner() -> str:
+    """Whose browser an act is for: this conversation's, or the one its checks run in."""
+    return session_context.current() + (CHECK if _checking.get() else "")
+
+
+@contextmanager
+def _a_browser_for_checks() -> Iterator[None]:
+    """A browser nobody sees and nothing has been done in, gone at the end — so the tab in front of
+    the person stays as they left it, and no check starts from what the one before it did."""
+    token = _checking.set(True)
+    try:
+        _browse_raw("forget")
+        yield
+    finally:
+        try:
+            _browse_raw("forget")
+        except Exception:
+            pass  # the app is closing, and its browsers with it
+        _checking.reset(token)
 
 
 def _turn() -> str:
@@ -486,25 +524,65 @@ def _turn() -> str:
     return held
 
 
+def _walk(script: str, turn: str, start: str = "", typed: list[str] | None = None) -> Outcome:
+    """Run a script in this conversation's browser. `typed` is given the acts that typed a password."""
+    from kith.domain import browser_script
+
+    def drive(act: str, args: dict) -> dict:
+        # Stopped between acts — but a key it is holding is let go first, on a page the person has.
+        if stopping.asked(session_context.current()) and args.get("phase") != "up":
+            return {"error": "stopped by your person"}
+        if act == "show" and _checking.get():
+            return {"error": "a check runs out of sight, so there is nothing to show — leave this line out"}
+        if act == "look" and args.get("baseline"):
+            return _held_look(args, turn) or {"error": NO_WINDOW}
+        if act in _FINISHED_HERE or act == "upload":
+            # What this side does for these — resolving a path, asking about it, saving what came
+            # back — is done for a script by the same functions, so a script is no way round it.
+            wanted = _arguments(act, args)
+            if isinstance(wanted, str):
+                return {"error": wanted}
+            if act in _FINISHED_HERE:
+                return _FINISHED_HERE[act](args if act == "save_test" else wanted)
+            args = {**wanted, "quiet": True}
+        answer = _browse(act, args, turn)
+        if answer is None:
+            return {"error": NO_WINDOW}
+        if act == "type" and typed is not None:
+            steps = (_browse_raw("steps") or {}).get("steps") or []
+            typed.extend(act for one in steps if isinstance(one, dict) and one.get("secret"))
+        return answer
+
+    return browser_script.run(script, drive, start=start)
+
+
+def _refused(wrong: Exception) -> dict:
+    line = getattr(wrong, "line", 0)
+    where = f"line {line}: " if line else ""
+    return {"error": f"The script did not run — nothing was done. {where}{wrong}"}
+
+
 def _run(script: str) -> dict:
     """`script`: several acts in one call. See `domain/browser_script` for what it may say."""
     from kith.domain import browser_script
 
     # One turn for the whole script, whatever surrounds it: its last list is said against its own.
     turn = _turn()
-
-    def drive(act: str, args: dict) -> dict:
-        answer = _browse(act, args, turn)
-        if answer is None:
-            return {"error": NO_WINDOW}
-        return answer
-
     try:
-        outcome = browser_script.run(script, drive)
+        outcome = _walk(script, turn)
     except browser_script.ScriptError as wrong:
-        where = f"line {wrong.line}: " if wrong.line else ""
-        return {"error": f"The script did not run — nothing was done. {where}{wrong}"}
+        return _refused(wrong)
+    out = _outcome(outcome, turn)
+    if not outcome.failure:
+        _last_passed[session_context.current()] = (browser_script.written(script), outcome.began)
+        hint = _worth_keeping(script, outcome)
+        if hint:
+            out["notes"] = "\n\n".join(one for one in (out.get("notes"), hint) if one)
+    return out
 
+
+def _outcome(outcome: Outcome, turn: str) -> dict:
+    """What a script did, and the page as it left it."""
     out: dict = {
         "ran": (
             f"stopped after {outcome.acts} act{'s' if outcome.acts != 1 else ''} in {outcome.seconds:.1f}s"
@@ -528,13 +606,252 @@ def _run(script: str) -> dict:
         out["errors"] = errors
     if isinstance(final.get("elements"), str):
         out["elements"] = _sourced(final["elements"])
+    if final.get("watched"):
+        out["watched"] = _fenced(str(out.get("url") or ""), str(final["watched"]))
     if outcome.pictures:
-        out.update(
-            _pictures(
-                [{"png": one.png, "size": one.label, "changed": one.changed} for one in outcome.pictures]
-            )
-        )
+        out.update(_pictures(_shots_of(outcome)))
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Scripts kept as checks, and pages held to a picture
+# --------------------------------------------------------------------------- #
+
+#: The last script each conversation ran that passed, and the page it began on: what
+#: `action: "save"` keeps, so a script he has just sent is not sent again to be kept.
+_last_passed: dict[str, tuple[str, str]] = {}
+#: How long a run of every check may take before the rest are left for another call.
+ALL_CHECKS_SECONDS = 300
+#: The most failures of one run that bring a picture.
+MAX_FAILED_PICTURES = 3
+
+NO_CHECKS = (
+    "There are no checks in this project yet. A script sent with a `name` is kept as one when it passes."
+)
+
+
+def _script(args: dict) -> dict:
+    """`script`, in each of its ways: run one, keep one as a check, run a check or all, list them."""
+    from kith.infra import browser_kept
+
+    script = str(args.get("script") or "").strip()
+    name = str(args.get("name") or "").strip()
+    action = str(args.get("action") or "").strip().lower()
+    if action == "list":
+        found = browser_kept.checks()
+        lines = [
+            f"{one.name}{f' — starts at {one.starts}' if one.starts else ''} ({one.path})" for one in found
+        ]
+        return {"checks": "\n".join(lines) or NO_CHECKS}
+    if args.get("all") is True:
+        return _run_all()
+    if not name:
+        return _run(script)
+    if not browser_kept.slug(name):
+        return {"error": f"{name} is not a name a file can have. Use a few words."}
+    if script:
+        return _keep_check(name, script, str((_browse_raw("tabs") or {}).get("url") or ""))
+    if action == "save":
+        held = _last_passed.get(session_context.current())
+        if not held:
+            return {
+                "error": "There is nothing to keep: no script has passed here yet. Send it with the name."
+            }
+        return _keep_check(name, *held)
+    found = browser_kept.check(name)
+    if not found:
+        there = ", ".join(one.name for one in browser_kept.checks())
+        return {
+            "error": f'There is no check called "{name}". The checks here: {there}.' if there else NO_CHECKS
+        }
+    with _a_browser_for_checks():
+        return _run_check(found.name, found.source, found.starts, found.path)[0]
+
+
+def _keep_check(name: str, script: str, began: str) -> dict:
+    """Run a script the way its check will be run, and keep it if it passes.
+
+    In a browser that has seen nothing, from the page it starts at: a script written after three
+    clicks passes where he is and fails tomorrow, and this is where that is found out.
+    """
+    from kith.domain import browser_script
+    from kith.infra import browser_kept
+
+    try:
+        script = browser_script.written(script)
+        starts = "" if browser_script.opens_first(script) else _starting_at(began)
+        checks = browser_script.checks_something(script)
+    except browser_script.ScriptError as wrong:
+        return _refused(wrong)
+    if not starts and not browser_script.opens_first(script):
+        return {"error": 'No page is open for the check to start from. Begin the script with open("…").'}
+    typed: list[str] = []
+    with _a_browser_for_checks():
+        out, outcome = _run_check(name, script, starts, "", typed)
+    if not outcome or outcome.failure:
+        return out
+    if outcome.log:
+        out["acts"] = "\n".join(outcome.log)
+    notes = [out["notes"]] if out.get("notes") else []
+    if typed:
+        out["saved"] = (
+            "not saved: it types a password, and a check is a file in the project. Sign in once with "
+            '`open(url, login="…")`, which signs itself back in, and leave the password out.'
+        )
+        return out
+    try:
+        path = browser_kept.keep_check(name, script, starts)
+    except Exception as refused:
+        out["saved"] = f"not saved: {refused}"
+        return out
+    out["saved"] = f'{path} — `script` with name: "{name}" runs it again, all: true runs every check'
+    if not checks:
+        notes.append(
+            "It checks nothing: it passes whenever its acts can be done. End it with `expect` for what "
+            "should be there, or `look(baseline=…)`."
+        )
+    if notes:
+        out["notes"] = "\n\n".join(notes)
+    return out
+
+
+def _run_check(
+    name: str, source: str, starts: str, path: str, typed: list[str] | None = None
+) -> tuple[dict, Outcome | None]:
+    """One check in the browser made for it: a line when it passes, and when it does not, what it did,
+    where it stopped and the page it stopped on — which nobody else saw."""
+    from kith.domain import browser_script
+
+    # A turn of its own: nothing here is "unchanged" since a page he was shown.
+    turn = secrets.token_hex(4)
+    try:
+        outcome = _walk(source, turn, start=starts, typed=typed)
+    except browser_script.ScriptError as wrong:
+        return {**_refused(wrong), **({"file": path} if path else {})}, None
+    took = f"{outcome.acts} act{'s' if outcome.acts != 1 else ''} in {outcome.seconds:.1f}s"
+    if not outcome.failure:
+        out: dict = {"ran": f"passed: {name} — {took}"}
+        if outcome.notes:
+            out["notes"] = _fenced(outcome.url, "\n\n".join(outcome.notes))
+        if outcome.errors:
+            out["errors"] = outcome.errors
+        if path:  # one he has seen before: only what was kept for the first time
+            outcome.pictures = [one for one in outcome.pictures if one.kept]
+        if outcome.pictures:
+            out.update(_pictures(_shots_of(outcome)))
+        return out, outcome
+    if not outcome.pictures or "was kept: " not in outcome.failure:
+        seen = _browse("look", {"whole": True}, turn) or {}
+        shot = next((one for one in seen.get("pictures") or [seen] if isinstance(one, dict)), {})
+        if shot.get("png"):
+            outcome.pictures.append(browser_script.Picture(str(shot["png"]), 0, 0, label="as it stopped"))
+    out = {**_outcome(outcome, turn), "ran": f"FAILED: {name} — stopped after {took}"}
+    if isinstance(out.get("elements"), str):
+        # Without the refs: that page is gone, and `e12` is something else on his own.
+        out["elements"] = re.sub(r"^([+\-~ ]*)e\d+ ", r"\1", out["elements"], flags=re.MULTILINE)
+    if path:
+        out["file"] = path
+    return out, outcome
+
+
+def _run_all() -> dict:
+    """Every check of the project, a line each, and a picture of the first few that failed."""
+    from kith.infra import browser_kept
+
+    found = browser_kept.checks()
+    if not found:
+        return {"error": NO_CHECKS}
+    began = time.monotonic()
+    lines: list[str] = []
+    failed: list[str] = []
+    shots: list[dict] = []
+    passed = 0
+    for index, one in enumerate(found):
+        stopped = stopping.asked(session_context.current())
+        if stopped or time.monotonic() - began > ALL_CHECKS_SECONDS:
+            why = "stopped by your person" if stopped else f"{ALL_CHECKS_SECONDS} seconds were up"
+            lines.append(f"{why}, so not run: {', '.join(rest.name for rest in found[index:])}")
+            break
+        with _a_browser_for_checks():
+            out, outcome = _run_check(one.name, one.source, one.starts, one.path)
+        took = f" ({outcome.seconds:.1f}s)" if outcome else ""
+        if outcome and not outcome.failure:
+            passed += 1
+            new = f" — {len(outcome.errors)} new errors: {outcome.errors[0]}" if outcome.errors else ""
+            lines.append(f"passed {one.name}{took}{new}")
+            continue
+        failed.append(one.name)
+        lines.append(f"FAILED {one.name}{took}: {out.get('failure') or out.get('error')} ({one.path})")
+        if outcome and outcome.pictures and len(shots) < MAX_FAILED_PICTURES:
+            shots.append({"png": outcome.pictures[-1].png, "size": one.name})
+    return {
+        "ran": f"{passed} of {len(found)} checks passed in {time.monotonic() - began:.1f}s",
+        "checks": "\n".join(lines),
+        **({"failure": ", ".join(failed)} if failed else {}),
+        **(_pictures(shots) if shots else {}),
+    }
+
+
+def _starting_at(url: str) -> str:
+    """The page a check starts from, as its file says it: a page opened from a file in the project by
+    its path there, since the address it is served at is gone when Kith stops."""
+    from kith.infra import local_pages, workspace
+
+    file = local_pages.file_of(url)
+    if not file:
+        return url
+    said = local_pages.as_file(url)
+    try:
+        return str(file.relative_to(Path(workspace.base_dir()).resolve())) + said.removeprefix(file.as_uri())
+    except ValueError:
+        return said
+
+
+def _worth_keeping(script: str, outcome: Outcome) -> str:
+    """Said once a turn, of a script that checked something on an app served here: it can be kept."""
+    from kith.domain import browser_script
+    from kith.infra import permissions
+
+    notes = session_context.turn_notes()
+    if (
+        not session_context.in_turn()
+        or notes.get("browser_check_said")
+        or session_context.reads_only()
+        or not permissions.is_local_host(_host(outcome.url))
+        or not browser_script.checks_something(script)
+    ):
+        return ""
+    notes["browser_check_said"] = True
+    return (
+        '[To run this again after later edits, keep it as a check: `script` with a name and action: "save".]'
+    )
+
+
+def _held_look(args: dict, turn: str = "") -> dict | None:
+    """A look held to the picture kept under a name — and kept, when there is none yet."""
+    from kith.infra import browser_kept
+
+    name = str(args["baseline"])
+    if not browser_kept.slug(name):
+        return {"error": f"{name} is not a name a picture can be kept under. Use a few words."}
+    held = browser_kept.pictures(name)
+    wanted = {key: args[key] for key in ("sizes", "ignore", "update") if args.get(key)}
+    answer = _browse("look", {**wanted, "against": held}, turn)
+    if not answer or answer.get("error"):
+        return answer
+    pictures = []
+    for one in answer.get("pictures") or []:
+        if one.get("baseline") == "kept":
+            try:
+                browser_kept.keep_picture(name, str(one.get("key") or ""), str(one.get("png") or ""))
+            except Exception as refused:
+                one = {**one, "baseline": "not kept", "note": f"it was not kept: {refused}"}
+        pictures.append(one)
+    return {**answer, "pictures": pictures}
+
+
+def _shots_of(outcome: Outcome) -> list[dict]:
+    return [{"png": one.png, "size": one.label, "changed": one.changed} for one in outcome.pictures]
 
 
 def after_edit(paths: list[str], since: float) -> str:
@@ -545,10 +862,12 @@ def after_edit(paths: list[str], since: float) -> str:
     see `afterEdit` in `web-views.ts` for why that is the whole test. Never raises: this is a remark
     on a write that already happened.
     """
-    if not any(str(one).lower().endswith(FRONTEND_SUFFIXES) for one in paths):
-        return ""
     try:
-        answer = _browse("after_edit", {"since": int(since * 1000)})
+        answer = _reload_its_file(paths)
+        if answer is None:
+            if not any(str(one).lower().endswith(FRONTEND_SUFFIXES) for one in paths):
+                return ""
+            answer = _browse("after_edit", {"since": int(since * 1000)})
     except Exception:
         return ""
     if not answer or not answer.get("reacted"):
@@ -569,7 +888,25 @@ def after_edit(paths: list[str], since: float) -> str:
             said += " Its element list is unchanged."
         else:
             said += f"\nIts elements now:\n{_sourced(listed)}"
+    if answer.get("watched"):
+        said += f"\nWatched: {answer['watched']}"
     return said
+
+
+def _reload_its_file(paths: list[str]) -> dict | None:
+    """Reload the page in front when it was opened from its file and this edit was to a file it can
+    load — or None when it was not. No dev server watches these, so nothing else would tell it."""
+    from kith.infra import local_pages, workspace
+
+    edited = [workspace.resolve(str(one)) for one in paths]
+    if not local_pages.made_of(edited):
+        return None
+    now = _browse_raw("tabs") or {}
+    if not local_pages.loads(str(now.get("url") or ""), edited):
+        return None
+    began = time.monotonic()
+    answer = _browse("reload", {}) or {}
+    return {**answer, "reacted": "reloaded", "took": (time.monotonic() - began) * 1000}
 
 
 # --------------------------------------------------------------------------- #
@@ -657,6 +994,14 @@ def preview_server(name: str, started: dict) -> str:
     errors = [str(one) for one in opened.get("errors") or []]
     if errors:
         said += f" It loaded with errors: {'; '.join(errors)}."
+    try:
+        from kith.infra import browser_kept
+
+        kept = len(browser_kept.checks())
+    except Exception:
+        kept = 0
+    if kept:
+        said += f" This project has {kept} saved check{'s' if kept != 1 else ''}: `script` with all: true runs them."
     return said
 
 
@@ -719,10 +1064,16 @@ def _arguments(act: str, args: dict) -> dict | str:
     if act == "close":
         return {"tab": str(args.get("tab") or "").strip()}
     if act == "script":
+        action = str(args.get("action") or "").strip().lower()
+        if action not in ("", "run", "save", "list"):
+            return "script's action is save (keep the last script that passed, under a name) or list."
+        if action == "save" and not str(args.get("name") or "").strip():
+            return "Keeping a script as a check needs a name to run it by."
+        said = any(str(args.get(key) or "").strip() for key in ("script", "name"))
         return (
             {}
-            if str(args.get("script") or "").strip()
-            else "script needs the acts to run — see the driving-a-browser skill."
+            if said or action == "list" or args.get("all") is True
+            else "script needs the acts to run, or the name of a check — see the driving-a-browser skill."
         )
     if act == "wait":
         url = str(args.get("url") or "").strip()
@@ -759,16 +1110,28 @@ def _arguments(act: str, args: dict) -> dict | str:
             "slowly": args.get("slowly") is True,
         }
     if act == "press":
-        key = str(args.get("key") or "").strip()
+        key = str(args.get("key") or "")
+        key = "Space" if key and not key.strip() else key.strip()
+        phase = str(args.get("action") or "").strip().lower()
+        if phase not in ("", "down", "up"):
+            return "press's action is down or up — a key put down stays down, across other acts, until it is let go."
+        if phase == "up":
+            return {"key": key, "phase": "up"}
         if not key:
             return "press needs a key — Enter, Tab, Escape, ArrowLeft, Space, a letter, F5 — or a chord like Control+A."
         hold = args.get("hold")
+        if phase:
+            return {"key": key, "phase": phase}
         return {"key": key, **({"hold": int(hold)} if isinstance(hold, int | float) and hold > 0 else {})}
     if act == "js":
         code = str(args.get("code") or "").strip()
+        name = str(args.get("name") or "").strip()
+        if str(args.get("action") or "").strip().lower() == "clear":
+            return {"action": "clear", **({"name": name} if name else {})}
         if not code:
             return "js needs the code to run: an expression like document.title, or statements."
-        return {"code": code, "ref": ref}
+        # With a name, the value is said on every answer from now on, not only this one.
+        return {"name": name, "code": code} if name else {"code": code, "ref": ref}
     if act == "dialog":
         if "accept" not in args:
             return "dialog needs accept: true (OK) or false (Cancel)."
@@ -886,6 +1249,20 @@ def _arguments(act: str, args: dict) -> dict | str:
         sizes = (
             [str(one).strip() for one in sizes or [] if str(one).strip()] if isinstance(sizes, list) else []
         )
+        name = str(args.get("name") or "").strip()
+        if name:
+            if text or selector or ref:
+                return "A kept picture is of the whole window: leave out the ref, text or selector."
+            return {"baseline": name, "sizes": sizes, "update": args.get("reset") is True}
+        if args.get("count") or args.get("hold"):
+            # Several moments in one picture: how many, across how many milliseconds.
+            return {
+                "text": text,
+                "selector": selector,
+                "ref": ref,
+                "frames": int(args.get("count") or 6),
+                "over": int(args.get("hold") or 3_000),
+            }
         return {
             "text": text,
             "selector": selector,
@@ -922,7 +1299,7 @@ def _upload_files(args: dict, text: str, selector: str, ref: str) -> dict | str:
         if not name:
             continue
         target = Path(sandbox.resolve(name))
-        if SECRET_FILES.search(str(target)):
+        if permissions.SECRET_FILES.search(str(target)):
             return f"{name} looks like a key or a secret, and those are never given to a page."
         try:
             permissions.require_path("read", target, sandbox.root())
@@ -1019,7 +1396,7 @@ def _storage(wanted: dict) -> dict:
     if answer.get("error"):
         return {"error": str(answer["error"])}
     out = {key: answer[key] for key in ("url", "title") if answer.get(key)}
-    out["storage"] = _fenced(str(answer.get("url") or ""), str(answer.get("storage") or ""))
+    out["storage"] = str(answer.get("storage") or "")
     if action == "save":
         try:
             sandbox.write_file(path, str(answer.get("state") or ""))
@@ -1252,15 +1629,20 @@ def _save_test(args: dict) -> dict:
         return {"error": f"{target} is not a test file name. Playwright tests end in .spec.ts (or .js)."}
 
     from kith.domain import playwright_spec
-    from kith.infra import renderer
+    from kith.infra import local_pages, renderer
     from kith.infra import workspace as sandbox
 
-    answer = renderer.browse("steps", session_context.current())
+    answer = renderer.browse("steps", _owner())
     if answer is None:
         return {"error": "No window is open, so there is no browser to save a test from."}
     if answer.get("error"):
         return {"error": str(answer["error"])}
-    steps = [one for one in (answer.get("steps") or []) if isinstance(one, dict)]
+    # A page opened from its file is served at an address that lasts as long as this process does.
+    steps = [
+        {**one, "url": local_pages.as_file(str(one["url"]))} if one.get("url") else one
+        for one in (answer.get("steps") or [])
+        if isinstance(one, dict)
+    ]
     if len(steps) < 2:
         return {
             "error": "Nothing to save yet — `open` the page, use it, and `wait` for what should happen first."
@@ -1292,6 +1674,17 @@ def _show() -> dict:
     if answer.get("ok") is False:
         return {"error": str(answer.get("error") or "The window did not open the tab.")}
     return {"opened": True}
+
+
+#: The acts that end on this side of the shell, and what ends them.
+_FINISHED_HERE = {
+    "pdf": _pdf,
+    "downloads": _downloads,
+    "storage": _storage,
+    "record": _record,
+    "save_test": _save_test,
+    "show": lambda _: _show(),
+}
 
 
 def _trimmed(act: str, answer: dict) -> dict:
@@ -1329,12 +1722,15 @@ def _trimmed(act: str, answer: dict) -> dict:
                 **answer,
                 **{
                     key: only.get(key)
-                    for key in ("width", "height", "same", "changed", "note")
+                    for key in ("width", "height", "same", "changed", "note", "baseline")
                     if only.get(key)
                 },
             }
             if only.get("png"):
-                answer = {**answer, **_picture(str(only["png"]))}
+                kept = _picture(str(only["png"]))
+                # What the shell says of the picture (six moments, what moved), and why there is none.
+                said = " ".join(str(one["note"]) for one in (only, kept) if one.get("note"))
+                answer = {**answer, **kept, **({"note": said} if said else {})}
         else:
             answer = {**answer, **_pictures(shots)}
     elif act == "look" and isinstance(answer.get("png"), str) and answer["png"]:
@@ -1345,10 +1741,10 @@ def _trimmed(act: str, answer: dict) -> dict:
         # A list, flattened, because return fields are primitives — and the list is the useful
         # half of a miss, the thing that saves a screenshot to find out what *is* there.
         answer = {**answer, "options": ", ".join(str(one) for one in answer["options"] if one)}
-    for key in ("text", "value", "console", "request", "tools", "audit", "storage"):
+    for key in ("text", "value", "watched", "console", "request", "tools", "audit", "storage"):
         if isinstance(answer.get(key), str):
             answer = {**answer, key: _fenced(str(answer.get("url") or ""), answer[key])}
-    for key in ("url", "title", *KEEP.get(act, ()), "failure", "errors", "downloaded"):
+    for key in ("url", "title", *KEEP.get(act, ()), "watched", "failure", "errors", "downloaded"):
         value = answer.get(key)
         if value in (None, "", []):
             continue
@@ -1418,13 +1814,14 @@ def _pictures(shots: list[dict]) -> dict:
             continue
         target = _keep(png)
         size = Path(target).stat().st_size
-        note = f" — {shot['changed']}" if shot.get("changed") else ""
+        said = shot.get("changed") or shot.get("note")
+        note = f" — {said}" if said else ""
         if sees and size <= MAX_PICTURE_BYTES:
             images.append({"path": target, "image": f"data:image/png;base64,{png}"})
             lines.append(f"{label}: picture {len(images)} below{note} ({target})")
         else:
             why = "too large to show" if sees else "kept as a file; this model cannot see pictures"
-            lines.append(f"{label}: {target} — {why}")
+            lines.append(f"{label}: {target} — {why}{note}")
     out: dict = {"shots": "\n".join(lines)} if lines else {}
     if images:
         out["images"] = images

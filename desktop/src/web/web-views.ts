@@ -47,15 +47,17 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { BrowserWindow, WebContentsView, app, dialog, session } from "electron";
+import { BrowserWindow, WebContentsView, app, dialog, nativeImage, session } from "electron";
 
 import { BROWSER_PARTITION, KITH_PORTS } from "../config";
 
-import { cdpFor, keyDef, macCommand, parseKey, type Cdp, type DialogAnswered, type DialogOpen, type KeyDef } from "./cdp";
+import { MODIFIERS, cdpFor, keyDef, macCommand, parseKey, type Cdp, type DialogAnswered, type DialogOpen, type KeyDef } from "./cdp";
 
 import { getMainWindow } from "../window/window";
 
 import {
+  holdStill,
+  letMove,
   KEYS,
   a11yAudit,
   boxOf,
@@ -74,6 +76,8 @@ import {
   seen,
   typed,
   unlabelRefs,
+  pageState,
+  watchedValues,
   type Elements,
   type FieldBy,
   type Focused,
@@ -82,6 +86,9 @@ import {
 } from "./page-scripts";
 import * as signIns from "./sign-ins";
 import { sourcesFor } from "./source-maps";
+import { blankOut, keptAs, sameHeight, shareOf, sideBySide } from "./baseline";
+import { columnsFor, sheet } from "./filmstrip";
+import { looksLikeSelector, watchLine } from "./watching";
 
 /**
  * How long any one act may take, end to end, before it answers with what it has.
@@ -435,6 +442,24 @@ interface Held {
   /** The last picture the model was given of each page and size, small, for `look` to compare
    *  the next one against. See `pictureOf`. */
   looked: Map<string, Looked>;
+  /** What Kith asked to be kept told about on this tab, by name — see `watchValue`. */
+  watches: Map<string, Watched>;
+  /** Keys being held down across acts, by code, in the order they went down — see `press`. */
+  keysDown: Map<string, KeyDef>;
+  /** Lets them go if nothing else does. */
+  keysTimer: NodeJS.Timeout | null;
+}
+
+/** One of the page's own values Kith is kept told about. */
+interface Watched {
+  code: string;
+  /** The site it was asked for on: an expression means nothing on another one. */
+  origin: string;
+  /** The value as it was last said, and in which turn. Undefined until it has been. */
+  said: unknown;
+  turn: string;
+  /** Why there was no value, as it was last said. */
+  missing: string;
 }
 
 /** One picture the model has been given, kept small enough to compare cheaply. */
@@ -930,6 +955,7 @@ function close(one: Held): void {
     one.contents.webContents.close();
   }
   one.looked.clear();
+  forgetKeys(one);
   // A private tab's jar goes with the last tab using it — that is what private means here.
   const shared = [...browsers.values()].some((browser) =>
     browser.tabs.some((tab) => tab !== one && tab.partition === one.partition),
@@ -1384,19 +1410,17 @@ export interface Where {
 }
 
 type Aimed =
-  | { point: { x: number; y: number }; described: string; covered: string; role: string }
+  /** `selector`: the one that found it, the caller's own or the words taken as one. */
+  | { point: { x: number; y: number }; described: string; covered: string; role: string; selector: string }
   | { options: string[] };
 
 /** Find what an act is aimed at and scroll it into view, the way a person scrolls before they
  *  click — or say, in a sentence the model can act on, why it cannot be reached. */
 async function aim(one: Held, where: Where, anything = false): Promise<Aimed> {
   if (typeof where.x === "number" && typeof where.y === "number") {
-    return { point: { x: where.x, y: where.y }, described: `${where.x},${where.y}`, covered: "", role: "" };
+    return { point: { x: where.x, y: where.y }, described: `${where.x},${where.y}`, covered: "", role: "", selector: "" };
   }
-  const found = (await one.contents.webContents.executeJavaScript(
-    locate(where.selector ?? "", where.text ?? "", where.ref ?? "", anything),
-    false,
-  )) as Located;
+  const { found, selector } = await byWordsOrSelector<Located>(one, where, (css, text, ref) => locate(css, text, ref, anything));
   if ("stale" in found) throw await staleRef(one, found);
   if ("options" in found) return { options: found.options };
   if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
@@ -1405,7 +1429,29 @@ async function aim(one: Held, where: Where, anything = false): Promise<Aimed> {
       `"${found.unreachable}" is on the page but could not be brought into view to reach — it may be inside a panel that is closed or clipped.`,
     );
   }
-  return { point: { x: found.x, y: found.y }, described: found.label, covered: found.covered, role: found.role };
+  return { point: { x: found.x, y: found.y }, described: found.label, covered: found.covered, role: found.role, selector };
+}
+
+/**
+ * Run a finder with what an act was aimed at, and — when no words on the page match — with those
+ * words as the selector they plainly are.
+ *
+ * `click("#btn-play")` is how the author of a page names a button on it. It was looked for as text,
+ * missed, and answered with the list of what is there, a round away from the same click with
+ * `selector=`. The words still go first: a channel really can be called "#general".
+ */
+async function byWordsOrSelector<T>(
+  one: Held,
+  where: { text?: string | undefined; selector?: string | undefined; ref?: string | undefined },
+  finder: (selector: string, text: string, ref: string) => string,
+): Promise<{ found: T; selector: string }> {
+  const run = (css: string, text: string, ref: string) => one.contents.webContents.executeJavaScript(finder(css, text, ref), false) as Promise<T>;
+  const missed = (answer: T) => !!answer && typeof answer === "object" && ("options" in answer || "invalid" in answer);
+  const found = await run(where.selector ?? "", where.text ?? "", where.ref ?? "");
+  const words = (where.text ?? "").trim();
+  if (where.selector || where.ref || !missed(found) || !looksLikeSelector(words)) return { found, selector: where.selector ?? "" };
+  const again = await run(words, "", "");
+  return missed(again) ? { found, selector: "" } : { found: again, selector: words };
 }
 
 /** Nothing matched what an act was aimed at: say what was asked for and what is there. */
@@ -1461,11 +1507,12 @@ async function mouseClick(
   point: { x: number; y: number },
   button: keyof typeof BUTTONS = "left",
   count = 1,
+  modifiers = 0,
 ): Promise<"done" | "dialog"> {
   const { x, y } = point;
-  if ((await session.input("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 })) === "dialog") return "dialog";
+  if ((await session.input("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0, modifiers })) === "dialog") return "dialog";
   for (let n = 1; n <= count; n += 1) {
-    const at = { x, y, button, clickCount: n };
+    const at = { x, y, button, clickCount: n, modifiers };
     if ((await session.input("Input.dispatchMouseEvent", { type: "mousePressed", ...at, buttons: BUTTONS[button] })) === "dialog") return "dialog";
     if ((await session.input("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, buttons: 0 })) === "dialog") return "dialog";
   }
@@ -1493,7 +1540,7 @@ export async function click(
   const contents = one.contents.webContents;
   const aimed = await aim(one, where);
   if ("options" in aimed) return { clicked: "", options: aimed.options, ...statusOf(one) };
-  let { point, described, covered, role } = aimed;
+  let { point, described, covered, role, selector } = aimed;
   const button = where.button ?? "left";
   const count = Math.max(1, Math.min(3, Math.round(where.count ?? 1)));
 
@@ -1512,10 +1559,10 @@ export async function click(
        * click aimed while a hover menu was open went in 18px below the field it was aimed at. */
       if (typeof where.x !== "number") {
         const again = await aim(one, where);
-        if (!("options" in again)) ({ point, described, covered, role } = again);
+        if (!("options" in again)) ({ point, described, covered, role, selector } = again);
       }
       hit = (await contents.executeJavaScript(pointLabel(point.x, point.y), true)) as string | null;
-      return hit === null ? "done" : mouseClick(session, widgetPoint(one, point), button, count);
+      return hit === null ? "done" : mouseClick(session, widgetPoint(one, point), button, count, modifiersDown(one));
     });
   } else {
     hit = (await contents.executeJavaScript(dispatchClick(point.x, point.y), true)) as string | null;
@@ -1531,7 +1578,7 @@ export async function click(
       kind: "click",
       role,
       name: covered ? "" : described,
-      selector: where.selector ?? "",
+      selector,
       point: typeof where.x === "number" ? `${where.x},${where.y}` : "",
       openedTab,
     });
@@ -1646,17 +1693,21 @@ export async function press(
   at: Target,
   key: string,
   hold = 0,
+  phase: "" | "down" | "up" = "",
 ): Promise<{ did: string; signed_in?: string; dialog?: string } & ViewStatus> {
   const one = required(at);
   const session = await liveSession(one);
+  if (!session && phase) throw new Error("This page's DevTools session could not be opened, so a key cannot be held on it.");
   if (!session) return pressDispatched(at, one, key);
   if (session.dialog) throw new Error(dialogSentence(session.dialog));
+  if (phase === "up") return { did: await letGo(one, session, key), ...statusOf(one) };
   const parsed = parseKey(key);
   if ("problem" in parsed) throw new Error(`${parsed.problem}.`);
+  if (phase === "down") return { did: await holdDown(one, session, key, [...parsed.others, parsed.def]), ...statusOf(one) };
   const contents = one.contents.webContents;
   const before = (await contents.executeJavaScript(keyState(), true)) as KeyState;
   const since = Date.now();
-  const outcome = await withSurface(one, () => keyPress(session, parsed.def, parsed.modifiers, hold));
+  const outcome = await withSurface(one, () => keyPress(session, parsed.def, parsed.modifiers | modifiersDown(one), hold, parsed.others));
   recordStep(one, { kind: "press", key });
   if (outcome === "dialog" && session.dialog) {
     announce(one);
@@ -1679,20 +1730,89 @@ interface KeyState {
   selected: string | null;
 }
 
-/** Down, held if asked (with the auto-repeats a held key makes), and up. */
-async function keyPress(session: Cdp, def: KeyDef, modifiers: number, hold = 0): Promise<"done" | "dialog"> {
-  // Control and Meta chords type nothing; everything else types its character.
-  const text = modifiers & (2 | 4) ? undefined : def.text;
-  const commands = macCommand(def, modifiers);
-  const shape = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, modifiers };
-  const down = { ...shape, type: text ? "keyDown" : "rawKeyDown", ...(text ? { text, unmodifiedText: text } : {}), ...(commands.length ? { commands } : {}) };
-  if ((await session.input("Input.dispatchKeyEvent", down)) === "dialog") return "dialog";
+/** Down, held if asked (with the auto-repeats a held key makes), and up — with `others` down
+ *  before it and up after it, the way fingers do "w+Space". */
+async function keyPress(session: Cdp, def: KeyDef, modifiers: number, hold = 0, others: KeyDef[] = []): Promise<"done" | "dialog"> {
+  for (const other of others) if ((await keyDown(session, other, modifiers)) === "dialog") return "dialog";
+  if ((await keyDown(session, def, modifiers)) === "dialog") return "dialog";
   const until = Date.now() + Math.max(0, Math.min(MAX_HOLD_MS, hold));
   while (Date.now() < until) {
     await new Promise((resolve) => setTimeout(resolve, 50));
-    if ((await session.input("Input.dispatchKeyEvent", { ...down, autoRepeat: true })) === "dialog") return "dialog";
+    if ((await keyDown(session, def, modifiers, true)) === "dialog") return "dialog";
   }
-  return session.input("Input.dispatchKeyEvent", { ...shape, type: "keyUp" });
+  for (const one of [def, ...[...others].reverse()]) if ((await keyUp(session, one, modifiers)) === "dialog") return "dialog";
+  return "done";
+}
+
+function keyDown(session: Cdp, def: KeyDef, modifiers: number, autoRepeat = false): Promise<"done" | "dialog"> {
+  // Control and Meta chords type nothing; everything else types its character.
+  const text = modifiers & (2 | 4) ? undefined : def.text;
+  const commands = macCommand(def, modifiers);
+  return session.input("Input.dispatchKeyEvent", {
+    key: def.key,
+    code: def.code,
+    windowsVirtualKeyCode: def.keyCode,
+    modifiers,
+    type: text ? "keyDown" : "rawKeyDown",
+    ...(text ? { text, unmodifiedText: text } : {}),
+    ...(commands.length ? { commands } : {}),
+    ...(autoRepeat ? { autoRepeat: true } : {}),
+  });
+}
+
+function keyUp(session: Cdp, def: KeyDef, modifiers: number): Promise<"done" | "dialog"> {
+  return session.input("Input.dispatchKeyEvent", { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, modifiers, type: "keyUp" });
+}
+
+/** The longest a key stays down when nobody lets it go: a script that died, a call never made. */
+const MAX_KEPT_DOWN_MS = 30_000;
+
+/**
+ * Put a key down and leave it down, across whatever acts come next — steering while firing,
+ * shift-clicking a range. `letGo` ends it; so do leaving the page, closing the tab and
+ * `MAX_KEPT_DOWN_MS`, because a key stuck down is a page behaving strangely for no visible reason.
+ */
+async function holdDown(one: Held, session: Cdp, key: string, defs: KeyDef[]): Promise<string> {
+  await withSurface(one, async () => {
+    for (const def of defs) {
+      if (one.keysDown.has(def.code)) continue;
+      one.keysDown.set(def.code, def);
+      if ((await keyDown(session, def, modifiersDown(one))) === "dialog") return;
+    }
+  });
+  if (one.keysTimer) clearTimeout(one.keysTimer);
+  one.keysTimer = setTimeout(() => void letGo(one, session, "").catch(() => undefined), MAX_KEPT_DOWN_MS);
+  return `${key} is down, and stays down until it is let go (${MAX_KEPT_DOWN_MS / 1000}s at most)`;
+}
+
+/** Let go of one held key, or of all of them when none is named. */
+async function letGo(one: Held, session: Cdp, key: string): Promise<string> {
+  const parsed = key ? parseKey(key) : null;
+  if (parsed && "problem" in parsed) throw new Error(`${parsed.problem}.`);
+  const codes = parsed ? [...parsed.others, parsed.def].map((def) => def.code) : [...one.keysDown.keys()];
+  const going = codes.map((code) => one.keysDown.get(code)).filter((def): def is KeyDef => !!def);
+  if (!going.length) return key ? `${key} was not being held` : "no key was being held";
+  await withSurface(one, async () => {
+    for (const def of going) {
+      one.keysDown.delete(def.code);
+      await keyUp(session, def, modifiersDown(one));
+    }
+  });
+  if (!one.keysDown.size) forgetKeys(one);
+  return `let go of ${going.map((def) => (def.key === " " ? "Space" : def.key)).join(", ")}`;
+}
+
+function forgetKeys(one: Held): void {
+  one.keysDown.clear();
+  if (one.keysTimer) clearTimeout(one.keysTimer);
+  one.keysTimer = null;
+}
+
+/** The modifier bits of the keys being held — Shift down makes the next click a shift-click. */
+function modifiersDown(one: Held): number {
+  let bits = 0;
+  for (const def of one.keysDown.values()) bits |= MODIFIERS[def.key.toLowerCase()] ?? 0;
+  return bits;
 }
 
 /** What a key did, from the page either side of it. */
@@ -1751,7 +1871,7 @@ export async function hover(at: Target, where: Where): Promise<{ hovered: string
   if (!onScreen(one)) {
     await Promise.race([session.input("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }), delay(800)]);
   }
-  recordStep(one, { kind: "hover", role: aimed.role, name: aimed.covered ? "" : aimed.described, selector: where.selector ?? "" });
+  recordStep(one, { kind: "hover", role: aimed.role, name: aimed.covered ? "" : aimed.described, selector: aimed.selector });
   await settleAfterInput(one, since);
   announce(one);
   return { hovered: aimed.described, ...statusOf(one) };
@@ -1772,7 +1892,7 @@ export async function drag(
   const one = required(at);
   const start = await aim(one, from, true);
   if ("options" in start) throw notFound(from, start.options);
-  let end: { point: { x: number; y: number }; described: string };
+  let end: { point: { x: number; y: number }; described: string; selector?: string };
   if (typeof to.by_x === "number" || typeof to.by_y === "number") {
     end = {
       point: { x: start.point.x + (to.by_x ?? 0), y: start.point.y + (to.by_y ?? 0) },
@@ -1793,7 +1913,7 @@ export async function drag(
     intercepted = params;
   });
   const mouse = (type: string, x: number, y: number, buttons: number) =>
-    session.input("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? (buttons ? "left" : "none") : "left", buttons, clickCount: 1 });
+    session.input("Input.dispatchMouseEvent", { type, x, y, button: type === "mouseMoved" ? (buttons ? "left" : "none") : "left", buttons, clickCount: 1, modifiers: modifiersDown(one) });
   try {
     await withSurface(one, async () => {
     if ((await mouse("mouseMoved", a.x, a.y, 0)) === "dialog") throw new Error("dialog");
@@ -1817,12 +1937,26 @@ export async function drag(
   } finally {
     await session.send("Input.setInterceptDrags", { enabled: false }).catch(() => undefined);
   }
-  recordStep(one, { kind: "drag", from: start.described, to: end.described, fromSelector: from.selector ?? "", toSelector: to.selector ?? "" });
+  recordStep(one, { kind: "drag", from: start.described, to: end.described, fromSelector: start.selector, toSelector: end.selector ?? "" });
   const dragged = `${start.described} onto ${end.described}${(intercepted as Record<string, unknown> | null)?.data ? " (a native drag and drop)" : ""}`;
   if (session.dialog) return { dragged, dialog: dialogSentence(session.dialog), ...statusOf(one) };
   await settleAfterInput(one, since);
   announce(one);
   return { dragged, ...statusOf(one) };
+}
+
+/**
+ * What the protocol says when it gave up on some JavaScript, in words that say which way.
+ *
+ * A loop that never ends is stopped after ten seconds and reported as "Internal error"; a promise
+ * that never settles as "Runtime.evaluate took more than 15s". Neither says what to change.
+ */
+export function whyStopped(said: string): string {
+  if (/^Internal error\b/.test(said)) return "The script was stopped after 10 seconds without finishing — a loop that never ends? Do less at a time.";
+  if (/^Runtime\.\w+ took more than/.test(said)) {
+    return "What the script was waiting for had not happened after 15 seconds, so it was left there. Start it, return at once, and `wait` for what it does.";
+  }
+  return said;
 }
 
 /** The most of a script's value an answer carries. */
@@ -1858,7 +1992,9 @@ export async function evaluate(
         { expression, awaitPromise: true, returnByValue: false, objectGroup: "kith-js", replMode: true, userGesture: true, includeCommandLineAPI: true, timeout: 10_000 },
         15_000,
       ),
-    );
+    ).catch((error: Error) => {
+      throw new Error(whyStopped(error.message));
+    });
   let ran = await attempt(ref ? `(${code})(${element})` : code);
   /* `return x` at the top is how a function body is written, and the console's REPL refuses it —
    * the second-commonest way a model wrote `js` in its first real use. Run as one, then. */
@@ -1873,7 +2009,11 @@ export async function evaluate(
     const handle = ran.result;
     const settled =
       handle.subtype === "promise"
-        ? await session.orDialog(session.send<Ran>("Runtime.awaitPromise", { promiseObjectId: handle.objectId, returnByValue: true }, 15_000))
+        ? await session
+            .orDialog(session.send<Ran>("Runtime.awaitPromise", { promiseObjectId: handle.objectId, returnByValue: true }, 15_000))
+            .catch((error: Error) => {
+              throw new Error(whyStopped(error.message));
+            })
         : handle.subtype === "node"
           ? ({ result: { type: "string", value: handle.description ?? "a node" } } as Ran)
           : await session
@@ -1885,7 +2025,7 @@ export async function evaluate(
   void session.send("Runtime.releaseObjectGroup", { objectGroup: "kith-js" }).catch(() => undefined);
   if (ran.exceptionDetails) {
     const said = ran.exceptionDetails.exception?.description?.split("\n")[0] ?? ran.exceptionDetails.text ?? "it threw";
-    throw new Error(`The script threw: ${said}`);
+    throw new Error(whyStopped(said) === said ? `The script threw: ${said}` : whyStopped(said));
   }
   const result = ran.result ?? {};
   let value: string;
@@ -1898,6 +2038,94 @@ export async function evaluate(
   await settleAfterInput(one, since);
   announce(one);
   return { value, ...statusOf(one) };
+}
+
+/** As many values as one tab keeps him told about: each is a line on every answer. */
+const MAX_WATCHES = 8;
+/** How long the page is given to say all of them, on every answer. */
+const WATCH_MS = 400;
+
+/**
+ * Keep him told about a value of the page: from now on every answer about this tab carries it, or
+ * what moved in it — see `watching.ts` for why. Refused when it is not JavaScript, or does not come
+ * back; a value that is not there *yet* is kept, since a game makes its boss when the wave starts.
+ */
+export async function watchValue(at: Target, name: string, code: string): Promise<{ watching: string } & ViewStatus> {
+  const one = required(at);
+  const called = name.trim().slice(0, 40);
+  if (!called || !code.trim()) throw new Error('Watching a value needs a name for it and the JavaScript that reads it: "wave", "GAME.wave".');
+  if (!one.watches.has(called) && one.watches.size >= MAX_WATCHES) {
+    throw new Error(`${MAX_WATCHES} values are being watched here already (${[...one.watches.keys()].join(", ")}). Stop one first, or watch an object that holds several.`);
+  }
+  const got = await askWatched(one, [{ name: called, code }]);
+  if (!got) throw new Error(`${called} did not come back within ${WATCH_MS / 1000}s, so it is not being watched.`);
+  if (got[called]?.syntax) throw new Error(`${called} is not JavaScript the page can read: SyntaxError: ${got[called]?.problem}`);
+  one.watches.set(called, { code, origin: originOf(one.contents.webContents.getURL()), said: undefined, turn: "", missing: "" });
+  return { watching: [...one.watches.keys()].join(", "), ...statusOf(one) };
+}
+
+/** Stop one, or all of them. */
+export function unwatch(at: Target, name = ""): { watching: string } & ViewStatus {
+  const one = required(at);
+  if (name) one.watches.delete(name.trim());
+  else one.watches.clear();
+  return { watching: [...one.watches.keys()].join(", ") || "nothing", ...statusOf(one) };
+}
+
+/** How many values the tab in front is watched for. */
+export function watching(at: Target): number {
+  return browsers.get(at.owner)?.active?.watches.size ?? 0;
+}
+
+/**
+ * The watched values as they stand, a line each — or, with `moved`, only those that changed since
+ * they were last said: what a script's log wants of each act.
+ *
+ * Said against what was said **this turn**, as the element list is (`elementsFor`). And never a
+ * reason for an act to fail or to wait: a page that does not answer is said to be that.
+ */
+export async function watchedNow(at: Target, turn = "", moved = false): Promise<string> {
+  const one = browsers.get(at.owner)?.active;
+  if (!one?.watches.size || one.contents.webContents.isDestroyed()) return "";
+  const origin = originOf(one.contents.webContents.getURL());
+  const here = [...one.watches].filter(([, held]) => held.origin === origin);
+  if (!here.length) return "";
+  const got = await askWatched(one, here.map(([name, held]) => ({ name, code: held.code })));
+  if (!got) return moved ? "" : `${here.map(([name]) => name).join(", ")}: could not be read in time`;
+  const lines: string[] = [];
+  for (const [name, held] of here) {
+    const now = got[name];
+    if (!now) continue;
+    const known = !turn || held.turn === turn;
+    if (now.problem !== undefined) {
+      // Once: the page he has gone on to has no such value, and will not have it on the next answer.
+      if (!(known && held.missing === now.problem)) lines.push(`${name}: not there now — ${now.problem}`);
+      Object.assign(held, { said: undefined, missing: now.problem, turn });
+      continue;
+    }
+    const before = known ? held.said : undefined;
+    const same = before !== undefined && JSON.stringify(before) === JSON.stringify(now.value);
+    if (!(same && moved)) lines.push(watchLine(name, before, now.value));
+    Object.assign(held, { said: now.value, missing: "", turn });
+  }
+  return lines.join("\n");
+}
+
+type Answered = Record<string, { value?: unknown; problem?: string; syntax?: boolean }>;
+
+async function askWatched(one: Held, asked: { name: string; code: string }[]): Promise<Answered | null> {
+  const session = await liveSession(one);
+  if (!session || session.dialog) return null;
+  const ran = await session
+    .send<{ result?: { value?: unknown } }>(
+      "Runtime.evaluate",
+      { expression: watchedValues(asked), returnByValue: true, timeout: WATCH_MS },
+      WATCH_MS + 600,
+    )
+    .catch(() => null);
+  // As text, not as an object: the protocol hands an object's keys back in alphabetical order, and
+  // the order the page's author gave them is the one worth reading.
+  return typeof ran?.result?.value === "string" ? (JSON.parse(ran.result.value) as Answered) : null;
 }
 
 /**
@@ -1991,6 +2219,9 @@ function fileTarget(where: Where & { into?: string | undefined }): string {
       if (input) return input;
       const opener = [...document.querySelectorAll("button, label, [role=button], a")].find((el) => (el.innerText || el.getAttribute("aria-label") || "").toLowerCase().includes(named));
       if (opener) return opener.control || opener;
+      const css = ${JSON.stringify(looksLikeSelector(where.into || where.text || "") ? (where.into || where.text || "").trim() : "")};
+      const bySelector = css ? document.querySelector(css) : null;
+      if (bySelector) return bySelector;
       throw new Error("nothing called " + JSON.stringify(named) + " takes a file here");
     }
     if (inputs.length === 1) return inputs[0];
@@ -2699,12 +2930,18 @@ export async function waitFor(
   const naming = url ? `the address containing "${url}"` : selector ? `\`${selector}\`` : `"${text}"`;
 
   const started = Date.now();
+  // Words that are plainly a selector are looked for both ways, and are gone when both are.
+  const either = !selector && looksLikeSelector(text);
+  let bySelector = false;
   const check = async (): Promise<boolean> => {
     if (url) return contents.getURL().includes(url);
     try {
       const answer = (await contents.executeJavaScript(seen(text, selector), false)) as boolean | "bad";
       if (answer === "bad") throw new SelectorError();
-      return answer;
+      if (answer || !either) return answer;
+      const drawn = (await contents.executeJavaScript(seen("", text), false)) === true;
+      bySelector ||= drawn;
+      return drawn;
     } catch (error) {
       if (error instanceof SelectorError) throw new Error(`${selector} is not a CSS selector I can use.`);
       return false; // mid-navigation: the page it asked went away; the next poll asks the new one
@@ -2722,7 +2959,7 @@ export async function waitFor(
   }
   const took = ((Date.now() - started) / 1000).toFixed(1);
   // A look with no wait in it (`within: 0`) is a question, not something a saved test should check.
-  if (limit > 0) recordStep(one, { kind: "wait", text, selector, url, gone });
+  if (limit > 0) recordStep(one, { kind: "wait", text: bySelector ? "" : text, selector: bySelector ? text : selector, url, gone });
   announce(one);
   if (found) {
     const said = url ? `${naming} came up` : gone ? `${naming} went away` : `${naming} appeared`;
@@ -2898,6 +3135,10 @@ async function listOf(one: Held): Promise<Elements | null> {
     ])) as Elements | null;
     if (!got || typeof got.text !== "string") return null;
     refsIssued = Math.max(refsIssued, Number(got.next) || 0);
+    if (local && got.drawn) {
+      const state = await stateOf(one);
+      if (state) got.text += `\npage state: ${state}`;
+    }
     if (!local || !got.where) return got;
     const found = await sourcesFor(got.where);
     const lines = got.text.split("\n");
@@ -2908,6 +3149,24 @@ async function listOf(one: Held): Promise<Elements | null> {
     return { ...got, text: lines.join("\n") };
   } catch {
     return null;
+  }
+}
+
+/** The objects a page that draws itself keeps, by name — see `pageState`. Only for an app served
+ *  from this machine: on a website it would be a list of somebody's analytics. */
+async function stateOf(one: Held): Promise<string> {
+  const session = await liveSession(one);
+  if (!session || session.dialog) return "";
+  try {
+    const { names } = await session.send<{ names?: string[] }>("Runtime.globalLexicalScopeNames", {}, 500);
+    const ran = await session.send<{ result?: { value?: unknown } }>(
+      "Runtime.evaluate",
+      { expression: pageState(names ?? []), returnByValue: true, timeout: WATCH_MS },
+      WATCH_MS + 600,
+    );
+    return typeof ran.result?.value === "string" ? ran.result.value : "";
+  } catch {
+    return "";
   }
 }
 
@@ -2976,6 +3235,11 @@ export interface Picture {
   changed?: string;
   /** Anything else the picture needs said about it — a whole page cut at its tallest. */
   note?: string;
+  /** Against a picture that was kept: this is the one to keep, it is the same, or it differs — see
+   *  `lookAgainst`. */
+  baseline?: "kept" | "same" | "different";
+  /** What to keep it under: the size it is of and how sharp the display was. */
+  key?: string;
 }
 
 /** The most sizes one `look` takes. Each is a picture he reads; four is a phone, a tablet, a
@@ -3014,6 +3278,195 @@ export async function lookAt(
     setViewport(one, was);
   }
   return { pictures, ...statusOf(one) };
+}
+
+/** The widest a sheet of moments is made: about one look's worth of picture, however many it holds. */
+const SHEET_WIDTH = 1_280;
+const MAX_MOMENTS = 12;
+const MAX_FILM_MS = 10_000;
+
+/**
+ * Several moments of the page in one picture, captioned with when each was taken.
+ *
+ * A single picture cannot show whether something moves, or how; finding out took a pause and a look,
+ * several times over. Taken evenly across `over` milliseconds, of the page or of one thing on it. When
+ * nothing moved it says so and gives one ordinary picture, since twelve of the same are none better.
+ */
+export async function lookOver(
+  at: Target,
+  where: { selector?: string | undefined; text?: string | undefined; ref?: string | undefined; pad?: number | undefined },
+  how: { frames: number; over: number },
+): Promise<{ pictures: Picture[]; columns: number; cell: { width: number; height: number }; options?: string[] } & ViewStatus> {
+  const one = required(at);
+  await settle(one);
+  const none = { columns: 0, cell: { width: 0, height: 0 } };
+  let crop: Rect | null = null;
+  if (where.selector || where.text || where.ref) {
+    const { found } = await byWordsOrSelector<Rect | { options: string[] } | { invalid: string } | Stale>(one, where, boxOf);
+    if ("stale" in found) throw await staleRef(one, found);
+    if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
+    if ("options" in found) return { pictures: [], ...none, options: found.options, ...statusOf(one) };
+    await one.contents.webContents.executeJavaScript(NEXT_FRAME, false);
+    crop = padded(found, clampPad(where.pad));
+  }
+  const count = Math.max(2, Math.min(MAX_MOMENTS, Math.round(how.frames)));
+  const over = Math.max(100, Math.min(MAX_FILM_MS, how.over));
+  const started = Date.now();
+  const taken: { image: Electron.NativeImage; at: number }[] = [];
+  for (let n = 0; n < count; n += 1) {
+    const due = started + (over * n) / (count - 1);
+    if (Date.now() < due) await delay(due - Date.now());
+    const { image } = await grab(one, crop);
+    taken.push({ image, at: Date.now() - started });
+  }
+  const first = taken[0]!.image;
+  const size = first.getSize();
+  const columns = columnsFor(count, size.width, size.height);
+  const cellWidth = Math.min(size.width, Math.floor((SHEET_WIDTH - (columns - 1) * 4) / columns));
+  const digits = over < 1_000 ? 2 : 1;
+  const cells = taken.map(({ image, at: when }) => {
+    const small = image.resize({ width: cellWidth });
+    return { bitmap: small.toBitmap(), ...small.getSize(), label: `${(when / 1000).toFixed(digits)}s` };
+  });
+  const cell = { width: cells[0]!.width, height: cells[0]!.height };
+  const span = `${(taken[count - 1]!.at / 1000).toFixed(digits)}s`;
+  const moved = cells
+    .slice(1)
+    .map((now, n) => (now.width === cells[n]!.width && now.height === cells[n]!.height ? changedBox(cells[n]!.bitmap, now.bitmap, now.width, now.height) : null))
+    .filter((box) => !!box && box.pixels > BLINK_PIXELS) as Rect[];
+  if (!moved.length) {
+    const note = `nothing moved in ${span}, so this is one picture of it`;
+    return { pictures: [{ png: first.toPNG().toString("base64"), ...size, note }], columns: 1, cell: size, ...statusOf(one) };
+  }
+  const made = sheet(cells, columns);
+  const png = nativeImage.createFromBitmap(made.bitmap, { width: made.width, height: made.height }).toPNG().toString("base64");
+  // Where on the page it moves, in the page's own pixels — which is what the next look can crop to.
+  const scale = size.width / cell.width;
+  const left = Math.min(...moved.map((box) => box.x)) * scale + (crop ? Math.max(0, crop.x) : 0);
+  const top = Math.min(...moved.map((box) => box.y)) * scale + (crop ? Math.max(0, crop.y) : 0);
+  const right = Math.max(...moved.map((box) => box.x + box.width)) * scale + (crop ? Math.max(0, crop.x) : 0);
+  const bottom = Math.max(...moved.map((box) => box.y + box.height)) * scale + (crop ? Math.max(0, crop.y) : 0);
+  const note =
+    `${count} moments over ${span}, left to right${count > columns ? " and then down" : ""}, each under its time. ` +
+    `Moving: the ${Math.round(right - left)}×${Math.round(bottom - top)} at ${Math.round(left)},${Math.round(top)} of the page`;
+  return { pictures: [{ png, width: made.width, height: made.height, note }], columns, cell, ...statusOf(one) };
+}
+
+/** The size a kept picture is taken at when nobody names one: what a tab in no pane has. */
+const KEPT_AT = { width: DEFAULT_BOUNDS.width, height: DEFAULT_BOUNDS.height };
+
+/**
+ * The page held to a picture kept of it, at one size or several.
+ *
+ * `against` is what was kept, by size — "1280x800" — and a size with nothing kept answers with the
+ * picture to keep. The size is always a fixed one: a tab's own is whatever its pane happens to be,
+ * and a page laid out at another width differs everywhere.
+ *
+ * Held still while it is taken, or nothing with a spinner on it would ever be the same twice.
+ */
+export async function lookAgainst(
+  at: Target,
+  how: { against: Record<string, string>; sizes?: string[] | undefined; ignore?: string[] | undefined; update?: boolean | undefined },
+): Promise<{ pictures: Picture[] } & ViewStatus> {
+  const one = required(at);
+  await settle(one);
+  const contents = one.contents.webContents;
+  const sizes = (how.sizes ?? []).filter(Boolean);
+  if (sizes.length > MAX_LOOK_SIZES) throw new Error(`A look takes up to ${MAX_LOOK_SIZES} sizes at once.`);
+  const was = one.viewport;
+  const wanted = sizes.length ? sizes.map((size) => ({ size, viewport: viewportNamed(size) })) : [{ size: "", viewport: was ?? KEPT_AT }];
+  const pictures: Picture[] = [];
+  const caret = await contents.insertCSS("* { caret-color: transparent !important; }", { cssOrigin: "user" }).catch(() => "");
+  try {
+    for (const { size, viewport } of wanted) {
+      if (one.viewport?.width !== viewport.width || one.viewport.height !== viewport.height) {
+        setViewport(one, viewport);
+        await laidOut(one);
+      }
+      const { boxes, missing, invalid } = (await contents.executeJavaScript(holdStill(how.ignore ?? []), false)) as {
+        boxes: Rect[];
+        missing: string[];
+        invalid: string;
+      };
+      if (invalid) throw new Error(`${invalid} is not a CSS selector I can use.`);
+      const { image, sharpness } = await atItsOwnSize(one, viewport);
+      const key = keptAs(viewport.width, viewport.height, sharpness);
+      const kept = how.update ? "" : (how.against[key] ?? "");
+      const picture: Picture = { ...(kept ? heldTo(image, kept, viewport, boxes) : toKeep(image, viewport)), key };
+      if (picture.baseline === "kept") {
+        const elsewhere = Object.keys(how.against).some((one) => one.startsWith(`${viewport.width}x${viewport.height}@`));
+        picture.note = how.update
+          ? "kept in place of the last one"
+          : elsewhere
+            ? "the one kept before is from a display of another sharpness, so this one is kept beside it and nothing was compared"
+            : "none was kept at this size before, so nothing was compared; later looks are held to this one";
+      }
+      if (missing.length) picture.note = [picture.note, `nothing on the page is ${missing.join(" or ")}, so nothing was ignored for it`].filter(Boolean).join("; ");
+      pictures.push({ ...picture, ...(size ? { size: `${VIEWPORT_PRESETS[size.trim().toLowerCase()] ? `${size.trim().toLowerCase()} ` : ""}${viewport.width}×${viewport.height}` } : {}) });
+    }
+  } finally {
+    await contents.executeJavaScript(letMove(), false).catch(() => undefined);
+    if (caret) await contents.removeInsertedCSS(caret).catch(() => undefined);
+    if (one.viewport !== was) setViewport(one, was);
+  }
+  return { pictures, ...statusOf(one) };
+}
+
+/**
+ * The page at its own size, whatever size its pane draws it at — always from the stage.
+ *
+ * A pane narrower than the page draws it smaller, and enlarged again the edge of every letter is
+ * somewhere else: held to the picture of the same page behind the window, one digit's change was
+ * lost in it. Taken the same way each time, two pictures of an unchanged page are the same dots.
+ */
+async function atItsOwnSize(one: Held, viewport: { width: number; height: number }): Promise<{ image: Electron.NativeImage; sharpness: number }> {
+  const taken = await onStage(one, () => one.contents.webContents.capturePage(), viewport);
+  const { width } = taken.getSize();
+  if (width < 1) throw new Error("The page gave an empty picture.");
+  return { image: width === viewport.width ? taken : taken.resize({ width: viewport.width }), sharpness: width / viewport.width };
+}
+
+function toKeep(image: Electron.NativeImage, viewport: { width: number; height: number }): Picture {
+  return { png: image.toPNG().toString("base64"), ...viewport, baseline: "kept" };
+}
+
+function heldTo(image: Electron.NativeImage, png: string, viewport: { width: number; height: number }, ignored: Rect[]): Picture {
+  const before = nativeImage.createFromBuffer(Buffer.from(png, "base64"));
+  if (before.isEmpty()) return { png: "", ...viewport, baseline: "different", note: "the picture that was kept cannot be read" };
+  const [then, now] = [before, image].map((one) => {
+    const page = one.getSize().width === viewport.width ? one : one.resize({ width: viewport.width });
+    const size = page.getSize();
+    const bitmap = page.toBitmap();
+    blankOut(bitmap, size.width, size.height, ignored);
+    return { ...size, bitmap };
+  }) as [{ width: number; height: number; bitmap: Buffer }, { width: number; height: number; bitmap: Buffer }];
+  const height = then.width === now.width ? sameHeight(then.height, now.height) : 0;
+  if (!height) {
+    const was = before.getSize();
+    return { png: "", ...viewport, baseline: "different", note: `the picture that was kept is ${was.width}×${was.height}, not this size` };
+  }
+  const box = changedBox(then.bitmap, now.bitmap, now.width, height);
+  if (!box || box.pixels <= BLINK_PIXELS) return { png: "", ...viewport, baseline: "same", same: "the same as the picture kept of it" };
+  const shown = sideBySide(box, viewport.width, viewport.height);
+  const cells = [
+    { label: "before", image: before },
+    { label: "now", image },
+  ].map(({ label, image: full }) => {
+    const size = full.getSize();
+    const page = size.width === viewport.width ? full : full.resize({ width: viewport.width, height: viewport.height });
+    const small = page.crop(shown.crop).resize({ width: shown.width });
+    return { label, bitmap: small.toBitmap(), ...small.getSize() };
+  });
+  const made = sheet(cells, 2);
+  return {
+    png: nativeImage.createFromBitmap(made.bitmap, { width: made.width, height: made.height }).toPNG().toString("base64"),
+    width: made.width,
+    height: made.height,
+    baseline: "different",
+    note:
+      `${shareOf(box.pixels, now.width, height)} of it differs, all of it in the ${box.width}×${box.height} ` +
+      `at ${box.x},${box.y}: as it was kept, and now`,
+  };
 }
 
 /** A picture with every listed element's ref drawn on it — always whole, never "unchanged",
@@ -3286,11 +3739,13 @@ function paneShows(one: Held): boolean {
  *
  * One at a time, so two captures never fight over one stage.
  */
-function onStage<T>(one: Held, work: () => Promise<T>): Promise<T> {
+function onStage<T>(one: Held, work: () => Promise<T>, ownSize?: { width: number; height: number }): Promise<T> {
   const run = stageQueue.then(async () => {
     const stage = stageWindow();
     const main = getMainWindow();
-    const bounds = one.bounds ?? { ...DEFAULT_BOUNDS };
+    if (ownSize) applyEmulation(one, 1); // not the size its pane draws it at — see `atItsOwnSize`
+    const back = one.bounds ?? { ...DEFAULT_BOUNDS };
+    const bounds = ownSize ? { x: 0, y: 0, ...ownSize } : back;
     stage.setBounds({ x: 0, y: 0, width: bounds.width, height: bounds.height });
     if (!stage.isVisible()) stage.showInactive();
     if (one.attached && main && !main.isDestroyed()) main.contentView.removeChildView(one.contents);
@@ -3309,7 +3764,7 @@ function onStage<T>(one: Held, work: () => Promise<T>): Promise<T> {
       } else {
         one.attached = false;
       }
-      one.contents.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+      one.contents.setBounds({ x: back.x, y: back.y, width: back.width, height: back.height });
       // A pane may have started showing this tab while it was away; put it where the pane wants it.
       if (paneShows(one) && one.browser.rect) {
         one.bounds = null;
@@ -3441,14 +3896,12 @@ export async function snap(
   await settle(one);
   const pad = clampPad(where.pad);
   const contents = one.contents.webContents;
-  const found = (await contents.executeJavaScript(
-    boxOf(where.selector ?? "", where.text ?? "", where.ref ?? ""),
-    false,
-  )) as
+  const { found } = await byWordsOrSelector<
     | { x: number; y: number; width: number; height: number; selector: string; label: string }
     | { options: string[] }
     | { invalid: string }
-    | Stale;
+    | Stale
+  >(one, where, boxOf);
 
   if ("stale" in found) throw await staleRef(one, found);
   if ("invalid" in found) throw new Error(`${found.invalid} is not a CSS selector I can use.`);
@@ -3671,6 +4124,9 @@ function makeTab(browser: Browser, partition: string): Held {
     signingIn: false,
     navigatedAt: 0,
     looked: new Map(),
+    watches: new Map(),
+    keysDown: new Map(),
+    keysTimer: null,
   };
   /* In the window from the start, sized, and hidden.
    *
@@ -4063,6 +4519,7 @@ function watch(one: Held): void {
   // failure of the page before it.
   contents.on("did-navigate", () => {
     one.failure = "";
+    forgetKeys(one); // the page they were held on is gone
   });
   /* The renderer the device override lives in. A tab has none until its first document, and
    * calling `enableDeviceEmulation` before then crashes the app — see `emulationFor`. Set again on

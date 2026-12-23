@@ -71,6 +71,14 @@ MAX_PENDING = 12
 _MAX_ANSWERED = MAX_PENDING * 8
 
 
+#: Files a web page is never handed, whatever folder they are in: somebody's keys and secrets.
+SECRET_FILES = re.compile(
+    r"(^|/)(\.env(\..*)?|\.npmrc|\.netrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519)(\.pub)?|credentials(\.json)?|"
+    r".*\.(pem|key|p12|pfx|keystore|jks))$|(^|/)\.(ssh|aws|gnupg|kube)/",
+    re.IGNORECASE,
+)
+
+
 class Mode(StrEnum):
     ASK = "ask"
     AUTO = "auto"
@@ -1233,6 +1241,15 @@ def linked_project_roots() -> tuple[Path, ...]:
 
 def _inside_linked_project(resolved: Path) -> bool:
     return any(_inside(resolved, root) for root in linked_project_roots())
+
+
+def in_his_folders(target: Path, root: Path) -> bool:
+    """Is this in the workspace, a project's folder, or the copy this agent works in?
+
+    Narrower than being allowed to read it, and for what reading alone should not decide: a page is
+    code, and showing one from anywhere on the disk would run it beside whatever else is there."""
+    resolved = _resolve(target)
+    return _inside(resolved, root) or _inside_linked_project(resolved) or _inside_pinned_worktree(resolved)
 
 
 def _inside_pinned_worktree(resolved: Path) -> bool:

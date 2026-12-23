@@ -11,6 +11,7 @@ import {
   parseRatio,
   reachesKith,
   viewportNamed,
+  whyStopped,
   VIEWPORT_PRESETS,
 } from "./web-views";
 
@@ -268,5 +269,14 @@ describe("a size named for a look", () => {
     expect(viewportNamed("1440x900")).toEqual({ width: 1440, height: 900 });
     expect(viewportNamed(" 390 × 844 ")).toEqual({ width: 390, height: 844 });
     expect(() => viewportNamed("watch")).toThrow(/not a size I know/);
+  });
+});
+
+describe("JavaScript the page was stopped in the middle of", () => {
+  it("says which way it did not finish, and leaves a real error as it was", () => {
+    // Both seen for real: `for(;;){}` and a promise that never settles.
+    expect(whyStopped("Internal error")).toMatch(/stopped after 10 seconds/);
+    expect(whyStopped("Runtime.evaluate took more than 15s")).toMatch(/not happened after 15 seconds/);
+    expect(whyStopped("TypeError: x is not a function")).toBe("TypeError: x is not a function");
   });
 });

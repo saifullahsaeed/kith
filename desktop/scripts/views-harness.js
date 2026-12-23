@@ -14,6 +14,9 @@
  * Each case is the body of an async function run here with:
  *
  *   views        the built `web/web-views` module
+ *   browse(act, args, owner)   the same act the way the server asks for it: over the loopback
+ *                service's `/browse`, so an argument that route drops is an argument that is missing.
+ *                Only where the job's build has the service in it.
  *   page(path)   the address of one of the fixture pages below
  *   wait(ms)
  *   window       the stand-in main window, hidden until a case shows it
@@ -165,6 +168,55 @@ const PAGES = {
   "/files": `<!doctype html><title>Files</title><body><a href="/report.csv">Report</a> <a href="/setup.dmg">Installer</a></body>`,
   "/report.csv": "name,total\nA,1\n",
   "/setup.dmg": "not really a disk image",
+  // A page that draws itself: a square that moves while the game runs, faster the longer a key is
+  // held, and a state of its own that no element shows.
+  // A page to keep a picture of: a number that can change, a clock that always does, and a spinner.
+  "/board": `<!doctype html><title>Board</title><body style="margin:0;background:#fff;font:16px sans-serif">
+    <style>
+      @keyframes spin { to { transform: rotate(360deg); } } @keyframes arrive { from { opacity: 0; } }
+      #spinner { width: 40px; height: 40px; background: linear-gradient(red, blue); animation: spin 1s linear infinite; }
+      h1 { animation: arrive 30s; }
+    </style>
+    <h1>Orders today</h1><p id="count" style="margin:200px 0 0 300px"></p><p id="clock" style="font-size:40px"></p>
+    <div id="spinner"></div><input autofocus>
+    <script>
+      const asked = new URLSearchParams(location.search);
+      document.getElementById("count").textContent = asked.get("orders") + " orders";
+      document.getElementById("clock").textContent = String(performance.timeOrigin + performance.now());
+      if (asked.has("night")) document.body.style.background = "#222";
+    </script></body>`,
+  "/game": `<!doctype html><title>Game</title><body style="margin:0;background:#fff">
+    <canvas id="game" width="900" height="600" style="display:block"></canvas>
+    <button id="btn-play" onclick="GAME.playing = !GAME.playing">INSTALL $115</button>
+    <div class="shop-shell" onclick="GAME.shop = true" style="width:200px;height:20px">Garage</div>
+    <script>
+      window.GAME = { playing: false, wave: 1, player: { x: 40, hp: 100 }, shop: false, start() { this.playing = true; } };
+      const down = new Set();
+      window.keys = []; window.together = 0;
+      addEventListener("keydown", (e) => { if (!e.repeat) keys.push("+" + e.code); down.add(e.code); if (down.has("KeyW") && down.has("Space")) together += 1; });
+      addEventListener("keyup", (e) => { keys.push("-" + e.code); down.delete(e.code); });
+      const g = document.getElementById("game").getContext("2d");
+      const draw = () => {
+        if (GAME.playing) GAME.player.x = (GAME.player.x + 4) % 800;
+        g.fillStyle = "#fff"; g.fillRect(0, 0, 900, 600);
+        g.fillStyle = "#00f"; g.fillRect(GAME.player.x, 200, 80, 80);
+        requestAnimationFrame(draw);
+      };
+      draw();
+    </script></body>`,
+  // A scene that keeps itself in a const, which is not a property of the window, and holds something
+  // that goes round in a circle.
+  "/scene": `<!doctype html><title>Scene</title><body><canvas id="view" width="1000" height="700"></canvas>
+    <canvas width="40" height="40"></canvas><script>
+      const SCENE = { camera: { x: 0.123456789, y: 2 }, meshes: Array.from({ length: 500 }, (_, i) => ({ i })), render() {} };
+      SCENE.self = SCENE; SCENE.el = document.querySelector("canvas");
+      let ticks = 0; function step() { ticks += 1; }
+      window.__vite_plugin = { hidden: true };
+    </script></body>`,
+  // Words that look like a selector: a channel called #general, and a thing whose id is that.
+  "/channels": `<!doctype html><title>Channels</title><body>
+    <button onclick="document.title = 'by words'">#general</button>
+    <button id="general" onclick="document.title = 'by id'">Settings</button></body>`,
   "/tall": '<!doctype html><title>Tall</title><body style="margin:0"><div style="height:3000px;background:linear-gradient(#f00,#00f)"></div></body>',
 };
 const TYPES = { "/api/data": "application/json", "/api/orders-list": "application/json", "/report.csv": "text/csv", "/setup.dmg": "application/octet-stream" };
@@ -205,8 +257,19 @@ app.whenReady().then(async () => {
   global.__harnessWindow = window;
 
   const views = require(path.join(job.dir, "web", "web-views.js"));
+  let service = null;
+  const browse = async (act, args = {}, owner = "c") => {
+    service ??= await require(path.join(job.dir, "render", "render-service.js")).startRenderService();
+    const response = await fetch(`${service.url}/browse`, {
+      method: "POST",
+      headers: { "X-Kith-Token": service.token, "Content-Type": "application/json" },
+      body: JSON.stringify({ act, owner, turn: "one", ...args }),
+    });
+    return response.json();
+  };
   const helpers = {
     views,
+    browse,
     page: (where) => `${origin}${where}`,
     wait: (ms) => new Promise((done) => setTimeout(done, ms)),
     window,
@@ -221,7 +284,7 @@ app.whenReady().then(async () => {
     try {
       const run = new Function(
         "helpers",
-        `return (async ({ views, page, wait, window, nativeImage, session, userData, fs }) => { ${body} })(helpers);`,
+        `return (async ({ views, browse, page, wait, window, nativeImage, session, userData, fs }) => { ${body} })(helpers);`,
       );
       results[name] = await run(helpers);
     } catch (error) {

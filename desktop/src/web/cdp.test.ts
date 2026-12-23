@@ -17,6 +17,14 @@ describe("keys a model can press", () => {
     expect(parseKey("Shift")).toMatchObject({ def: { key: "Shift", code: "ShiftLeft" }, modifiers: 0 });
   });
 
+  it("holds ordinary keys together: the last one last, the others with it", () => {
+    // `press("w+Space")` — run and jump — was refused as "w is not a modifier" (Dec 22, a game).
+    expect(parseKey("w+Space")).toMatchObject({ def: { key: " " }, others: [{ key: "w", code: "KeyW" }], modifiers: 0 });
+    expect(parseKey("Shift+w+Space")).toMatchObject({ def: { key: " " }, others: [{ code: "KeyW" }], modifiers: 8 });
+    expect(parseKey("ArrowUp+ArrowLeft")).toMatchObject({ def: { key: "ArrowLeft" }, others: [{ key: "ArrowUp" }] });
+    expect(parseKey("Control+A")).toMatchObject({ others: [] });
+  });
+
   it("types the character a printable key makes", () => {
     expect(keyDef("a")).toMatchObject({ text: "a", code: "KeyA" });
     expect(keyDef("a", true)).toMatchObject({ text: "A" });

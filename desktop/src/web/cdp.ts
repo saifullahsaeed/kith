@@ -725,22 +725,30 @@ export const MODIFIERS: Record<string, number> = {
   alt: 1, option: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, command: 4, shift: 8,
 };
 
-/** "Control+Shift+K" → the key and the modifier bits, or why it is not one. */
-export function parseKey(raw: string): { def: KeyDef; modifiers: number; label: string } | { problem: string } {
-  const parts = raw.split("+").map((one) => one.trim()).filter(Boolean);
+/**
+ * "Control+Shift+K" → the key and the modifier bits, or why it is not one.
+ *
+ * "w+Space" → the space bar with `w` held under it (`others`): running and jumping at once is how a
+ * game is played, and two presses one after the other are not that.
+ */
+export function parseKey(raw: string): { def: KeyDef; others: KeyDef[]; modifiers: number; label: string } | { problem: string } {
+  const parts = raw === " " ? ["Space"] : raw === "+" ? ["+"] : raw.split("+").map((one) => one.trim()).filter(Boolean);
   if (!parts.length) return { problem: "press needs a key" };
   // "+" itself, as the last part of "Shift++".
   if (raw.endsWith("++")) parts.push("+");
   let modifiers = 0;
   const last = parts.pop() as string;
+  const held: string[] = [];
   for (const part of parts) {
     const bit = MODIFIERS[part.toLowerCase()];
-    if (!bit) return { problem: `${part} is not a modifier — use Control, Alt, Shift or Meta` };
-    modifiers |= bit;
+    if (bit) modifiers |= bit;
+    else if (keyDef(part)) held.push(part);
+    else return { problem: `${part} is not a modifier — use Control, Alt, Shift or Meta` };
   }
-  const def = keyDef(last, (modifiers & 8) !== 0);
+  const shift = (modifiers & 8) !== 0;
+  const def = keyDef(last, shift);
   if (!def) return { problem: `${last} is not a key this can press` };
-  return { def, modifiers, label: raw };
+  return { def, others: held.map((one) => keyDef(one, shift) as KeyDef), modifiers, label: raw };
 }
 
 export function keyDef(name: string, shift = false): KeyDef | null {

@@ -249,6 +249,8 @@ const MAX_ELEMENTS = 60;
 /** Headings ride in the list for orientation — which "Edit" is under "Billing" — and are capped
  *  separately so a long article's headings do not crowd out the buttons. */
 const MAX_HEADINGS = 12;
+/** How much of the view a canvas covers before it is listed: a game, not an icon. */
+const CANVAS_SHARE = 0.2;
 
 /** Where the code that drew one element is, as far as the page can say — see `elements`. */
 export type RawSource =
@@ -262,6 +264,8 @@ export interface Elements {
   next: number;
   count: number;
   where?: Record<number, RawSource>;
+  /** The page draws a good part of itself on a canvas, so the list is not all there is of it. */
+  drawn?: boolean;
 }
 
 /**
@@ -375,7 +379,14 @@ export function elements(base: number, sources = false): string {
     const held = refRegistry();
     held.next = Math.max(held.next, ${Number(base) || 0});
     const quoted = (value) => JSON.stringify(String(value));
-    const found = refCandidates().map((el) => ({ el, heading: false }));
+    const candidates = refCandidates();
+    const view = Math.max(1, innerWidth * innerHeight);
+    /* A canvas is one element however much is on it: a game, a chart, a scene. Listed when it is a
+     * good part of the page, so it can be clicked, dragged and pictured by a ref like anything else. */
+    const canvases = [...document.querySelectorAll("canvas")]
+      .filter((el) => refShown(el) && (el.getBoundingClientRect().width * el.getBoundingClientRect().height) / view >= ${CANVAS_SHARE})
+      .slice(0, 4);
+    const found = [...candidates.filter((el) => !canvases.includes(el)), ...canvases].map((el) => ({ el, heading: false }));
     const headings = [...document.querySelectorAll("h1, h2, h3")].filter(refShown).slice(0, ${MAX_HEADINGS});
     const all = [...found, ...headings.map((el) => ({ el, heading: true }))].sort((a, b) =>
       a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
@@ -409,8 +420,9 @@ export function elements(base: number, sources = false): string {
         if (said) lines.push("#".repeat(Number(el.tagName[1])) + " " + said);
         continue;
       }
-      const role = refKind(el);
-      const name = refName(el);
+      const drawing = el.tagName === "CANVAS";
+      const role = drawing ? "canvas" : refKind(el);
+      const name = drawing ? el.getAttribute("aria-label") || el.title || (el.id ? "#" + el.id : "") : refName(el);
       let ref = held.of.get(el);
       if (!ref) {
         held.next += 1;
@@ -425,6 +437,10 @@ export function elements(base: number, sources = false): string {
       } else if (role === "textbox" || role === "searchbox") {
         const value = el.isContentEditable ? el.innerText : el.value;
         if (value) line += " = " + quoted(el.type === "password" ? "••••" : squash(value).slice(0, 40));
+      }
+      if (drawing) {
+        const r = el.getBoundingClientRect();
+        line += " " + Math.round(r.width) + "×" + Math.round(r.height) + ", drawn by the page";
       }
       const states = [];
       if (el.checked === true || el.getAttribute("aria-checked") === "true") states.push("checked");
@@ -451,6 +467,7 @@ export function elements(base: number, sources = false): string {
     if (below) lines.push("… " + below + " more further down");
     const out = { text: lines.join("\\n"), next: held.next, count: found.length };
     if (Object.keys(where).length) out.where = where;
+    if (canvases.length) out.drawn = true;
     return out;
   })()`;
 }
@@ -481,6 +498,100 @@ export function pageText(): string {
       fields.push(name + " = " + JSON.stringify(el.type === "password" ? "••••" : squash(value).slice(0, 80)));
     }
     return fields.length ? text + "\\n\\n[fields] " + fields.join("; ") : text;
+  })()`;
+}
+
+/**
+ * The state a page that draws itself keeps, by name — `GAME {playing, wave, player, start()}`.
+ *
+ * What a canvas shows is not in the document, but the objects it is drawn from are usually one name
+ * away, and the first calls of every test of a game went on finding that name out. `lexical` is the
+ * names the page's scripts declared with `const`, `let` or `class`, which are not properties of the
+ * window and which only the DevTools protocol can list.
+ *
+ * The page's own only: what the browser puts on a window is an accessor or a native function, and
+ * what a bundler or a framework does starts with an underscore, a dollar or its own name.
+ */
+export function pageState(lexical: readonly string[]): string {
+  return `(() => {
+    const native = (value) => typeof value === "function" && /\\{\\s*\\[native code\\]\\s*\\}\\s*$/.test(Function.prototype.toString.call(value));
+    const own = (name) => !/^(_|\\$|webpack|chrome$|parcelRequire|(alert|confirm|prompt|print)$)/.test(name);
+    const found = [];
+    const add = (name, value) => {
+      if (!own(name) || native(value) || found.some((one) => one.name === name)) return;
+      let said = name;
+      let rank = 1;
+      if (typeof value === "function") {
+        said = /^class\\b/.test(Function.prototype.toString.call(value)) ? name : name + "()";
+        rank = 2;
+      } else if (value && typeof value === "object" && !Array.isArray(value) && !(value instanceof Node)) {
+        const keys = Object.keys(value).filter((key) => !key.startsWith("_"));
+        if (!keys.length) return;
+        rank = 0;
+        said += " {" + keys.slice(0, 12).map((key) => { try { return typeof value[key] === "function" ? key + "()" : key; } catch (_) { return key; } }).join(", ") + (keys.length > 12 ? ", …" : "") + "}";
+      }
+      found.push({ name, said, rank });
+    };
+    for (const name of Object.keys(window)) {
+      const it = Object.getOwnPropertyDescriptor(window, name);
+      if (it && "value" in it) add(name, it.value);
+    }
+    for (const name of ${JSON.stringify(lexical.filter((name) => /^[A-Za-z][\w$]*$/.test(name)).slice(0, 60))}) {
+      try { add(name, (0, eval)(name)); } catch (_) { /* declared and not reached yet */ }
+    }
+    found.sort((a, b) => a.rank - b.rank);
+    let out = "";
+    for (const one of found) {
+      const next = out ? out + ", " + one.said : one.said;
+      if (next.length > 320) return out + ", …";
+      out = next;
+    }
+    return out;
+  })()`;
+}
+
+/**
+ * The values of some expressions, each cut down to what is worth saying: three levels deep, a few
+ * items of a list, numbers to three figures — a position to fifteen decimals changes on every
+ * answer and says nothing. A scene that holds itself, or a thousand meshes, comes back in a line.
+ */
+export function watchedValues(asked: readonly { name: string; code: string }[]): string {
+  return `(() => {
+    const plain = (value, depth, inside) => {
+      if (value === undefined || value === null) return null;
+      if (typeof value === "number") return Number.isFinite(value) ? (Math.abs(value) >= 1 ? Math.round(value * 1000) / 1000 : Number(value.toPrecision(3))) : String(value);
+      if (typeof value === "string") return value.length > 160 ? value.slice(0, 160) + "…" : value;
+      if (typeof value === "boolean") return value;
+      if (typeof value !== "object") return String(value).slice(0, 60);
+      if (value instanceof Node) return "<" + String(value.nodeName).toLowerCase() + (value.id ? "#" + value.id : "") + ">";
+      if (inside.includes(value)) return "(itself)";
+      const within = [...inside, value];
+      if (value instanceof Map) return plain(Object.fromEntries(value), depth, within);
+      const list = Array.isArray(value) || ArrayBuffer.isView(value) || value instanceof Set ? [...(value.length > 5000 ? Array.prototype.slice.call(value, 0, 5000) : value)] : null;
+      if (depth >= 3) return list ? "[" + list.length + "]" : "{…}";
+      if (list) {
+        const kept = list.slice(0, 8).map((one) => plain(one, depth + 1, within));
+        return list.length > 8 ? [...kept, "… " + (list.length - 8) + " more"] : kept;
+      }
+      const out = {};
+      let left = 16;
+      let more = 0;
+      for (const key of Object.keys(value)) {
+        let held;
+        try { held = value[key]; } catch (_) { continue; }
+        if (typeof held === "function") continue;
+        if (left-- <= 0) { more += 1; continue; }
+        out[key] = plain(held, depth + 1, within);
+      }
+      if (more) out["…"] = more + " more";
+      return out;
+    };
+    const out = {};
+    for (const { name, code } of ${JSON.stringify(asked)}) {
+      try { out[name] = { value: plain((0, eval)(code), 0, []) }; }
+      catch (error) { out[name] = { problem: String((error && error.message) || error).slice(0, 160), syntax: error instanceof SyntaxError }; }
+    }
+    return JSON.stringify(out);
   })()`;
 }
 
@@ -1458,5 +1569,47 @@ export function picker(): string {
       window.addEventListener("click", onClick, true);
       for (const type of SWALLOWED) window.addEventListener(type, swallow, true);
     });
+  })()`;
+}
+
+/**
+ * Hold the page still for a picture that is compared with another: what ends is put just before its end,
+ * what goes round for ever at its start. Answers with where the ignored parts are, once it is still.
+ */
+export function holdStill(ignore: readonly string[]): string {
+  return `(() => {
+    const held = (globalThis[Symbol.for("kith.still")] ||= []);
+    for (const one of document.getAnimations()) {
+      try {
+        if (one.playState !== "running" && !held.some(([known]) => known === one)) continue;
+        const { endTime } = one.effect.getComputedTiming();
+        if (!held.some(([known]) => known === one)) held.push([one, one.currentTime]);
+        // Paused a hair before its end, not at it: there the page is told that it ended, and acts on it.
+        one.pause();
+        one.currentTime = endTime === Infinity ? 0 : Math.max(0, endTime - 0.01);
+      } catch {}
+    }
+    const boxes = [], missing = [];
+    for (const selector of ${JSON.stringify(ignore)}) {
+      let found;
+      try { found = document.querySelectorAll(selector); } catch { return { boxes, missing, invalid: selector }; }
+      if (!found.length) missing.push(selector);
+      for (const one of found) {
+        const at = one.getBoundingClientRect();
+        if (at.width && at.height) boxes.push({ x: at.x, y: at.y, width: at.width, height: at.height });
+      }
+    }
+    return { boxes, missing, invalid: "" };
+  })()`;
+}
+
+/** Everything `holdStill` stopped, going again from where it was. */
+export function letMove(): string {
+  return `(() => {
+    const key = Symbol.for("kith.still");
+    for (const [one, at] of globalThis[key] || []) {
+      try { one.currentTime = at; one.play(); } catch {}
+    }
+    delete globalThis[key];
   })()`;
 }
