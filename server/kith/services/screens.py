@@ -1,13 +1,390 @@
 """Screens changed since anyone opened them.
 
-One of the checks `services/finishing` asks.
+One of the checks `services/finishing` asks, and the one place that says which files a look was a
+look at. A screen is **unseen** from the moment it is changed until a picture that shows it reaches
+him; reading the page as text, or opening it and not looking, is not that.
+
+**How a look is matched to files.** Whoever took the picture says what it knows, and
+:func:`looked` works out the rest and writes the answer down, so nothing here asks the disk or the
+page about a look afterwards:
+
+* the files the page itself names. A development build keeps where each element was written; the
+  shell collects that for everything in the picture (`drawnBy` in `desktop/src/web/page-scripts.ts`),
+  so a closed dialog or a section below the fold is not in it and is still unseen;
+* the page's own file, when it was opened from one or is served under its own name;
+* what no page ever names: the stylesheets and the `index.html` of the app that was looked at;
+* what he says it shows (`files` on the look), for a page that names nothing: a production build, a
+  template a server filled in. Only files on the unseen list count, or one look could be said to
+  show anything.
+
+**In doubt it says nothing.** A check that is wrong once is argued with ever after. So a file that
+draws nothing, was deleted or was written to try something is never asked about, a model that
+cannot see pictures is not asked to look, and where two files could be meant by a stylesheet's look
+both are taken as seen.
 """
 
 from __future__ import annotations
 
+import os
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from kith.domain import screen_files
 from kith.domain.finishing import Hold
+from kith.infra.workspace.git import project_of
+from kith.services import evidence
+
+#: The most files one look is recorded with. A page of a large app is drawn by dozens.
+MAX_FILES = 200
+#: The most files a hold names before it counts the rest.
+MAX_NAMED = 8
+
+#: The page an app is put in. No element on it was written there, so nothing ever names it.
+_SHELLS = frozenset({"index.html", "app.html"})
+#: What makes a package an app that is opened by itself, rather than a part of one that is.
+_SERVED = ("index.html", "public/index.html", "next.config.js", "next.config.mjs", "next.config.ts")
+
+#: Any sign that a script file writes markup: a closing tag, a self-closed one, or the call itself.
+#: A `.tsx` with none of them is a hook, a type or a list of settings, and no page can show it.
+_MARKUP = re.compile(r"</|/>|\bcreateElement\b")
+
+
+@dataclass(frozen=True)
+class _Change:
+    """One screen file this conversation changed, as its last edit left it."""
+
+    #: The path this conversation knows it by.
+    path: str
+    #: Where it can be read now.
+    file: Path
+    #: The id of the last edit, and of the last look that covered it: 0 when there was none.
+    edited: int
+    seen: int
+
+    @property
+    def unseen(self) -> bool:
+        return self.edited > self.seen
+
+
+def unseen(conversation_id: str) -> list[str]:
+    """Absolute paths of changed screen files that no look has covered since, oldest edit first."""
+    return [one.path for one in _waiting(conversation_id)]
+
+
+def looks_since_edit(conversation_id: str) -> list[dict]:
+    """The look events after the last edit of any screen, oldest first; none when none was changed."""
+    last = 0
+    for one in evidence.all_of(conversation_id, "edit"):
+        if any(_is_asked_about(path) for path in one.get("paths") or []):
+            last = one["id"]
+    return evidence.all_of(conversation_id, "look", after=last) if last else []
 
 
 def hold(conversation_id: str) -> Hold | None:
     """The hold on this conversation, or None when there is nothing to say."""
+    waiting = _waiting(conversation_id)
+    if not waiting or not _sees():
+        return None
+    count = len(waiting)
+    names = _listed(waiting)
+    what = "1 screen file" if count == 1 else f"{count} screen files"
+    boards = [one for one in waiting if screen_files.is_artboard(one.path)]
+    settle = []
+    if len(boards) < count:
+        settle.append(
+            "Open the page each is on in the app and `look`; when a page does not say which files "
+            "drew it, name the ones it shows in the look's `files`."
+        )
+    if boards:
+        settle.append(
+            "For a drawing on a canvas, run the designing-a-screen skill's check_design.py on it and "
+            "open its picture with `read_file`."
+        )
+    return Hold(
+        key="screens",
+        said=f"{what} changed, and no picture of {'it' if count == 1 else 'them'} was looked at since: "
+        f"{names}. {' '.join(settle)}",
+        about=_about(conversation_id, waiting),
+        blocks=True,
+        report=f"Changed and never looked at, so nobody has seen {'it' if count == 1 else 'them'} yet: "
+        f"{names}.",
+    )
+
+
+def looked(
+    conversation_id: str,
+    url: str,
+    *,
+    pictures: Iterable[str] = (),
+    drawn_by: Iterable[str] = (),
+    page: str = "",
+    sizes: Iterable[str] = (),
+    shows: Iterable[str] = (),
+) -> str:
+    """Record that a picture reached him, with the files it shows. Returns what to tell him, or "".
+
+    ``drawn_by`` is what the page says drew it, ``page`` the file it was opened from, ``shows`` what
+    he says it shows. Call it only for a picture he was really given.
+    """
+    if not conversation_id:
+        return ""
+    changes = _changes(conversation_id)
+    drawn = [_bare(one) for one in drawn_by]
+    here = [one for one in drawn if _on_this_disk(one)]
+    shown = [one for one in changes if any(_is(name, one) for name in drawn)]
+    named, wrong = _named(shows, changes)
+    if page:
+        shown += [one for one in changes if _is_on(Path(page), one)]
+        here.append(page)
+    elif not drawn and _is_local(url):
+        shown += _served_as(url, changes)
+    apps = {_app_of(Path(one)) for one in [*here, *(str(one.file) for one in [*shown, *named])]}
+    shown += named + [one for one in changes if _comes_with(one, apps)]
+
+    evidence.note(
+        conversation_id,
+        "look",
+        {
+            "url": url,
+            "pictures": list(pictures),
+            "files": list(dict.fromkeys([*(one.path for one in shown), *here]))[:MAX_FILES],
+            "sizes": [one for one in sizes if one],
+        },
+    )
+    if wrong:
+        return wrong
+    pages = [one for one in changes if one.unseen and not screen_files.is_artboard(one.path)]
+    if pages and not shown and not here and _is_local(url):
+        return (
+            "This page does not say which files drew it. If it shows a screen you changed, look with "
+            f"`files` naming it: {_listed(pages)}."
+        )
+    return ""
+
+
+# --------------------------------------------------------------------------- #
+# What was changed, and whether it was seen
+# --------------------------------------------------------------------------- #
+
+
+def _waiting(conversation_id: str) -> list[_Change]:
+    return [one for one in _changes(conversation_id) if one.unseen]
+
+
+def _changes(conversation_id: str) -> list[_Change]:
+    """Every screen file changed here that is still there, in the order they were last changed."""
+    edits: dict[str, tuple[str, int]] = {}
+    looks: dict[str, int] = {}
+    key = cache(_key)  # a long conversation names the same few files in hundreds of looks
+    for one in evidence.all_of(conversation_id, "edit", "look"):
+        if one["kind"] == "look":
+            looks.update({key(path): one["id"] for path in one.get("files") or []})
+            continue
+        for path in one.get("paths") or []:
+            if _is_asked_about(path):
+                edits.pop(key(path), None)
+                edits[key(path)] = (path, one["id"])
+    return [
+        _Change(path, Path(path), edited, looks.get(same, 0))
+        for same, (path, edited) in edits.items()
+        if _draws(Path(path))
+    ]
+
+
+def _is_asked_about(path: str) -> bool:
+    """A file that draws a screen, and is not in the folder for things written to try something."""
+    return screen_files.is_screen(path) and ".kith/scratch/" not in Path(path).as_posix()
+
+
+def _draws(file: Path) -> bool:
+    """Whether the file is there and has anything in it to see."""
+    try:
+        if file.suffix.lower() not in (".tsx", ".jsx"):
+            return file.is_file()
+        return bool(_MARKUP.search(file.read_text(encoding="utf-8", errors="replace")))
+    except OSError:
+        return False
+
+
+def _about(conversation_id: str, waiting: list[_Change]) -> str:
+    """What the hold is about: each unseen file with the look it was last seen in.
+
+    The look's id is what makes "seen, then changed again" a new fact while a third edit in a row is
+    not one. And when everything here has been said already — told of two, he opened one — it is the
+    same thing as last time, so it answers with the words it was said under.
+    """
+    now = sorted(f"{one.path}@{one.seen}" for one in waiting)
+    said = [
+        str(one.get("about"))
+        for one in evidence.all_of(conversation_id, "held")
+        if one.get("key") == "screens"
+    ]
+    if said and set(now) <= {line for about in said for line in about.split("\n")}:
+        return said[-1]
+    return "\n".join(now)
+
+
+def _sees() -> bool:
+    """Whether the model can be shown a picture at all."""
+    from kith.config import model_capabilities
+
+    try:
+        return bool(model_capabilities().get("images"))
+    except Exception:
+        return False
+
+
+# --------------------------------------------------------------------------- #
+# Which files a look is a look at
+# --------------------------------------------------------------------------- #
+
+
+def _key(path: str | Path) -> str:
+    """One spelling for one file. A dev server says the path with its links resolved, a tool says it
+    as it was asked for, and on a Mac either may differ from the disk in case."""
+    return os.path.realpath(path).casefold()
+
+
+def _bare(name: str) -> str:
+    """A name without the query a dev server puts on it, or the line he may have copied with it."""
+    return re.sub(r"(:\d+)+$", "", str(name).split("?", 1)[0].strip())
+
+
+def _on_this_disk(name: str) -> bool:
+    return os.path.isabs(name) and os.path.isfile(name)
+
+
+def _is(name: str, change: _Change) -> bool:
+    """Whether a file a page names is this one.
+
+    A path that is on this disk is that file and no other: the same screen in another checkout is
+    another version of it. One that is not (`/src/pages/Logs.tsx`, from the root of the app; a path
+    inside a container) is this file when they end alike, folder and name.
+    """
+    if _on_this_disk(name):
+        return _key(name) == _key(change.file)
+    return _ends_alike(name, change.file, 2)
+
+
+def _ends_alike(name: str, file: Path, at_least: int) -> bool:
+    theirs = [one.casefold() for one in Path(name).parts if one not in ("/", ".")]
+    ours = [one.casefold() for one in file.parts]
+    count = 0
+    while count < min(len(theirs), len(ours)) and theirs[-1 - count] == ours[-1 - count]:
+        count += 1
+    return bool(theirs) and count >= min(at_least, len(theirs))
+
+
+def _named(shows: Iterable[str], changes: list[_Change]) -> tuple[list[_Change], str]:
+    """The changed files he says a picture shows, and what to tell him about a name that is none."""
+    found: list[_Change] = []
+    wrong: list[str] = []
+    for said in shows:
+        name = _bare(said)
+        if not name:
+            continue
+        alike = [
+            one
+            for one in changes
+            if (_key(name) == _key(one.file) if _on_this_disk(name) else _ends_alike(name, one.file, 99))
+        ]
+        if len(alike) == 1:
+            found += alike
+        elif alike:
+            wrong.append(f"`{name}` could be {len(alike)} of the files you changed: say more of its path.")
+        else:
+            wrong.append(f"`{name}` was not counted: it is not a screen file you changed.")
+    return found, " ".join(wrong)
+
+
+def _is_on(page: Path, change: _Change) -> bool:
+    """Whether a page opened from its file shows this: itself, or a file beside it that it names."""
+    if _key(change.file) == _key(page):
+        return True
+    try:
+        if not change.file.resolve().is_relative_to(page.resolve().parent):
+            return False
+        return change.file.name in page.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _served_as(url: str, changes: list[_Change]) -> list[_Change]:
+    """The changed page an address names by itself: `/about.html`, or `/` for an `index.html`."""
+    path = unquote(urlsplit(url).path)
+    path = f"{path}index.html" if path.endswith("/") or not path else path
+    if not path.lower().endswith((".html", ".htm")):
+        return []
+    alike = [one for one in changes if _ends_alike(path, one.file, 99)]
+    return alike if len(alike) == 1 else []
+
+
+def _is_local(url: str) -> bool:
+    from kith.infra import permissions
+
+    return permissions.is_local_host(urlsplit(url).hostname or "")
+
+
+def _comes_with(change: _Change, apps: set[Path]) -> bool:
+    """Whether a look at any of these apps shows this file, though no page can say so."""
+    if not apps:
+        return False
+    file = change.file
+    if not (screen_files.is_style(file) or file.name.lower() in _SHELLS):
+        return False
+    own = _app_of(file)
+    if own in apps or ".kith" in file.parts:  # the notes of a design system, which every page follows
+        return True
+    # A stylesheet in a package of its own is in whichever app of the repository uses it — unless
+    # that package is an app too, and then its pages are where it is seen.
+    alone = any((own / one).is_file() for one in _SERVED)
+    return not alone and _project(own) in {_project(one) for one in apps}
+
+
+def _app_of(file: Path) -> Path:
+    """The folder that is one app: the nearest package, a canvas's own folder, or the project."""
+    if screen_files.is_artboard(file):
+        parts = file.parts
+        at = max((index for index, one in enumerate(parts[:-2]) if one == "canvases"), default=None)
+        return Path(*parts[: at + 2]) if at is not None else file.parent
+    project = _project(file.parent)
+    if project is None:
+        return file.parent
+    for folder in file.parents:
+        if (folder / "package.json").is_file():
+            return folder
+        if folder == project:
+            break
+    return project
+
+
+def _project(folder: Path) -> Path | None:
+    """The project a folder is in, spelled as the folder is. An agent's worktree is one too, though
+    `project_of` calls it one of Kith's records."""
+    found = project_of(folder / "any")
+    for one in (folder, *folder.parents):
+        if (found and _key(one) == _key(found)) or (one / ".git").is_file():
+            return one
     return None
+
+
+# --------------------------------------------------------------------------- #
+# Saying it
+# --------------------------------------------------------------------------- #
+
+
+def _listed(changes: list[_Change]) -> str:
+    said = [f"`{_shown(one.path)}`" for one in changes[:MAX_NAMED]]
+    more = len(changes) - len(said)
+    return ", ".join(said) + (f" and {more} more" if more else "")
+
+
+def _shown(path: str) -> str:
+    """The path from the project's folder, which is what both an agent and its handler call it."""
+    file = Path(path)
+    project = _project(file.parent)
+    return str(file.relative_to(project)) if project else path
