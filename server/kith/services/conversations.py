@@ -37,7 +37,7 @@ from typing import Any
 
 from kith.infra.db import repositories as repo
 from kith.kernel import live_turns
-from kith.services import canvas_view, questions
+from kith.services import canvas_view, corrections, questions
 
 #: Cap on a title. Long enough to recognise a conversation, short enough for a sidebar.
 TITLE_CHARS = 60
@@ -246,6 +246,9 @@ def record(agent_db: Path, conversation_id: str, role: str, content: str, extra:
     row = repo.conversations.get(agent_db, conversation_id)
     if row and role == "user" and str(row.get("title") or "") in ("", "New conversation"):
         repo.conversations.rename(agent_db, conversation_id, title_from(content))
+    if role == "user":
+        # Here because every message of theirs is written here, however it was sent.
+        corrections.heard(conversation_id, content, extra)
 
 
 def record_event(conversation_id: str, kind: str, payload: dict) -> None:
