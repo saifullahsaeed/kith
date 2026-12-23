@@ -136,6 +136,17 @@ class TestWhenItStaysQuiet:
         seen["looks"] = [{"url": "/logs", "pictures": ["/gone/shot.png"]}, {"url": "/x"}]
         assert critic.hold(chat) is None
 
+    def test_a_picture_the_call_would_refuse_is_not_named(self, db, chat, seen, tmp_path, monkeypatch):
+        """The hold is a call to make as it stands. One that names a file over the limit is refused, settles
+        nothing, and is asked for again."""
+        monkeypatch.setattr(critic.sandbox.files, "_MAX_IMAGE_BYTES", len(PNG))
+        big = tmp_path / "whole-page.png"
+        big.write_bytes(PNG + b"\0")
+        _edit(chat, 60)
+        seen["looks"].append({"url": "http://localhost/whole", "pictures": [str(big)]})
+        held = critic.hold(chat)
+        assert held is not None and seen["shot"] in held.said and str(big) not in held.said
+
     def test_a_model_that_cannot_see_pictures(self, db, chat, seen, monkeypatch):
         monkeypatch.setattr(critic, "model_capabilities", lambda: {"images": False})
         _edit(chat, 60)
@@ -207,6 +218,26 @@ class TestAfterACritique:
         _judged(chat, failed="Cloud model returned 503")
         _edit(chat, 60)
         assert critic.hold(chat) is None
+
+    @pytest.mark.parametrize("ending", ["two looks", "a failure"])
+    def test_the_next_page_of_the_same_turn_is_still_asked_about(self, db, chat, seen, ending):
+        """An agent builds four pages in one turn and nobody speaks to it in between. Two looks at the
+        first, or one provider error, must not be the last anyone hears of the other three."""
+        _edit(chat, 60)
+        if ending == "two looks":
+            _judged(chat, "a: b. c.")
+            _edit(chat, 20)
+            _judged(chat, "d: e. f.")
+        else:
+            _judged(chat, failed="Cloud model returned 503")
+        _edit(chat, 50)
+        assert critic.hold(chat) is None, "the page that had its looks"
+
+        _edit(chat, 45, "/p/admin/src/SettingsPage.tsx")
+        _edit(chat, 50)
+        held = critic.hold(chat)
+        assert held is not None
+        assert "45 lines" in held.said and "LogsPage" not in held.said, "and only the new one is asked about"
 
     def test_judging_someone_elses_screen_asks_for_nothing(self, db, chat, seen):
         """ "What do you think of this one?" about a picture they sent is a critique with nothing of

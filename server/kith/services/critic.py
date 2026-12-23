@@ -388,7 +388,7 @@ def _told(verdict: Verdict, paths: list[str], batch: _Batch) -> dict:
     out["verdict"] = f"{len(worst)} to change, {must or 'none'} of which must be fixed."
     then = (
         "This was the last look for this piece of work: open the fixed screen yourself, and finish."
-        if batch.looks + 1 >= MOST_LOOKS
+        if batch.over or batch.looks + 1 >= MOST_LOOKS
         else "Then look at the fixed screen and call this once more with the new pictures."
     )
     out["next"] = (
@@ -555,7 +555,7 @@ class _Batch:
     last: int = 0
     #: Whether the last critique asked for changes and the fixes may still be shown to it.
     asked: bool = False
-    #: Whether this piece of work has had every look it gets.
+    #: Whether everything changed so far has had every look it gets.
     over: bool = False
 
 
@@ -563,25 +563,31 @@ def _batch(conversation_id: str) -> _Batch:
     """Read the edits and critiques in order.
 
     A clean verdict ends a batch, and so does the second look or one that could not be had. After those
-    two the next batch starts with what the person says next, not with the next edit: the edits right
-    after a second critique are its fixes, and they can be a screen's worth.
+    two its files are settled: the edits right after a second critique are its fixes, they can be a
+    screen's worth, and a third look would be asked for them. Settled files count again once the person
+    has said something. A screen that was not in the batch counts at once: an agent builds several
+    pages in one turn with nobody speaking to it in between.
     """
     lines = looks = last = 0
     files: dict[str, None] = {}
     asked = False
-    ended = ""
+    batch: set[str] = set()
+    settled: set[str] = set()
+    since = ""
     spoke: list[str] | None = None
     for event in evidence.all_of(conversation_id, "edit", "critique"):
         at = str(event.get("at") or "")
-        if ended:
+        if settled:
             if spoke is None:
                 spoke = _when_they_spoke(conversation_id)
-            if any(ended < one <= at for one in spoke):
-                ended, looks, asked = "", 0, False
+            if any(since < one <= at for one in spoke):
+                settled = set()
         if event["kind"] == "edit":
             changed = [str(one) for one in event.get("paths") or [] if is_screen(str(one))]
-            if ended or not changed:
+            changed = [one for one in changed if one not in settled]
+            if not changed:
                 continue
+            batch.update(changed)
             # One count for every file the call touched, so a screen among other files is taken to be
             # its share of it.
             count = int(event.get("lines") or 0) * len(changed) // len(event["paths"])
@@ -595,11 +601,12 @@ def _batch(conversation_id: str) -> _Batch:
         # fix of his to look at again.
         asked = bool(event.get("worst")) and bool(lines)
         if event.get("failed") or looks >= MOST_LOOKS:
-            ended = at
-        elif not asked:
-            looks = 0
+            settled |= batch
+            since, asked = at, False
+        if not asked:
+            looks, batch = 0, set()
         lines, files = 0, {}
-    return _Batch(lines, tuple(files), looks, last, asked, bool(ended))
+    return _Batch(lines, tuple(files), looks, last, asked, bool(settled) and not batch)
 
 
 def _when_they_spoke(conversation_id: str) -> list[str]:
@@ -614,7 +621,7 @@ def _when_they_spoke(conversation_id: str) -> list[str]:
 def hold(conversation_id: str) -> Hold | None:
     """The hold on this conversation, or None when there is nothing to say."""
     batch = _batch(conversation_id)
-    if batch.over or not batch.lines or (not batch.asked and batch.lines < ENOUGH_LINES):
+    if not batch.lines or (not batch.asked and batch.lines < ENOUGH_LINES):
         return None
     if not _can_see():
         return None
@@ -656,7 +663,7 @@ def _pictures_taken(conversation_id: str) -> list[str]:
         return []
     pages: dict[str, list[str]] = {}
     for look in looks_since_edit(conversation_id):
-        there = [str(one) for one in look.get("pictures") or [] if Path(str(one)).is_file()]
+        there = [str(one) for one in look.get("pictures") or [] if _can_send(Path(str(one)))]
         if there:
             page = str(look.get("url") or "") or there[0]
             pages.pop(page, None)
@@ -666,6 +673,14 @@ def _pictures_taken(conversation_id: str) -> list[str]:
     depth = max((len(one) for one in newest), default=0)
     in_turn = [one[at] for at in range(depth) for one in newest if at < len(one)]
     return list(dict.fromkeys(in_turn))[:MOST_PICTURES]
+
+
+def _can_send(picture: Path) -> bool:
+    """Whether `design` critique would take this picture: there, and under the limit for looking at one."""
+    try:
+        return picture.is_file() and picture.stat().st_size <= sandbox.files._MAX_IMAGE_BYTES
+    except OSError:
+        return False
 
 
 def _named(files: tuple[str, ...]) -> str:

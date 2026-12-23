@@ -53,7 +53,7 @@ def main() -> int:
     from kith import settings
     from kith.domain.chat import Config
     from kith.infra.db import config_store, migrations
-    from kith.services import critic
+    from kith.services import critic, tuning
 
     conventions = given.conventions.read_text(encoding="utf-8") if given.conventions else ""
     messages = critic.request(
@@ -70,6 +70,8 @@ def main() -> int:
 
     stored = config_store.load_settings(given.live / "config.db")
     migrations.init(settings.AGENT_DB_PATH)
+    # Their routing: a pinned host, a price ceiling, hosts that keep no data. Read, never written.
+    tuning.use_file(given.live / "settings.json")
     config = Config(
         model=given.model or str(stored.get("model") or ""),
         num_ctx=0,
