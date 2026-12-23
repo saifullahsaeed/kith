@@ -882,7 +882,7 @@ const StatusBadge: FC<{ status: string }> = ({ status }) => (
       STATUS_TONE[status] ?? "bg-muted text-muted-foreground",
     )}
   >
-    {status.replace(/_/g, " ")}
+    {status}
   </span>
 );
 
