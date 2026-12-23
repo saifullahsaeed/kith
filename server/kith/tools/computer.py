@@ -9,7 +9,7 @@ from pathlib import Path
 
 from kith.domain.tooling import file_and_lines, many
 from kith.engine.run import processes as process_service
-from kith.engine.run.terminals import Terminal, TerminalError, terminals
+from kith.engine.run.terminals import AT_THE_PROMPT, Terminal, TerminalError, terminals
 from kith.infra import workspace as sandbox
 from kith.infra.workspace import base as limits
 from kith.kernel import session_context
@@ -36,15 +36,21 @@ def _shell(command: str) -> dict:
     `run_command` result has.
     """
     from kith.domain import secrets
+    from kith.services import tested
     from kith.tools import browser
 
+    begun = tested.begin(command)
+    if begun.stop:
+        return {"error": begun.stop}
     with sandbox.shell.may_keep_running():
         result = sandbox.run_command(command)
     running = getattr(result, "running", None)
     if running is not None:
         out = _handed_over(command, running, result.output)
+        begun.left_running(out["process"])
     else:
         out = {"exitCode": result.exit_code, **_shown(result.output, result.exit_code)}
+        begun.ended(result.exit_code, result.output)
     remarks = [secrets.ADVICE if secrets.carries_a_secret(command) else "", browser.instead_of(command)]
     if any(remarks):
         out["note"] = " ".join(filter(None, remarks))
@@ -222,10 +228,15 @@ def _terminal(name: str) -> Terminal | None:
 
 def _type(name: str, text: str, wait: object) -> dict:
     from kith.domain import secrets
+    from kith.services import tested
 
     if not name:
         return {"error": "Say which terminal: its `name`. A new name opens a new one."}
     chat = session_context.current()
+    held = _terminal(name)
+    begun = tested.begin(text, Path(held.cwd) if held is not None else None)
+    if begun.stop:
+        return {"error": begun.stop}
     try:
         name = process_service._clean_name(name)
         running = process_service.processes.mine(chat) if chat else []
@@ -237,6 +248,10 @@ def _type(name: str, text: str, wait: object) -> dict:
         answer = terminals.enter(chat, name, text, _seconds(wait))
     except (TerminalError, process_service.ProcessError) as exc:
         return {"error": str(exc)}
+    if answer.get("note") == AT_THE_PROMPT:
+        begun.ended(None, answer["output"])  # a terminal gives no exit code, only what was printed
+    else:
+        begun.left_running("")
     answer |= _shown(answer["output"], None)
     if secrets.carries_a_secret(text):
         answer["remark"] = secrets.ADVICE

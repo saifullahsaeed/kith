@@ -693,7 +693,7 @@ def _wipe_in(command: str, root: Path, folder: Path | None = None) -> wipes.Wipe
             command,
             folder=str(folder or root),
             home=str(Path.home()),
-            files=_script_text,
+            files=script_text,
             ours=lambda path: _his_to_clear(path, root),
         )
     except Exception:
@@ -702,7 +702,9 @@ def _wipe_in(command: str, root: Path, folder: Path | None = None) -> wipes.Wipe
         return wipes.Wipe((command.strip(),), unsure=True) if _LOOKS_LIKE_A_WIPE.search(command) else None
 
 
-def _script_text(path: str) -> str | None:
+def script_text(path: str) -> str | None:
+    """A script a command runs, for whoever reads the command (`domain/shell_reading`). None when
+    there is none, or it is too big to be one."""
     try:
         script = Path(path)
         if not script.is_file() or script.stat().st_size > _MAX_SCRIPT_BYTES:

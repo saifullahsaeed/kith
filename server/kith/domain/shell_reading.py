@@ -2,7 +2,7 @@
 
 One answer for the three things that need it: what a command would delete for good
 (`domain/wipes`), whether it deploys (`domain/deploys`), and which tests it runs
-(`domain/test_runs`). Each used to be a pattern over the raw line in the places that asked anything
+(`domain/tests_run`). Each used to be a pattern over the raw line in the places that asked anything
 at all, and a pattern over the line cannot tell ``terraform destroy`` from ``grep "terraform
 destroy"``, or see that a loop over four names is four deletions.
 
@@ -226,7 +226,8 @@ _JAVASCRIPT = {"node", "bun", "deno", "tsx", "ts-node"}
 _SSH_VALUES = frozenset("-" + one for one in "bcDEeFIiJLlmOopQRSWw")
 _EXEC_VALUES = frozenset({"-e", "--env", "-u", "--user", "-w", "--workdir", "-n", "--namespace", "-c",
                           "--container", "--env-file", "--index", "-p", "--project-name", "-f", "--file",
-                          "--context", "--profile"})  # fmt: skip
+                          "--context", "--profile", "-v", "--volume", "--name", "--entrypoint", "--publish",
+                          "-l", "--label"})  # fmt: skip
 #: The option each of these reads a file of statements from.
 _READS_A_FILE = {
     "psql": ("-f", "--file"),
@@ -465,6 +466,9 @@ class _Reader:
                 if equals:
                     scope.env[name] = [_same(one, value)]
                 scope.exported.add(name)
+        elif program == "shift":
+            gone = int(rest[0]) if rest and rest[0].isdigit() else 1
+            scope.args = scope.args[gone:] if scope.args is not None else None
         elif program == "eval":
             self.text(" ".join(rest), scope, standing)
         elif program == "trap" and rest:
@@ -477,6 +481,8 @@ class _Reader:
             self._ssh(rest, scope, standing, fed)
         elif program in ("docker", "podman", "docker-compose", "kubectl", "oc") and "exec" in rest:
             self._container(program, rest[rest.index("exec") + 1 :], source, scope, standing, fed)
+        elif "run" in rest[:4] and (program == "docker-compose" or rest[:1] == ["compose"]):
+            self._container(program, rest[rest.index("run") + 1 :], source, scope, standing, fed)
         elif program == "aws" and "send-command" in rest:
             self._sent_to_servers(rest, source, scope)
         elif program == "gcloud" and "ssh" in rest and (sent := values_of(rest, "--command")):
@@ -542,7 +548,7 @@ class _Reader:
         if not words or scope.script or only_looks(words[1:]) or words[1:2] == ["-h"]:
             return
         text = self._file(words[0], scope)
-        if not text or "\0" in text or _waits_for_a_go_ahead(text, words[1:]):
+        if not text or "\0" in text or waits_for_a_go_ahead(text, words[1:]):
             return
         first = text.split("\n", 1)[0]
         if not shell:
@@ -577,7 +583,7 @@ class _Reader:
         elif not scope.script and known(named):
             words = rest[rest.index(named) :]
             text = self._file(named, scope)
-            if text and not only_looks(words[1:]) and not _waits_for_a_go_ahead(text, words[1:]):
+            if text and not only_looks(words[1:]) and not waits_for_a_go_ahead(text, words[1:]):
                 self._code(reads(text, True), scope.inner(script=named), standing)
 
     def _code(self, found: list[code_reading.Runs], scope: _Scope, standing: _Standing) -> None:
@@ -829,7 +835,7 @@ _ASKS_FOR_IT = re.compile(
 )
 
 
-def _waits_for_a_go_ahead(text: str, args: list[str]) -> bool:
+def waits_for_a_go_ahead(text: str, args: list[str]) -> bool:
     """Whether a script has an option for going ahead, and was started without it.
 
     Printing the list first is what was asked for in the first place, so the run that prints it is
