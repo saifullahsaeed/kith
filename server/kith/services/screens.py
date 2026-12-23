@@ -17,6 +17,10 @@ page about a look afterwards:
   template a server filled in. Only files on the unseen list count, or one look could be said to
   show anything.
 
+**An agent's unseen screens become its handler's** (:func:`hand_up`), under the paths they have in
+the handler's folder. Until its branch is merged the handler's own copy still has the old screen, so
+a look at that copy is not a look at the agent's work.
+
 **In doubt it says nothing.** A check that is wrong once is argued with ever after. So a file that
 draws nothing, was deleted or was written to try something is never asked about, a model that
 cannot see pictures is not asked to look, and where two files could be meant by a stylesheet's look
@@ -28,13 +32,14 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from kith.domain import screen_files
 from kith.domain.finishing import Hold
+from kith.infra.workspace import worktrees
 from kith.infra.workspace.git import project_of
 from kith.services import evidence
 
@@ -64,6 +69,14 @@ class _Change:
     #: The id of the last edit, and of the last look that covered it: 0 when there was none.
     edited: int
     seen: int
+    #: The agent whose work it is, and its own copy of the file, when an agent handed it up.
+    agent: str = ""
+    copy: str = ""
+
+    @property
+    def merged(self) -> bool:
+        """Whether the change is in this conversation's own folder: always, unless an agent made it."""
+        return self.file == Path(self.path)
 
     @property
     def unseen(self) -> bool:
@@ -134,7 +147,8 @@ def looked(
         return ""
     changes = _changes(conversation_id)
     drawn = [_bare(one) for one in drawn_by]
-    here = [one for one in drawn if _on_this_disk(one)]
+    old = {_key(one.path) for one in changes if not one.merged}
+    here = [one for one in drawn if _on_this_disk(one) and _key(one) not in old]
     shown = [one for one in changes if any(_is(name, one) for name in drawn)]
     named, wrong = _named(shows, changes)
     if page:
@@ -177,7 +191,7 @@ def _waiting(conversation_id: str) -> list[_Change]:
 
 def _changes(conversation_id: str) -> list[_Change]:
     """Every screen file changed here that is still there, in the order they were last changed."""
-    edits: dict[str, tuple[str, int]] = {}
+    edits: dict[str, _Change] = {}
     looks: dict[str, int] = {}
     key = cache(_key)  # a long conversation names the same few files in hundreds of looks
     for one in evidence.all_of(conversation_id, "edit", "look"):
@@ -185,14 +199,30 @@ def _changes(conversation_id: str) -> list[_Change]:
             looks.update({key(path): one["id"] for path in one.get("files") or []})
             continue
         for path in one.get("paths") or []:
-            if _is_asked_about(path):
-                edits.pop(key(path), None)
-                edits[key(path)] = (path, one["id"])
-    return [
-        _Change(path, Path(path), edited, looks.get(same, 0))
-        for same, (path, edited) in edits.items()
-        if _draws(Path(path))
-    ]
+            if not _is_asked_about(path):
+                continue
+            held = (one.get("copies") or {}).get(path) or {}
+            file = _where(path, **held)
+            if file is None:
+                continue  # an agent's work that was thrown away, so what came before it stands
+            edits.pop(key(path), None)
+            edits[key(path)] = _Change(
+                path, file, one["id"], 0, str(one.get("agent") or ""), str(held.get("copy") or "")
+            )
+    return [replace(one, seen=looks.get(same, 0)) for same, one in edits.items() if _draws(one.file)]
+
+
+def _where(path: str, copy: str = "", was: str = "") -> Path | None:
+    """Where a changed file can be read. For one an agent changed in a copy of its own: the handler's
+    folder once it is merged, the copy until then, and nowhere when the copy is gone unmerged.
+
+    Merged is asked of the content, not of git: a branch can be merged, squashed, picked from or
+    copied over, and in each of them the file stops being ``was``, what the agent began from.
+    """
+    here = Path(path)
+    if not copy or (here.is_file() and (not was or worktrees.blob_of(here) != was)):
+        return here
+    return Path(copy) if Path(copy).is_file() else None
 
 
 def _is_asked_about(path: str) -> bool:
@@ -239,6 +269,80 @@ def _sees() -> bool:
 
 
 # --------------------------------------------------------------------------- #
+# An agent's screens, handed to whoever started it
+# --------------------------------------------------------------------------- #
+
+
+def hand_up(agent: dict) -> None:
+    """Put what an agent changed and never looked at in its handler's record, when it reports.
+
+    As an edit of the handler's own, so the handler's list cannot finish on it either. ``agent`` is
+    the agent's row. What was handed up before and has been looked at by the agent since is settled
+    there too, and nothing is handed up twice: a second report is not a second change.
+    """
+    mine, handler = str(agent["id"]), str(agent.get("parent_id") or "")
+    if not handler:
+        return
+    name = str(agent.get("agent_name") or "agent")
+    sources = [line for line in str(agent.get("agent_source") or "").splitlines() if line.strip()]
+    copy = Path(str(agent.get("agent_worktree") or "")) if agent.get("agent_branch") and sources else None
+
+    def home(path: str | Path) -> str:
+        return str(worktrees.home_of(path, copy, Path(sources[-1]))) if copy else str(path)
+
+    changes = [one for one in _changes(mine) if one.merged]
+    before = [one for one in evidence.all_of(handler, "edit") if one.get("agent") == mine]
+    told = max((int(one.get("upto") or 0) for one in before), default=0)
+    due = []
+    copies: dict[str, dict] = {}
+    for one in changes:
+        if not one.unseen or one.edited <= told:
+            continue
+        if copy:
+            was = worktrees.blob_at(copy, str(agent.get("agent_base") or ""), one.file)
+            if was and was == worktrees.blob_of(one.file):
+                continue  # put back as it was, so there is nothing to see
+            copies[home(one.path)] = {"copy": one.path, "was": was}
+        due.append(one)
+    if due:
+        keys = {_key(one.path) for one in due}
+        lines = sum(
+            int(one.get("lines") or 0)
+            for one in evidence.all_of(mine, "edit", after=told)
+            if any(_key(path) in keys for path in one.get("paths") or [])
+        )
+        evidence.note(
+            handler,
+            "edit",
+            {
+                "paths": [home(one.path) for one in due],
+                "lines": lines,
+                "by": name,
+                "agent": mine,
+                "upto": max(one.edited for one in due),
+                "copies": copies,
+            },
+        )
+
+    seen = {_key(home(one.path)): one.seen for one in changes if not one.unseen}
+    done = [one for one in _waiting(handler) if one.agent == mine and _key(one.path) in seen]
+    if done:
+        ids = {seen[_key(one.path)] for one in done}
+        looks = [one for one in evidence.all_of(mine, "look") if one["id"] in ids]
+        evidence.note(
+            handler,
+            "look",
+            {
+                "url": looks[-1].get("url", "") if looks else "",
+                "pictures": [picture for one in looks for picture in one.get("pictures") or []],
+                "files": [one.path for one in done],
+                "sizes": [],
+                "by": name,
+            },
+        )
+
+
+# --------------------------------------------------------------------------- #
 # Which files a look is a look at
 # --------------------------------------------------------------------------- #
 
@@ -266,8 +370,8 @@ def _is(name: str, change: _Change) -> bool:
     inside a container) is this file when they end alike, folder and name.
     """
     if _on_this_disk(name):
-        return _key(name) == _key(change.file)
-    return _ends_alike(name, change.file, 2)
+        return _key(name) in (_key(change.file), _key(change.copy or change.file))
+    return change.merged and _ends_alike(name, change.file, 2)
 
 
 def _ends_alike(name: str, file: Path, at_least: int) -> bool:

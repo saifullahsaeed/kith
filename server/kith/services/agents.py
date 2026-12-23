@@ -28,6 +28,7 @@ turn parked on a question to its handler gives its slot back while it waits (`tu
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 import threading
 from collections.abc import Iterator
@@ -41,9 +42,11 @@ from kith.infra.workspace import worktrees
 from kith.infra.workspace.base import WorkspaceError
 from kith.infra.workspace.paths import base_dir, root
 from kith.kernel import changes, live_turns, session_context, turns
-from kith.services import conversations, steering, touched, tuning
+from kith.services import conversations, finishing, screens, steering, touched, tuning
 from kith.services.turn import stop as turn_stop
 from kith.settings import AGENT_DB_PATH
+
+log = logging.getLogger(__name__)
 
 #: The lifecycle an agent's row carries, which is what has to survive a restart.
 WORKING = "working"  # a turn is running, or is about to, or was when the process died
@@ -665,6 +668,13 @@ def _report(found: dict, *, stopped: bool, failed: str) -> None:
         notes.append(f"Its turn ended on an error: {failed}")
     if stopped:
         notes.append("The person stopped its turn before it finished.")
+    # From the record, not from what it says of itself: what it left unsettled, for its handler to
+    # settle. And before the post, since the mail can start the handler's turn at once.
+    notes += finishing.for_report(conversation_id)
+    try:
+        screens.hand_up(found)
+    except Exception:
+        log.exception("could not hand up the screens agent %s never looked at", conversation_id)
     body = said or "(It ended its turn without saying anything.)"
     if notes:
         body += "\n\n---\n" + "\n".join(notes)
