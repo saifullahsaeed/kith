@@ -100,8 +100,10 @@ class TestSearchingText:
 
     def test_a_search_that_runs_out_of_time_keeps_what_it_found(self, project, engine, monkeypatch, tmp_path):
         slow = tmp_path / "slow-rg"
-        slow.write_text("#!/bin/sh\necho 'src/app.py:1:needle'\nsleep 30\n")
+        slow.write_text("#!/bin/sh\n[ \"$1\" = once ] && exit\necho 'src/app.py:1:needle'\nsleep 30\n")
         slow.chmod(0o755)
+        # macOS checks a script the first time it runs, which can outlast the half second below.
+        subprocess.run([str(slow), "once"], check=True)
         monkeypatch.setattr(executables, "which", lambda name: str(slow))
         monkeypatch.setattr(ws.files, "_SEARCH_SECONDS", 0.5)
         began = time.monotonic()
