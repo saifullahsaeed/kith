@@ -171,6 +171,13 @@ GROUPS: tuple[Group, ...] = (
         "programs he reaches for. Nothing here leaves the machine.",
     ),
     Group(
+        "voice",
+        "Voice models",
+        "Which models hear you and speak for him. Each is an OpenRouter model, paid for on your "
+        "OpenRouter key, and a blank turns that part off. A speech program running on this "
+        "computer is not something he can use yet.",
+    ),
+    Group(
         "mcp",
         "Other programs' tools",
         "MCP servers are separate programs he talks to over a pipe. These are how long he "
@@ -527,6 +534,73 @@ TUNABLES: tuple[Tunable, ...] = (
         "something cheap if he's on an expensive model.",
         default="",
         group="connections",
+        kind="text",
+    ),
+    # -- voice ---------------------------------------------------------------- #
+    # Why each default is the default — what was measured, against what — is written where the
+    # model is used: `services/voice.py` and `services/voice_line.py`.
+    Tunable(
+        key="voice_hear_model",
+        env="KITH_VOICE_HEAR_MODEL",
+        label="Speech-to-text model",
+        help="Writes down what you say: the mic, the talk key, voice mode, and “allow” or "
+        "“deny” on a call. Any of OpenRouter's speech-to-text models; the default was the "
+        "fastest accurate one measured, about half a cent a minute. Blank turns voice input off "
+        "altogether — the mic and voice mode buttons go away and the talk key does nothing.",
+        default="assemblyai/universal-3-6-pro",
+        group="voice",
+        kind="text",
+    ),
+    Tunable(
+        key="voice_call_model",
+        env="KITH_VOICE_CALL_MODEL",
+        label="Live call model",
+        help="The speech-to-speech model voice mode talks through: it hears you as you speak, "
+        "answers small talk itself and passes work on to him. It has to be one OpenRouter serves "
+        "over its realtime connection; one that is not is refused and voice mode falls back. "
+        "Paid for by what is said, about six cents for a minute of back-and-forth on the "
+        "default, which is the one this was built on. Another may keep worse manners: Grok's "
+        "voice model, tried once, held the conversation and passed work on, but did not read "
+        "out a permission request or a finished turn, and is paid for by the connected minute, "
+        "silence included. Blank means no live call: voice mode waits for a pause, sends him "
+        "what you said and reads his reply back — slower, and the only model thinking is the "
+        "one you chat with.",
+        default="openai/gpt-realtime-2.1",
+        group="voice",
+        kind="text",
+    ),
+    Tunable(
+        key="voice_call_voice",
+        env="KITH_VOICE_CALL_VOICE",
+        label="Live call voice",
+        help="The voice the call model speaks in, by that model's own name for it. Blank is "
+        "whichever the model uses when it is not told.",
+        default="marin",
+        group="voice",
+        kind="text",
+    ),
+    Tunable(
+        key="voice_speak_model",
+        env="KITH_VOICE_SPEAK_MODEL",
+        label="Text-to-speech model",
+        help="Reads his replies out when voice mode is not on a live call. Any of OpenRouter's "
+        "text-to-speech models that can answer in mp3; about half a cent a reply on the "
+        "default. Blank reads them in this computer's own voice, which is free and works "
+        "offline.",
+        default="x-ai/grok-voice-tts-1.0",
+        group="voice",
+        kind="text",
+    ),
+    Tunable(
+        key="voice_speak_voices",
+        env="KITH_VOICE_SPEAK_VOICES",
+        label="That model's voices",
+        help="The voice names the text-to-speech model has, separated by commas; the first is "
+        "the one used until you pick another under Voice mode. They belong to the model: change "
+        "the model and leave these, and it is asked for a voice it does not have, so every "
+        "reply falls back to this computer's voice.",
+        default="rex, leo, sal, eve, ara",
+        group="voice",
         kind="text",
     ),
 )

@@ -26,12 +26,13 @@ export interface VoicePrefs {
   /** One of the server's voices, `SYSTEM_VOICE`, or "" for the server's default. */
   voice: string;
   pause: Pause;
-  /** Keep listening while he speaks, so talking over him stops him. Off by default: through
-   *  speakers the microphone hears him too, and he would interrupt himself. */
+  /** Keep listening while he speaks, so talking over him stops him. On: it is half of what
+   *  makes a call a call, and the browser cancels his voice out of the microphone. Off is for a
+   *  room where that fails and he keeps stopping himself — the mic is then shut while he speaks. */
   interrupt: boolean;
 }
 
-const DEFAULTS: VoicePrefs = { speak: true, voice: "", pause: "normal", interrupt: false };
+const DEFAULTS: VoicePrefs = { speak: true, voice: "", pause: "normal", interrupt: true };
 const STORED_AS = "kith.voice";
 const changed = new Set<() => void>();
 let current: VoicePrefs | null = null;

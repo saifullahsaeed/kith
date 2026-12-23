@@ -8,12 +8,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fireEvent, render, screen, waitFor } from "@/test/render";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render";
 import { ConfirmProvider } from "@/components/ui/confirm";
 import { ChatPane } from "@/components/chat/chat-pane";
 import { useLayout } from "@/components/shell/layout/store";
 import { pane } from "@/components/shell/layout/tree";
 import { OpenConversation } from "@/lib/open-conversation";
+import { setVoiceServedForTest } from "@/lib/voice/served";
 import type { Recording } from "@/lib/voice/talk";
 
 const mic = vi.hoisted(() => ({ open: vi.fn() }));
@@ -184,7 +185,27 @@ describe("push to talk in the composer", () => {
     open();
     fireEvent.click(await screen.findByRole("button", { name: "Talk to Kith" }), { detail: 0 });
     expect(await screen.findByRole("alert")).toHaveTextContent("Privacy & Security → Microphone");
-    expect(calls.some((call) => call.url.startsWith("/api/voice"))).toBe(false);
+    // Nothing was sent to be transcribed. (What voice is on offer is asked of the server, once.)
+    expect(calls.some((call) => call.url.startsWith("/api/voice/transcribe"))).toBe(false);
+  });
+
+  it("voice input turned off in the settings is no mic button at all", async () => {
+    server();
+    open();
+    expect(await screen.findByRole("button", { name: "Talk to Kith" })).toBeInTheDocument();
+    act(() =>
+      setVoiceServedForTest({
+        available: true,
+        voices: [],
+        default: "",
+        line: false,
+        hear: false,
+        connected: true,
+        models: { hear: "", speak: "x/tts", call: "x/rt" },
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Talk to Kith" })).toBeNull();
+    act(() => setVoiceServedForTest(null));
   });
 
   it("the server's reason is what a failed transcription shows", async () => {

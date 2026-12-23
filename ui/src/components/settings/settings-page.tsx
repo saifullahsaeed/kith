@@ -110,6 +110,9 @@ const TUNING_PAGES: Partial<Record<SettingsTab, readonly string[]>> = {
    * different endpoint. Putting it under Conversation because of its name would have been two
    * pages disagreeing about who owns "how long an answer is". */
   budget: ["limits", "chat", "connections"],
+  // Under the Voice mode section of Conversation, which draws it itself: which models hear and
+  // speak belongs beside how voice mode behaves, not on a page about money.
+  chat: ["voice"],
   context: ["context", "stuck"],
   files: ["machine"],
   mcp: ["mcp"],
@@ -532,7 +535,13 @@ export function SettingsPage({
               ) : tab === "persona" ? (
                 <PersonaTab connection={snapshot.connection} />
               ) : tab === "chat" ? (
-                <ChatTab config={config} connection={snapshot.connection} onSave={onSaveConfig} />
+                <ChatTab
+                  config={config}
+                  connection={snapshot.connection}
+                  onSave={onSaveConfig}
+                  voiceModels={groupsFor("chat")}
+                  onTuningSaved={load}
+                />
               ) : tab === "permissions" ? (
                 <PermissionsTab />
               ) : tab === "cli" ? (

@@ -12,10 +12,12 @@ import {
   type NotifyState,
   type ServerConfig,
 } from "@/lib/backend";
-import { voices, type Voices } from "@/lib/backend/voice";
+import { TuningPage } from "@/components/settings/tuning-page";
+import type { TunableGroup } from "@/lib/backend";
 import { NO_TALK_KEY, setTalkKey, subscribeTalkKey, TALK_KEYS, talkKey } from "@/lib/voice/keys";
 import { PAUSES, setVoicePrefs, subscribeVoicePrefs, SYSTEM_VOICE, voicePrefs, type Pause } from "@/lib/voice/prefs";
-import { say } from "@/lib/voice/speaker";
+import { refreshVoiceServed, useVoiceServed } from "@/lib/voice/served";
+import { retryServerVoice, say } from "@/lib/voice/speaker";
 import { setBrowserMuted, useBrowserMuted } from "@/lib/browser-sound";
 import { cn } from "@/lib/utils";
 
@@ -39,10 +41,15 @@ export function ChatTab({
   config,
   connection,
   onSave,
+  voiceModels,
+  onTuningSaved,
 }: {
   config: ServerConfig;
   connection: ConnectionState;
   onSave: (config: ServerConfig) => void;
+  /** The server's `voice` group of settings: which models hear him and speak for him. */
+  voiceModels: TunableGroup[];
+  onTuningSaved: () => void;
 }) {
   const local = connection.kind === "ollama";
   const [draft, setDraft] = useState(config);
@@ -150,14 +157,32 @@ export function ChatTab({
           <h2 className="text-sm font-semibold">Voice mode</h2>
           <p className="text-muted-foreground text-xs">
             The button beside the mic, <code>/voice</code>, or saying “voice mode”: the box steps
-            aside and you talk. A pause sends what you said, and he reads the start of his reply
-            back. Some words are for the window rather than for him — “stop”, “scratch that”,
-            “send it”, “allow”, “deny”, “option two”, “queue this …”, “say that again”, “fold”,
-            “new chat”, “next tab”, “voice mode off” — and only when they are all you said.
+            aside and you are on a call with him. He hears you as you speak and answers at once.
+            What you ask for he gets on with, a correction steers what he is doing, and he tells
+            you when it is done; talk over him and he stops. “Allow” and “deny” answer a
+            permission, “goodbye” ends the call. Without an OpenRouter connection, or with the live
+            call model left blank below, it is the slower way instead: a pause sends what you
+            said, and the start of his reply is read back.
           </p>
         </div>
         <VoiceModeChoices />
       </section>
+
+      {/* Which models do the hearing and the speaking — the server's own settings, drawn by the
+          same component as every other page of them, with its own save bar. Saved, the window
+          asks again what voice is on offer, so a model blanked here takes its button away (and
+          one filled in brings it back) without a reload. */}
+      {voiceModels.length ? (
+        <TuningPage
+          groups={voiceModels}
+          bare
+          onSaved={() => {
+            onTuningSaved();
+            retryServerVoice();
+            refreshVoiceServed();
+          }}
+        />
+      ) : null}
 
       <BrowserSound />
 
@@ -174,16 +199,20 @@ export function ChatTab({
 
       {error ? <p className="text-destructive text-sm">{error}</p> : null}
 
-      <div className="flex items-center gap-3 border-t pt-4">
-        <span className="text-muted-foreground text-xs">
-          {saved && !dirty ? "Saved." : dirty ? "Unsaved change." : "Nothing to save."}
-        </span>
-        <div className="flex-1" />
-        <Button onClick={save} disabled={!dirty || saving}>
-          {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-          {saving ? "Saving…" : "Save"}
-        </Button>
-      </div>
+      {/* Shown when it has something to say. The voice models above save through their own bar,
+          and a standing "Nothing to save." under an unsaved model read as a contradiction. */}
+      {dirty || saving || saved ? (
+        <div className="flex items-center gap-3 border-t pt-4">
+          <span className="text-muted-foreground text-xs">
+            {dirty ? "Unsaved change to reply length or reasoning." : "Saved."}
+          </span>
+          <div className="flex-1" />
+          <Button onClick={save} disabled={!dirty || saving}>
+            {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -241,17 +270,13 @@ function TalkKey() {
  */
 function VoiceModeChoices() {
   const prefs = useSyncExternalStore(subscribeVoicePrefs, voicePrefs, voicePrefs);
-  const [served, setServed] = useState<Voices | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void voices().then((found) => {
-      if (alive) setServed(found);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // Shared with the composer's buttons, and asked again each time this page opens: what is on
+  // offer follows the voice models below and the connection on another page.
+  const served = useVoiceServed();
+  useEffect(() => refreshVoiceServed(), []);
 
+  /** A live call can be placed, so the settings that only shape the slower way are not shown. */
+  const live = Boolean(served?.line);
   const his = served?.available ? served.voices : [];
   const chosen = prefs.voice === SYSTEM_VOICE || his.includes(prefs.voice) ? prefs.voice : (his[0] ?? SYSTEM_VOICE);
   const voiceOptions = [
@@ -273,15 +298,16 @@ function VoiceModeChoices() {
           onChange={(event) => setVoicePrefs({ speak: event.target.checked })}
         />
         <span>
-          <span className="block text-sm font-medium">Read his replies out</span>
+          <span className="block text-sm font-medium">{live ? "Say what came of each turn" : "Read his replies out"}</span>
           <span className="text-muted-foreground block text-xs">
-            The opening of each reply, and anything he asks you. Code, tables and long lists stay
-            on screen. Off, voice mode only listens.
+            {live
+              ? "When he finishes, he tells you the gist; the whole reply is on screen. Off, he still answers you and says when he needs you, and tells you what he found only if you ask."
+              : "The opening of each reply, and anything he asks you. Code, tables and long lists stay on screen. Off, voice mode only listens."}
           </span>
         </span>
       </label>
 
-      {prefs.speak ? (
+      {prefs.speak && !live ? (
         <div className="grid gap-1.5">
           <span className="text-muted-foreground text-xs">His voice</span>
           <div className="flex flex-wrap items-center gap-2">
@@ -300,21 +326,25 @@ function VoiceModeChoices() {
           </div>
           <span className="text-muted-foreground text-xs">
             {served && !served.available
-              ? "His own voices come through OpenRouter, which this install isn't connected to."
-              : "His own voices are made on OpenRouter, about half a cent a reply. This Mac’s is free and works offline."}
+              ? served.connected
+                ? "No text-to-speech model is set below, so replies are read in this Mac’s voice."
+                : "His own voices come through OpenRouter, which this install isn't connected to."
+              : "His own voices are made on OpenRouter, about half a cent a reply on the default model. This Mac’s is free and works offline."}
           </span>
         </div>
       ) : null}
 
       <div className="grid gap-1.5">
-        <span className="text-muted-foreground text-xs">How long a pause ends what you were saying</span>
+        <span className="text-muted-foreground text-xs">
+          {live ? "How long a pause before he answers" : "How long a pause ends what you were saying"}
+        </span>
         <div className="flex flex-wrap items-center gap-2">
           <Segmented label="Pause" options={pauseOptions} value={prefs.pause} onChange={(pause) => setVoicePrefs({ pause })} />
           <span className="text-muted-foreground text-xs">Takes effect the next time voice mode starts.</span>
         </div>
       </div>
 
-      {prefs.speak ? (
+      {prefs.speak || live ? (
         <label className="flex cursor-pointer items-start gap-3">
           <input
             type="checkbox"
@@ -325,8 +355,9 @@ function VoiceModeChoices() {
           <span>
             <span className="block text-sm font-medium">Talking over him stops him</span>
             <span className="text-muted-foreground block text-xs">
-              For headphones. Through speakers the microphone hears him too, and he can cut himself
-              off. Off, he finishes or you press Esc.
+              The microphone stays open while he speaks, with his own voice cancelled out of it.
+              If he keeps cutting himself off through speakers, turn this off: the microphone is
+              then shut while he speaks, and Esc stops him.
             </span>
           </span>
         </label>

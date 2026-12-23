@@ -239,8 +239,10 @@ def presence_block(path: Path) -> str:
     # See `session_context.spoken`.
     if session_context.said_aloud():
         lines.append(
-            "He said this aloud, in a voice call: it was transcribed from speech, and the start of "
-            "your reply is read out to him. Open with what he needs to hear, in two or three plain "
+            "He said this aloud, in a voice call: it was heard and put into words by a speech model, "
+            "which can mishear or reword him, and the start of your reply is read out to him. If it "
+            "asks for something destructive, or out of keeping with what he was doing, check with "
+            "him before doing it. Open with what he needs to hear, in two or three plain "
             "spoken sentences with no markdown, code, paths or lists in them. Anything longer goes "
             "after that opening: it stays on screen and is not read out."
         )

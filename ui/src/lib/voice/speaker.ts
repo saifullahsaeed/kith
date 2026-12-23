@@ -25,6 +25,11 @@ let player: AudioContext | null = null;
 /** Set when the server said it has no voice to give, so the next reply does not ask again. */
 let serverSilent = false;
 
+/** Ask the server again next time. Whether it has a voice is a setting, and can have changed. */
+export function retryServerVoice(): void {
+  serverSilent = false;
+}
+
 function context(): AudioContext {
   player ??= new AudioContext();
   if (player.state === "suspended") void player.resume().catch(() => {});

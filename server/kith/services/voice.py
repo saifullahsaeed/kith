@@ -31,6 +31,8 @@ from pathlib import Path
 import requests
 
 from kith.domain import connection
+from kith.domain.tuning import for_key
+from kith.services import tuning
 
 #: The speech model, chosen on a measurement rather than the catalogue (2026-12-04): ten of
 #: OpenRouter's 33 speech models, eight clips recorded the way the window records (a fake mic in
@@ -46,9 +48,11 @@ from kith.domain import connection
 #: * $0.0058 a minute — a tenth of a cent for a ten-second message.
 #: * Silence came back empty. gpt-4o-transcribe turned the same room tone into a line of Arabic.
 #:
-#: OpenAI's transcribe models refuse `keyterms` and `prompt` together (HTTP 400), so a change of
-#: model here is a change to what :func:`transcribe` sends, and needs measuring again.
-MODEL = "assemblyai/universal-3-6-pro"
+#: This is the default, and only that: the model is a setting (`voice_hear_model`), because not
+#: everyone wants to pay for this one or for any. The literal is the setting's own default, so
+#: there is one copy of it. OpenAI's transcribe models refuse `keyterms` and `prompt` together
+#: (HTTP 400), which is why :func:`transcribe` asks again with fewer hints when it is refused.
+MODEL = str(for_key("voice_hear_model").default)
 
 #: The most audio one request may carry: five minutes of 16 kHz mono 16-bit WAV, which is what
 #: the window sends, plus room for the header. Base64 makes the JSON a third bigger again, and
@@ -122,9 +126,44 @@ class Heard:
     cost: float | None = None
 
 
-def available(config) -> bool:
-    """Whether there is anything to transcribe *with*: an OpenRouter key on this install."""
+def connected(config) -> bool:
+    """Whether there is anything to hear or speak *with*: an OpenRouter key on this install."""
     return bool(config.api_key and connection.is_openrouter(config.base_url))
+
+
+def hear_model() -> str:
+    """The speech-to-text model in use, or "" when voice input has been turned off."""
+    return str(tuning.value("voice_hear_model")).strip()
+
+
+def speak_model() -> str:
+    """The text-to-speech model in use, or "" when replies are left to the system's voice."""
+    return str(tuning.value("voice_speak_model")).strip()
+
+
+def voices() -> tuple[str, ...]:
+    """The voices the window may ask for, first the one used when it asks for none.
+
+    They are the text-to-speech model's own names, so they are set beside it. None listed means
+    the model is not told which, and uses its own.
+    """
+    listed = [one.strip() for one in str(tuning.value("voice_speak_voices")).split(",")]
+    return tuple(dict.fromkeys(one for one in listed if one))
+
+
+def available(config) -> bool:
+    """Whether he can be spoken to: an OpenRouter key, and a model set to do the hearing."""
+    return connected(config) and bool(hear_model())
+
+
+def can_speak(config) -> bool:
+    """Whether a reply can be spoken in a voice of his own."""
+    return connected(config) and bool(speak_model())
+
+
+#: How few hints each model was last seen to take: 0 both kinds, 1 the `prompt` alone, 2 none.
+#: Learned from its refusals, and only for as long as this process runs.
+_TAKES: dict[str, int] = {}
 
 
 def format_of(mimetype: str) -> str:
@@ -133,31 +172,50 @@ def format_of(mimetype: str) -> str:
 
 
 def transcribe(
-    audio: bytes, fmt: str, *, config, terms: Sequence[str], model: str = MODEL, timeout: float = 60
+    audio: bytes, fmt: str, *, config, terms: Sequence[str], model: str = "", timeout: float = 60
 ) -> Heard:
     """The words in ``audio``. Raises :class:`CannotHear` for every way that can fail.
 
     An empty ``text`` is not a failure: it is what silence, or a mumble the model would not
     commit to, honestly transcribes to, and the window says so in its own words.
     """
-    if not available(config):
+    if not connected(config):
         raise CannotHear(
             "Voice goes through OpenRouter, and this install isn't connected to OpenRouter. "
             "Add an OpenRouter key in Settings to talk to him.",
             409,
         )
-    body: dict = {
+    model = model or hear_model()
+    if not model:
+        raise CannotHear(
+            "Voice input is turned off: no speech-to-text model is set. "
+            "Settings, Conversation, Voice models turns it back on.",
+            409,
+        )
+    recording: dict = {
         "model": model,
         "input_audio": {"data": base64.b64encode(audio).decode("ascii"), "format": fmt},
     }
     hints = [term for term in terms if term]
+    # Both, because providers read different ones: `keyterms` is the structured boost (Deepgram,
+    # AssemblyAI, ElevenLabs, Mistral, OpenAI's newer models), and `prompt` is what OpenAI, Groq
+    # and Together forward. Neither is an instruction — the docs say "context hint" — so a list
+    # of words is exactly the right shape for both.
+    #
+    # The model is whichever one was set, and some refuse what others want: OpenAI's transcribe
+    # models answer 400 to the two together. So a refusal is asked again with the `prompt` alone,
+    # and then with no hints at all — a transcript without hints, never one that failed over
+    # them.
+    attempts: list[dict] = [recording]
     if hints:
-        # Both, because providers read different ones: `keyterms` is the structured boost
-        # (Deepgram, AssemblyAI, ElevenLabs, Mistral, OpenAI's newer models), and `prompt` is
-        # what OpenAI, Groq and Together forward. Neither is an instruction — the docs say
-        # "context hint" — so a list of words is exactly the right shape for both.
-        body["keyterms"] = hints
-        body["prompt"] = prompt_for(hints)
+        attempts = [
+            {**recording, "keyterms": hints, "prompt": prompt_for(hints)},
+            {**recording, "prompt": prompt_for(hints)},
+            recording,
+        ]
+    # Where this model took it last time is where it is asked first: the refusal is a whole
+    # upload of the recording, and he is waiting on every one of them.
+    first = min(_TAKES.get(model, 0), len(attempts) - 1)
     headers = {
         "Authorization": f"Bearer {config.api_key}",
         "Content-Type": "application/json",
@@ -166,7 +224,13 @@ def transcribe(
     url = f"{config.base_url.rstrip('/')}/audio/transcriptions"
     started = time.monotonic()
     try:
-        response = requests.post(url, json=body, headers=headers, timeout=timeout)
+        took = first
+        response = requests.post(url, json=attempts[took], headers=headers, timeout=timeout)
+        while response.status_code == 400 and took + 1 < len(attempts):
+            took += 1
+            response = requests.post(url, json=attempts[took], headers=headers, timeout=timeout)
+        if hints and response.status_code == 200:
+            _TAKES[model] = took
     except requests.exceptions.Timeout as exc:
         raise CannotHear("OpenRouter took too long to transcribe that. Try again.", 504) from exc
     except requests.exceptions.RequestException as exc:
@@ -202,12 +266,10 @@ def transcribe(
 #:   refuses mp3); `hexgrad/kokoro-82m` 3.3 s / 3.8 s at $0.99.
 #:
 #: The wait is what a call is made of — it comes on top of the turn itself — so the fastest one
-#: is the default. A voice is the model's own name for it; a change of model is a change to
-#: :data:`VOICES`.
-SPEECH_MODEL = "x-ai/grok-voice-tts-1.0"
-
-#: The voices the window may ask for, first the one used when it asks for none.
-VOICES: tuple[str, ...] = ("rex", "leo", "sal", "eve", "ara")
+#: is the default. Both are settings (`voice_speak_model`, `voice_speak_voices`) and these are
+#: their defaults: a voice is the model's own name for it, so a change of model is a change to
+#: the voices too. See :func:`speak_model` and :func:`voices`.
+SPEECH_MODEL = str(for_key("voice_speak_model").default)
 
 #: The most text one request may carry. The window sends a sentence or three at a time so the
 #: first words start while the rest are still being made; this is the ceiling, not the habit.
@@ -224,30 +286,34 @@ class Spoken:
     ms: int
 
 
-def speak(text: str, *, config, voice: str = "", model: str = SPEECH_MODEL, timeout: float = 30) -> Spoken:
-    """``text`` as speech, in one of :data:`VOICES`. Raises :class:`CannotHear` when it cannot.
+def speak(text: str, *, config, voice: str = "", model: str = "", timeout: float = 30) -> Spoken:
+    """``text`` as speech, in one of :func:`voices`. Raises :class:`CannotHear` when it cannot.
 
     The same arrangement as :func:`transcribe`, the other way round: the key stays in this
     process, and the window gets audio it can play. mp3, because every browser decodes it and it
     is a tenth the size of the PCM the endpoint sends by default.
     """
-    if not available(config):
+    if not connected(config):
         raise CannotHear(
             "His voice goes through OpenRouter, and this install isn't connected to OpenRouter.", 409
         )
+    model = model or speak_model()
+    if not model:
+        raise CannotHear("No text-to-speech model is set, so replies are read in the system's voice.", 409)
     said = text.strip()
     if not said:
         raise CannotHear("Nothing to say.", 400)
     if len(said) > MAX_SPOKEN_CHARS:
         raise CannotHear("That is too much to say in one go.", 413)
-    chosen = voice if voice in VOICES else VOICES[0]
+    known = voices()
+    chosen = voice if voice in known else (known[0] if known else "")
     headers = {
         "Authorization": f"Bearer {config.api_key}",
         "Content-Type": "application/json",
         **connection.attribution(config.base_url),
     }
     url = f"{config.base_url.rstrip('/')}/audio/speech"
-    body = {"model": model, "input": said, "voice": chosen, "response_format": "mp3"}
+    body = {"model": model, "input": said, "response_format": "mp3", **({"voice": chosen} if chosen else {})}
     started = time.monotonic()
     try:
         response = requests.post(url, json=body, headers=headers, timeout=timeout)

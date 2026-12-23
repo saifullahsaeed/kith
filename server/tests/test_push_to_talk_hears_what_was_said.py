@@ -323,7 +323,7 @@ class TestHisVoice:
     def test_a_voice_it_does_not_have_is_the_default_one(self, monkeypatch):
         sent = _openrouter(monkeypatch, _Answer(content=MP3))
         voice.speak("Hello.", config=_config(), voice="someone-else")
-        assert sent.body["voice"] == voice.VOICES[0]
+        assert sent.body["voice"] == voice.voices()[0]
 
     def test_nothing_to_say_and_too_much_are_refused_without_a_call(self, monkeypatch):
         sent = _openrouter(monkeypatch, _Answer(content=MP3))
@@ -379,8 +379,8 @@ class TestTheSpeakingRoutes:
 
         body = _app().get("/api/voice/voices").get_json()
         assert body["available"] is True
-        assert body["voices"] == list(voice.VOICES)
-        assert body["default"] == voice.VOICES[0]
+        assert body["voices"] == list(voice.voices())
+        assert body["default"] == voice.voices()[0]
         monkeypatch.setattr(route, "default_config", lambda: _config(base_url="http://localhost:11434/v1"))
         assert _app().get("/api/voice/voices").get_json()["available"] is False
 

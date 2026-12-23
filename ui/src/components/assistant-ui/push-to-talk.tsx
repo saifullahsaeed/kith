@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { matchCommand } from "@/lib/voice/commands";
 import { registerTalk, subscribeTalkKey, talkKeyLabel } from "@/lib/voice/keys";
 import { openMic } from "@/lib/voice/recorder";
+import { useVoiceInputOff } from "@/lib/voice/served";
 import { SEND_DELAY_MS, Talk, type TalkState } from "@/lib/voice/talk";
 
 /**
@@ -118,7 +119,9 @@ const idleState = () => IDLE;
 
 /** How the talk key is written — "right ⌥" — following the choice in Settings; "" when off. */
 export function useTalkKeyLabel(): string {
-  return useSyncExternalStore(subscribeTalkKey, talkKeyLabel, () => "");
+  const label = useSyncExternalStore(subscribeTalkKey, talkKeyLabel, () => "");
+  // Voice input turned off in the settings: the key does nothing, so nothing says to hold it.
+  return useVoiceInputOff() ? "" : label;
 }
 
 /** The mic in the action row. Hold it to talk; click it to start and click again to send. */
@@ -126,7 +129,9 @@ export const TalkButton: FC = () => {
   const talk = useTalk();
   const state = useTalkState(talk);
   const key = useTalkKeyLabel();
-  if (!talk) return null;
+  const off = useVoiceInputOff();
+  // Off in the settings is no button, not a button that answers with an error.
+  if (!talk || off) return null;
 
   const listening = state.phase === "listening";
   const busy = state.phase === "opening" || state.phase === "hearing";
