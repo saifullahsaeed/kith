@@ -173,7 +173,7 @@ def looked(
     silent = all(map(screen_files.is_style, [*drawn, *here, *(one.path for one in named)]))
     served = _served_as(url, changes) if silent and _is_local(url) else []
     shown += served
-    apps = {_app_of(Path(one)) for one in [*here, *(str(one.file) for one in [*shown, *named])]}
+    apps = _apps_of([*map(Path, here), *(one.file for one in [*shown, *named])])
     apps |= _apps_rooted_at(drawn, changes)
     shown += named + [one for one in changes if _comes_with(one, apps)]
 
@@ -189,6 +189,17 @@ def looked(
     )
     if wrong:
         return wrong
+    # An agent's file by a name that is as true of the handler's own old one.
+    either = [
+        one
+        for one in changes
+        if one.unseen and not one.merged and one not in shown and any(_ends_as(name, one) for name in drawn)
+    ]
+    if either:
+        return (
+            "This page does not say which copy of its files drew it. If it is the agent's, look with "
+            f"`files` naming what it shows: {_listed(either)}."
+        )
     # At an address that is a page of its own, the other pages are at other addresses. What may still
     # be on it is what a build put there.
     pages = [
@@ -410,7 +421,11 @@ def _is(name: str, change: _Change) -> bool:
     """
     if _on_this_disk(name):
         return _key(name) in (_key(change.file), _key(change.copy or change.file))
-    return change.merged and _ends_alike(name, change.file, 2)
+    return change.merged and _ends_as(name, change)
+
+
+def _ends_as(name: str, change: _Change) -> bool:
+    return not _on_this_disk(name) and _ends_alike(name, change.file, 2)
 
 
 def _ends_alike(name: str, file: Path, at_least: int) -> bool:
@@ -507,7 +522,7 @@ def _is_local(url: str) -> bool:
 def _apps_rooted_at(drawn: list[str], changes: list[_Change]) -> set[Path]:
     """The apps a page's names are written from the root of: `/src/App.tsx` is in the app that has
     one. Only of the apps something was changed in, which are the ones that are asked about."""
-    apps = {_app_of(one.file) for one in changes if one.merged}
+    apps = _apps_of([one.file for one in changes if one.merged])
     rooted = [one.lstrip("/") for one in drawn if not _on_this_disk(one)]
     return {app for app in apps if any((app / one).is_file() for one in rooted if one)}
 
@@ -526,6 +541,12 @@ def _comes_with(change: _Change, apps: set[Path]) -> bool:
     # that package is an app too, and then its pages are where it is seen.
     alone = any((own / one).is_file() for one in _SERVED)
     return not alone and _project(own) in {_project(one) for one in apps}
+
+
+def _apps_of(files: list[Path]) -> set[Path]:
+    """The apps these files are in, asked once a folder: a page is drawn by dozens of files in a few."""
+    folders = {(one.parent, screen_files.is_artboard(one)): one for one in files}
+    return {_app_of(one) for one in folders.values()}
 
 
 def _app_of(file: Path) -> Path:

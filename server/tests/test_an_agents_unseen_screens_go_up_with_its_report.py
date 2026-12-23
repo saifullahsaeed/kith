@@ -143,6 +143,19 @@ def test_a_look_at_the_old_screen_before_merging_is_not_a_look_at_the_new_one(db
     assert screens.unseen(chat) == []
 
 
+def test_names_that_do_not_say_which_copy_they_are_of_are_asked_about(db, pair):
+    """`/src/Logs.tsx` is the same words from the agent's dev server and from the handler's own old
+    page, so it cannot count for the agent's. He was told nothing then, and looked again and again."""
+    chat, row = pair
+    file = _edits(row, "Logs.tsx", BETTER)
+    _reports(db, row)
+    said = screens.looked(chat, "http://localhost:5173/", drawn_by=["/src/Logs.tsx", "/src/App.tsx"])
+    assert "`files`" in said and "Logs.tsx" in said and screens.unseen(chat)
+    assert screens.looked(chat, "http://localhost:5173/", drawn_by=["/src/App.tsx"]) == ""
+    assert screens.looked(chat, "http://localhost:5173/", shows=["src/Logs.tsx"]) == ""
+    assert screens.unseen(chat) == [], file
+
+
 def test_looking_at_it_in_the_agents_own_folder_counts(db, pair):
     chat, row = pair
     file = _edits(row, "Logs.tsx", BETTER)
