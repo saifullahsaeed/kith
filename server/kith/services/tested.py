@@ -484,6 +484,8 @@ def hold(conversation_id: str) -> Hold | None:
             f"You deployed, and {fact}. Start it in the background now (the tests of {suites}, all of "
             "them), do not wait for it, and tell them how it went when it comes back, passed or failed."
         )
+    # About the deploy, and not about how the suite went: whoever was asked to start it was asked in
+    # the same breath to tell the result either way, and a second "say so" after they have is nagging.
     return Hold("tested", said, about=str(last["id"]), report=f"Deployed, and {fact}.")
 
 

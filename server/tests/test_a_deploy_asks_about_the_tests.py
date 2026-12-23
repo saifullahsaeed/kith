@@ -24,7 +24,7 @@ from kith.engine.run.processes import processes
 from kith.infra import workspace
 from kith.infra.workspace import git
 from kith.kernel import session_context
-from kith.services import agent_loop, evidence, tested
+from kith.services import agent_loop, evidence, finishing, tested
 from kith.tools import code, computer
 
 
@@ -375,6 +375,19 @@ class TestAfterADeploy:
         passed("cd server && pytest", code=1)
         held = tested.hold(chat)
         assert held is not None and "failed" in held.said and "Start it" not in held.said
+
+    def test_a_turn_is_sent_back_over_it_once_for_each_deploy(self, chat, shop, monkeypatch):
+        """Asked to start the suite and tell the result either way, he is not told again to tell it."""
+        monkeypatch.setattr(finishing, "CHECKS", ("tested",))
+        edited(chat, shop / "server/app/billing/total.py")
+        self.deployed(chat)
+        assert "passed or failed" in finishing.before_ending(chat)
+        passed("cd server && pytest", code=1)
+        assert finishing.before_ending(chat) == ""
+
+        self.deployed(chat)
+        assert "failed when it last ran" in finishing.before_ending(chat), "a new deploy over a red suite"
+        assert finishing.before_ending(chat) == ""
 
     def test_nothing_is_asked_while_the_suite_is_running(self, chat, shop):
         edited(chat, shop / "server/app/billing/total.py")
