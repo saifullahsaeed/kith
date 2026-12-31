@@ -25,6 +25,7 @@ import json
 import queue
 import struct
 import time
+from collections.abc import Sequence
 
 import pytest
 from apiflask import APIFlask
@@ -141,7 +142,7 @@ def call():
     _until(lambda: line.closed)
 
 
-def _response(far: _Far, status: str = "completed", calls: list[tuple[str, str, str]] = ()) -> None:
+def _response(far: _Far, status: str = "completed", calls: Sequence[tuple[str, str, str]] = ()) -> None:
     far.say("response.created")
     far.say(
         "response.done",
