@@ -4,6 +4,7 @@
     "v0.1.0",
     "v0.10.0",
     "v0.10.1",
+    "v0.11.0",
     "v0.2.0-beta",
     "v0.3.0",
     "v0.4.0",
@@ -49,6 +50,7 @@
     ],
     "persona/25-what-you-draw.md": [
       "177fad763c7cd36e2f5db1aa122299a3d9cf0119ae51fd0738cb78ce07cfd8b1",
+      "447f6ce27a24146840954d3f4aced4b1ba4de68a7487324825c32313059520f1",
       "6a837deb567ae32e31ca6397e2d9e29070de03faa7d0c696ff3f5297b0a7f0a3",
       "9aea07c9e0d35a785f3595f49e37d099b9fbc632106307862a947732ae0ec871",
       "fcc24ef26b05a89584df60ce696b0b228e5cd5bb86780bc3e3cd6243641e84de"
@@ -88,6 +90,7 @@
     ],
     "skills/designing-a-screen/SKILL.md": [
       "0b3bf07bf7e54bf749ef6e9f9dadf3206d14876565313af54d7dcb6ab5e97cc7",
+      "52746db73135ee4b46bdc4c3bb7f642ac0a1af899d949a6d7b27d29cb10a167f",
       "52908dbe8e08f3e4a4e8b5964444c5fa4048bf4323ff41e542602ce120d0dbeb",
       "f3c849c6759a2d4cd0618bcd91d87f5dc8a4e97bf221a9fca621c285b8aa9dc3",
       "f3d0a72ab445e202eaaf06ac0a9e40fdb0741a87af8a3d22c04e7daa50562ebc"
@@ -101,7 +104,8 @@
     "skills/designing-a-screen/scripts/check_design.py": [
       "2448a28262feeedf874e16fb87c69a2337bcb76a8b08f81a2b3f44f7365df207",
       "4d6fa076fedabf6107b6fef653ec71e802db6fc128792108393fda084dfd3070",
-      "accdd6f03a7a54eb8d8f3d1672f3a5d6f0445a4116fedf338c5aa032907c9cdf"
+      "accdd6f03a7a54eb8d8f3d1672f3a5d6f0445a4116fedf338c5aa032907c9cdf",
+      "e49563b833a5abfeabb04781b8f6d4ee52c92cfe19f78603c653b4c4cffbcc57"
     ],
     "skills/divide-and-conquer/SKILL.md": [
       "a6d3351259cf179bae3e946af26f667f8065e5f186054c6c364a5114b69ce159",
