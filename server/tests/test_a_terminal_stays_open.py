@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import os
+import resource
 import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -101,6 +102,24 @@ class TestRunningABlock:
     def test_it_runs_and_says_so(self):
         one = terminals.run(CHAT, "echo $((40+2))")
         assert _until(lambda: "\n42" in _screen(one))
+
+    def test_it_runs_with_a_thousand_other_files_open(self):
+        """`select` refuses any file numbered 1024 or over, and a long-lived server gets there."""
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        if soft < 1300:
+            if hard != resource.RLIM_INFINITY and hard < 1300:
+                pytest.skip("this machine will not open that many")
+            resource.setrlimit(resource.RLIMIT_NOFILE, (1300, hard))
+        others = [os.open(os.devnull, os.O_RDONLY)]
+        try:
+            while others[-1] < 1024:
+                others.append(os.open(os.devnull, os.O_RDONLY))
+            one = terminals.run(CHAT, "echo $((40+2))")
+            assert one.master >= 1024
+            assert _until(lambda: "\n42" in _screen(one))
+        finally:
+            for fd in others:
+                os.close(fd)
 
     def test_the_next_block_is_in_the_same_shell(self):
         first = terminals.run(CHAT, "export HERE=yes; cd /tmp")
@@ -274,7 +293,9 @@ class TestThePanel:
         one = client.post("/api/terminals", json={"conversation": CHAT}).json
         assert one["by"] == "you" and one["alive"]
         client.post(f"/api/terminals/{one['id']}/size", json={"cols": 90, "rows": 20})
-        time.sleep(0.8)
+        opened = terminals.get(one["id"])
+        assert opened
+        terminals.wait_for_prompt(opened, 8)
         client.post(f"/api/terminals/{one['id']}/input", json={"data": "stty size\r"})
         assert _until(lambda: b"20 90" in self._output(client, one["id"])[0])
         assert client.delete(f"/api/terminals/{one['id']}").json == {"ok": True}

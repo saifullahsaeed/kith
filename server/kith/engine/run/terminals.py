@@ -191,8 +191,7 @@ class Terminal:
             while data:
                 if not self.open:
                     raise TerminalError(f"`{self.name}` has closed")
-                _, writable, _ = select.select([], [self.master], [], 0.5)
-                if writable:
+                if _ready(self.master, select.POLLOUT, 0.5):
                     try:
                         data = data[os.write(self.master, data[:512]) :]
                     except OSError as exc:
@@ -294,8 +293,7 @@ class Terminals:
         """Read one terminal until its shell ends. The only reader, and the only closer of the fd."""
         while True:
             try:
-                ready, _, _ = select.select([one.master], [], [], _TICK)
-                data = os.read(one.master, 65_536) if ready else None
+                data = os.read(one.master, 65_536) if _ready(one.master, select.POLLIN, _TICK) else None
             except (OSError, ValueError):
                 break
             if data:
@@ -538,8 +536,13 @@ def _spawn(argv: list[str], here: Path, env: dict[str, str], cols: int, rows: in
         master, slave = pty.openpty()
     except OSError as exc:
         raise TerminalError(f"this machine would not give out a terminal: {exc}") from None
-    tty = os.ttyname(slave)
-    _set_size(master, cols, rows)
+    try:
+        tty = os.ttyname(slave)
+        _set_size(master, cols, rows)
+    except OSError as exc:
+        os.close(master)
+        os.close(slave)
+        raise TerminalError(f"this machine would not give out a terminal: {exc}") from None
 
     # Runs between fork and exec, in a process with threads: system calls only, nothing imported and
     # nothing allocated that another thread could be holding.
@@ -573,6 +576,14 @@ def _spawn(argv: list[str], here: Path, env: dict[str, str], cols: int, rows: in
     finally:
         os.close(slave)
     return process, master, tty
+
+
+def _ready(fd: int, what: int, seconds: float) -> bool:
+    """Wait for a terminal to have something, or to take something. Hung up counts: the read or
+    write that follows is what finds out. `poll`, because `select` refuses a file numbered 1024 up."""
+    waiting = select.poll()
+    waiting.register(fd, what)
+    return bool(waiting.poll(seconds * 1000))
 
 
 def _size(cols: int, rows: int) -> tuple[int, int]:
